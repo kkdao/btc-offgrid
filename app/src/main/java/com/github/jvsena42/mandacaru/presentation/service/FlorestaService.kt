@@ -5,13 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -19,6 +24,7 @@ import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
 import com.github.jvsena42.mandacaru.domain.floresta.SyncSnapshot
@@ -32,6 +38,8 @@ import com.github.jvsena42.mandacaru.domain.floresta.computeRescanProgressDecima
 import com.github.jvsena42.mandacaru.domain.floresta.isLikelyStalled
 import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.PeerInfoResult
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
 import java.util.concurrent.atomic.AtomicBoolean
@@ -42,6 +50,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -55,10 +64,14 @@ class FlorestaService : Service() {
     private val utreexoBridgeAutoConnect: UtreexoBridgeAutoConnect by inject()
     private val preferencesDataSource: PreferencesDataSource by inject()
     private val networkPolicyManager: NetworkPolicyManager by inject()
+    private val offgridSettings: OffgridSettings by inject()
+    private val exitRunner: ExitRunner by inject()
+    private val radioLog: RadioLog by inject()
     private val isStopping = AtomicBoolean(false)
     private val exitProcessOnDestroy = AtomicBoolean(false)
     private var notificationPollingJob: Job? = null
     private var wifiStateJob: Job? = null
+    private var exitJob: Job? = null
     @Volatile private var waitingForWifi = false
     private var startupSeedDone = false
     private val walletRescanGate = WalletRescanGate()
@@ -85,7 +98,50 @@ class FlorestaService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(FLORESTA_NOTIFICATION_ID, createNotification())
+        startInForeground(createNotification())
+    }
+
+    /**
+     * The manifest names two service types. Android 14 and newer refuse the connected device
+     * type until a Bluetooth permission is granted, and refusing would stop the node from
+     * starting at all, so that type is asked for only once the permission is there.
+     */
+    private fun startInForeground(notification: Notification) {
+        val dataSync = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        val withRadio = dataSync or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val started = runCatching {
+            startForeground(FLORESTA_NOTIFICATION_ID, notification, if (hasBluetoothPermission()) withRadio else dataSync)
+        }
+        if (started.isFailure) {
+            Log.w(TAG, "Foreground start with the radio type failed", started.exceptionOrNull())
+            startForeground(FLORESTA_NOTIFICATION_ID, notification, dataSync)
+        }
+    }
+
+    private fun hasBluetoothPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * While "This phone is an exit" is on, transactions that arrive by radio are checked and
+     * handed to the node, and the answer goes back by radio.
+     */
+    private fun observeExitMode() {
+        exitJob?.cancel()
+        exitJob = ioScope.launch {
+            offgridSettings.exitMode.collectLatest { isExit ->
+                if (!isExit) return@collectLatest
+                radioLog.add("Exit: on, waiting for transactions")
+                // The Bluetooth permission is usually granted after the service started.
+                startInForeground(createNotification())
+                try {
+                    exitRunner.run()
+                } finally {
+                    radioLog.add("Exit: off")
+                }
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -163,6 +219,7 @@ class FlorestaService : Service() {
                     }
                     startNotificationPolling()
                     observeWifiState()
+                    observeExitMode()
                 }.onFailure { e ->
                     Log.e(TAG, "onStartCommand error: ", e)
                 }
@@ -409,6 +466,7 @@ class FlorestaService : Service() {
         Log.d(TAG, "stopServiceAndExitApp called")
         notificationPollingJob?.cancel()
         wifiStateJob?.cancel()
+        exitJob?.cancel()
 
         // Update notification to show shutdown in progress
         val notificationManager = getSystemService(NotificationManager::class.java)

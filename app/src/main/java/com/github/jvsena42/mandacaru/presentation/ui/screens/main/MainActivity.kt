@@ -75,9 +75,11 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.presentation.service.FlorestaService
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.ScreenBlockchain
@@ -105,6 +107,7 @@ class MainActivity : ComponentActivity() {
 
     private var serviceStartRequested = false
     private val daemon: FlorestaDaemon by inject()
+    private val offgridSettings: OffgridSettings by inject()
 
     private val exitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -132,7 +135,10 @@ class MainActivity : ComponentActivity() {
         // chain, and a dataSync foreground service starts fine without it — only its
         // notification is withheld. Gating here left the node dead for the whole session
         // whenever the user declined.
-        startServiceIfNeeded()
+        // A "sender only" phone sends by radio and runs no node of its own.
+        lifecycleScope.launch {
+            if (!offgridSettings.isSenderOnly()) startServiceIfNeeded()
+        }
 
         val isColdStart = savedInstanceState == null
         enableEdgeToEdge()

@@ -21,5 +21,8 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     CUSTOM_ELECTRUM_PORT(stringPreferencesKey("CUSTOM_ELECTRUM_PORT")),
     TOR_ENABLED(stringPreferencesKey("TOR_ENABLED")),
     CUSTOM_TOR_PROXY(stringPreferencesKey("CUSTOM_TOR_PROXY")),
-    TOR_MODE(stringPreferencesKey("TOR_MODE"))
+    TOR_MODE(stringPreferencesKey("TOR_MODE")),
+    OFFGRID_EXIT_MODE(stringPreferencesKey("OFFGRID_EXIT_MODE")),
+    OFFGRID_SENDER_ONLY(stringPreferencesKey("OFFGRID_SENDER_ONLY")),
+    OFFGRID_EXIT_ID(stringPreferencesKey("OFFGRID_EXIT_ID"))
 }

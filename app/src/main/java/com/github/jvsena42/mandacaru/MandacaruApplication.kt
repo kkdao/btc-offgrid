@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
@@ -19,6 +20,8 @@ import com.github.jvsena42.mandacaru.data.geoip.GeoIpDatabaseRepositoryImpl
 import com.github.jvsena42.mandacaru.data.geoip.MmdbPeerCountryLookup
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
+import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.tor.Socks5TorProxyProbe
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
 import com.github.jvsena42.mandacaru.data.update.AppUpdateRepositoryImpl
@@ -27,6 +30,10 @@ import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.geoip.PeerCountryLookup
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoBridgeAutoConnect
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.DefaultDescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
@@ -168,4 +175,14 @@ val dataModule = module {
     factory<QrTransactionScanner> { DefaultQrTransactionScanner() }
     factory<DescriptorQrScanner> { DefaultDescriptorQrScanner() }
     single<TransactionDecoder> { BdkTransactionDecoder() }
+    single { RadioLog() }
+    single<RadioLink> { MeshtasticRadioLink(log = get()) }
+    single { OffgridSettings(preferences = get()) }
+    single {
+        ExitRunner(
+            link = get(),
+            relay = ExitRelay(decoder = get(), rpc = get(), nowMs = SystemClock::elapsedRealtime),
+            log = get(),
+        )
+    }
 }
