@@ -92,12 +92,60 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `an answer is still taken when only the last part's acknowledgement was lost`() = runTest {
+        val last = OffgridCodec.encode(parts.last())
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(last)) SendResult.Failed(SendFailureReason.NO_ACK) else SendResult.Delivered
+        }
+        val report = startSend()
+
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `an unacknowledged last part with no answer is reported as not delivered`() = runTest {
+        val last = OffgridCodec.encode(parts.last())
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(last)) SendResult.Failed(SendFailureReason.NO_ACK) else SendResult.Delivered
+        }
+        val report = startSend()
+
+        assertFalse(report.isCompleted)
+        advanceTimeBy(TIMEOUT_MS + 1)
+
+        val expected = Report.PartNotDelivered(parts.size - 1, parts.size, SendResult.Failed(SendFailureReason.NO_ACK))
+        assertEquals(expected, report.await())
+    }
+
+    @Test
+    fun `an unacknowledged first part does not wait for an answer`() = runTest {
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NO_ACK) }
+
+        val report = startSend()
+
+        assertTrue(report.isCompleted)
+    }
+
+    @Test
     fun `an unknown key stops at once`() = runTest {
         link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN) }
 
         val report = startSend().await()
 
         assertEquals(Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.KEY_UNKNOWN)), report)
+        assertEquals(1, link.sent.size)
+    }
+
+    @Test
+    fun `an unknown key on a one part transaction does not wait for an answer`() = runTest {
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN) }
+
+        val report = async { sender.send(exit, ByteArray(100) { it.toByte() }, txid) }
+        runCurrent()
+
+        assertTrue(report.isCompleted)
         assertEquals(1, link.sent.size)
     }
 

@@ -38,7 +38,10 @@ class OffgridSender(
         /** The exit answered "sent" for another transaction id than this phone computed. */
         data object WrongAnswer : Report
 
-        /** A part never got the exit radio's acknowledgement. Nothing was broadcast by this try. */
+        /**
+         * A part never got the exit radio's acknowledgement and no answer came. Unless it was the
+         * last part, the exit cannot have broadcast the transaction from this try.
+         */
         data class PartNotDelivered(val index: Int, val count: Int, val failure: SendResult.Failed) : Report
 
         /** Every part was acknowledged but no answer came back in time. It may or may not have been sent. */
@@ -61,16 +64,27 @@ class OffgridSender(
                 link.incoming.mapNotNull { answerIn(it, exit, sessionId) }.first()
             }
             val failure = deliverAll(exit, parts, onStep)
-            val report = failure ?: awaitAnswer(exit, parts.last(), onStep) { answer.await() }.toReport(txid)
+            val reply = when {
+                failure == null -> awaitAnswer(exit, parts.last(), onStep) { answer.await() }
+                // The exit may have got the last part even though its acknowledgement was lost.
+                failure.mayHaveArrived() -> {
+                    onStep(Step.WaitingForExit)
+                    withTimeoutOrNull(resultTimeoutMs) { answer.await() }
+                }
+                else -> null
+            }
             answer.cancel()
-            report
+            reply?.toReport(txid) ?: failure ?: Report.NoAnswer
         }
     }
 
-    private fun OffgridMessage?.toReport(txid: ByteArray): Report = when (this) {
+    private fun Report.PartNotDelivered.mayHaveArrived(): Boolean =
+        index == count - 1 && failure.reason !in NO_RETRY
+
+    private fun OffgridMessage.toReport(txid: ByteArray): Report = when (this) {
         is OffgridMessage.Sent -> if (this.txid.contentEquals(txid)) Report.ExitSaysSent else Report.WrongAnswer
         is OffgridMessage.Failed -> Report.ExitRefused(error, detail)
-        else -> Report.NoAnswer
+        is OffgridMessage.TxPart -> Report.NoAnswer
     }
 
     /** The exit's answer for this transaction, or null for anything else heard on the radio. */
@@ -82,7 +96,11 @@ class OffgridSender(
     }
 
     /** Returns the failure report, or null when every part was acknowledged. */
-    private suspend fun deliverAll(exit: Long, parts: List<OffgridMessage.TxPart>, onStep: (Step) -> Unit): Report? {
+    private suspend fun deliverAll(
+        exit: Long,
+        parts: List<OffgridMessage.TxPart>,
+        onStep: (Step) -> Unit,
+    ): Report.PartNotDelivered? {
         for (part in parts) {
             val failure = deliver(exit, part, onStep) ?: continue
             return Report.PartNotDelivered(part.index, part.count, failure)
