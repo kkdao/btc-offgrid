@@ -229,7 +229,12 @@ If you find this project useful, consider supporting development:
 
 ## License
 
-This project is open source. Please check the repository for license details.
+btc-offgrid is free software under the GNU General Public License, version 3: see
+[LICENSE](LICENSE).
+
+It is built on Mandacaru, which is MIT licensed, Copyright (c) 2025 João Victor Sena. That
+notice is kept in [LICENSE-MIT](LICENSE-MIT) and still applies to the code that came from
+Mandacaru.
 
 ## Acknowledgments
 
