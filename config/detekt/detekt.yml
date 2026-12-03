@@ -37,6 +37,7 @@ style:
     max: 7
   MagicNumber:
     ignorePropertyDeclaration: true
+    ignoreEnums: true
     ignoreCompanionObjectPropertyDeclaration: true
     ignoreAnnotated:
       - 'Composable'

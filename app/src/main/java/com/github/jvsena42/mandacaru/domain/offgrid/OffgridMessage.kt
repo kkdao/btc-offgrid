@@ -1,0 +1,48 @@
+package com.github.jvsena42.mandacaru.domain.offgrid
+
+/**
+ * What two btc-offgrid phones say to each other over the radio. Every message fits in one
+ * radio packet; a transaction that does not fit is cut into several [TxPart]s.
+ */
+sealed interface OffgridMessage {
+
+    /**
+     * Names the transaction a message belongs to: the first four bytes of the SHA-256 of
+     * the raw transaction (see [TxChunker.sessionIdOf]), so the joined parts can be checked
+     * against it.
+     */
+    val sessionId: Int
+
+    /** One piece of a signed transaction, sender to exit. */
+    class TxPart(
+        override val sessionId: Int,
+        val index: Int,
+        val count: Int,
+        val data: ByteArray,
+    ) : OffgridMessage
+
+    /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
+    class Sent(override val sessionId: Int, val txid: ByteArray) : OffgridMessage
+
+    /** The exit's answer: the transaction was not broadcast. */
+    class Failed(
+        override val sessionId: Int,
+        val error: RelayError,
+        val detail: String,
+    ) : OffgridMessage
+}
+
+/** Why an exit did not broadcast a transaction. The code is what travels over the radio. */
+enum class RelayError(val code: Int) {
+    NOT_A_TRANSACTION(1),
+    NOT_FULLY_SIGNED(2),
+    REJECTED_BY_NODE(3),
+    NODE_NOT_READY(4),
+    TOO_MANY_REQUESTS(5),
+    UNKNOWN(255),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): RelayError = entries.firstOrNull { it.code == code } ?: UNKNOWN
+    }
+}
