@@ -114,21 +114,18 @@ locally (CI enforces them too):
 If a rule fires on generated code or on an intentional project decision, prefer **tuning
 the config** over disabling the rule globally.
 
-A couple of Kotlin conventions contributors trip on (see
-[`AGENTS.md`](AGENTS.md) → *Kotlin Conventions* for the full list):
+Kotlin conventions contributors trip on:
 
-- Prefer `runCatching { ... }` over `try`/`catch`; inside `suspend` functions and coroutine
-  builders use `runSuspendCatching { ... }` (plain `runCatching` swallows
-  `CancellationException`).
-- Import types and use the short name rather than fully-qualified names inline.
+- Prefer `runCatching { ... }` over `try`/`catch`. When the original code only swallowed a
+  specific exception type, keep that by re-throwing the others in `onFailure`. Reserve
+  `try`/`finally` for guaranteed resource cleanup.
+- Inside `suspend` functions and coroutine builders use `runSuspendCatching { ... }` (in
+  `com.github.jvsena42.mandacaru.common`): plain `runCatching` swallows
+  `CancellationException`.
+- Import types and use the short name rather than fully-qualified names inline. When the
+  simple name collides with an auto-imported one, use an import alias.
 
 ## Where to open your pull request
 
 Open PRs against this repository's default branch (**`main`**). Keep each PR scoped to a
 single concern so it can be reviewed and landed independently.
-
-## Further reading
-
-[`AGENTS.md`](AGENTS.md) holds the deeper architecture and build-chain guidance for this
-project (`CLAUDE.md`, `GEMINI.md`, and the other agent entry points are symlinks to it). If
-you use an AI coding assistant, point it there.
