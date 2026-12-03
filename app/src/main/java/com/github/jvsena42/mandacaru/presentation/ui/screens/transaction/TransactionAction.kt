@@ -11,5 +11,6 @@ sealed interface TransactionAction {
     data class OnQrFrameScanned(val payload: String) : TransactionAction
     data class OnScanPasteSubmitted(val text: String) : TransactionAction
     data object OnConfirmBroadcast : TransactionAction
+    data object OnSendByRadio : TransactionAction
     data object OnDismissConfirmation : TransactionAction
 }

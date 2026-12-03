@@ -184,6 +184,20 @@ the grey "Only transactions from your loaded wallet descriptors can be found" hi
 of the lookup card while no descriptor is loaded, and reverts to that hint once one is. It
 navigates to Settings exactly like the Node banner.
 
+#### Confirm sheet (`transaction/TransactionConfirmSheet.kt`)
+
+Opens after a signed transaction is scanned.
+
+| resource-id                 | element                                              |
+|----------------------------|------------------------------------------------------|
+| `button_confirm_cancel`    | "Cancel" ("Close" once a radio send has a result)    |
+| `button_confirm_broadcast` | "Broadcast" through this phone's own node            |
+| `button_send_by_radio`     | "Send by radio" to the exit picked on the Radio screen |
+| `radio_send_progress`      | what the radio send is doing (only while sending)    |
+| `radio_send_result`        | how the radio send ended, or why it did not start    |
+
+The sheet cannot be closed while a radio send is running.
+
 ### Radio screen (`radio/ScreenRadio.kt`)
 
 Needs a Meshtastic radio in Bluetooth range for anything past `radio_scan`; without one only

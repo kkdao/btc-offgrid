@@ -17,6 +17,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -24,9 +25,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,15 +48,24 @@ import java.util.Locale
 fun TransactionConfirmSheet(
     decoded: DecodedTransaction,
     isBroadcasting: Boolean,
+    radio: RadioSendUi,
+    onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // A radio send takes a while: the sheet cannot be swiped away until the answer is in.
+    val isSending by rememberUpdatedState(radio.isSending)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { !isSending },
+    )
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         TransactionConfirmContent(
             decoded = decoded,
             isBroadcasting = isBroadcasting,
+            radio = radio,
+            onSendByRadio = onSendByRadio,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )
@@ -63,9 +76,12 @@ fun TransactionConfirmSheet(
 private fun TransactionConfirmContent(
     decoded: DecodedTransaction,
     isBroadcasting: Boolean,
+    radio: RadioSendUi,
+    onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isBusy = isBroadcasting || radio.isSending
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -103,20 +119,55 @@ private fun TransactionConfirmContent(
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    enabled = !isBroadcasting,
-                    modifier = Modifier.weight(1f),
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("button_confirm_cancel"),
                 ) {
-                    Text(stringResource(R.string.cancel))
+                    Text(stringResource(if (radio.result.isEmpty()) R.string.cancel else R.string.close))
                 }
                 Button(
                     onClick = onConfirm,
-                    enabled = !isBroadcasting,
-                    modifier = Modifier.weight(1f),
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("button_confirm_broadcast"),
                 ) {
                     Text(stringResource(R.string.broadcast))
                 }
             }
+            OutlinedButton(
+                onClick = onSendByRadio,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("button_send_by_radio"),
+            ) {
+                Text(stringResource(R.string.send_by_radio))
+            }
+            RadioSendStatus(radio)
         }
+    }
+}
+
+@Composable
+private fun RadioSendStatus(radio: RadioSendUi) {
+    if (radio.isSending) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Text(
+            radio.progress,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.testTag("radio_send_progress"),
+        )
+    }
+    if (radio.result.isNotEmpty()) {
+        Text(
+            radio.result,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (radio.isResultGood) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("radio_send_result"),
+        )
     }
 }
 
@@ -266,6 +317,8 @@ private fun TransactionConfirmContentPreview() {
                     transport = ScanTransport.UR,
                 ),
                 isBroadcasting = false,
+                radio = RadioSendUi(),
+                onSendByRadio = {},
                 onConfirm = {},
                 onDismiss = {},
             )
@@ -293,6 +346,8 @@ private fun TransactionConfirmContentRawTxPreview() {
                     transport = ScanTransport.BBQR,
                 ),
                 isBroadcasting = false,
+                radio = RadioSendUi(),
+                onSendByRadio = {},
                 onConfirm = {},
                 onDismiss = {},
             )

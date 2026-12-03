@@ -4,6 +4,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.ScanState
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
@@ -23,6 +31,9 @@ class TransactionViewModel(
     private val florestaRpc: FlorestaRpc,
     private val qrScanner: QrTransactionScanner,
     private val transactionDecoder: TransactionDecoder,
+    private val radioLink: RadioLink,
+    private val offgridSettings: OffgridSettings,
+    private val radioLog: RadioLog,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -58,8 +69,62 @@ class TransactionViewModel(
                 val hex = _uiState.value.decodedTx?.rawHex ?: return
                 broadcastTransaction(hex, clearInput = false)
             }
-            TransactionAction.OnDismissConfirmation -> _uiState.update { it.copy(decodedTx = null) }
+            TransactionAction.OnSendByRadio -> sendByRadio()
+            TransactionAction.OnDismissConfirmation -> _uiState.update {
+                // A radio send takes a while; its sheet stays until the answer is in.
+                if (it.isSendingByRadio) it else it.copy(decodedTx = null, radioProgress = "", radioResult = "")
+            }
         }
+    }
+
+    /**
+     * Sends the scanned transaction to the chosen exit by radio. The transaction id the exit
+     * answers with is compared with the one this phone computed from the scanned transaction.
+     */
+    private fun sendByRadio() {
+        val state = _uiState.value
+        val decoded = state.decodedTx ?: return
+        if (state.isSendingByRadio || state.isBroadcasting) return
+        val exit = offgridSettings.exitId.value
+        val payload = radioPayload(decoded)
+        val problem = when {
+            radioLink.state.value !is RadioState.Connected -> "Connect a radio on the Radio screen first."
+            exit == null -> "Pick the exit on the Radio screen first."
+            payload == null -> "Couldn't read this transaction."
+            else -> null
+        }
+        if (problem != null || exit == null || payload == null) {
+            _uiState.update { it.copy(radioResult = problem.orEmpty(), isRadioResultGood = false) }
+            return
+        }
+        val (rawTx, txid) = payload
+        _uiState.update { it.copy(isSendingByRadio = true, radioProgress = "Starting", radioResult = "") }
+        radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes) to ${radioIdText(exit)}")
+        viewModelScope.launch(ioDispatcher) {
+            val report = OffgridSender(radioLink).send(exit, rawTx, txid) { step ->
+                val text = radioStepText(step)
+                radioLog.add("Sender: $text")
+                _uiState.update { it.copy(radioProgress = text) }
+            }
+            val text = radioReportText(report)
+            radioLog.add("Sender: $text")
+            _uiState.update {
+                it.copy(
+                    isSendingByRadio = false,
+                    radioProgress = "",
+                    radioResult = text,
+                    isRadioResultGood = report == OffgridSender.Report.ExitSaysSent,
+                )
+            }
+        }
+    }
+
+    /** The raw transaction and its 32 byte id, or null when either cannot be read. */
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun radioPayload(decoded: DecodedTransaction): Pair<ByteArray, ByteArray>? {
+        val rawTx = runCatching { decoded.rawHex.hexToByteArray() }.getOrNull()
+        val txid = runCatching { decoded.txid.hexToByteArray() }.getOrNull()
+        return if (rawTx != null && txid?.size == OffgridCodec.TXID_BYTES) rawTx to txid else null
     }
 
     private fun openScanner() {

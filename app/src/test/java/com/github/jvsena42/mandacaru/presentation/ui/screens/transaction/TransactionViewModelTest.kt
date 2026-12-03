@@ -1,8 +1,16 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockchainInfoResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
@@ -11,6 +19,9 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,6 +41,9 @@ class TransactionViewModelTest {
     private lateinit var rpc: FakeFlorestaRpc
     private lateinit var scanner: FakeQrScanner
     private lateinit var decoder: FakeTransactionDecoder
+    private lateinit var radio: FakeRadioLink
+    private lateinit var settings: OffgridSettings
+    private lateinit var radioLog: RadioLog
     private lateinit var viewModel: TransactionViewModel
 
     @Before
@@ -38,7 +52,10 @@ class TransactionViewModelTest {
         rpc = FakeFlorestaRpc()
         scanner = FakeQrScanner()
         decoder = FakeTransactionDecoder()
-        viewModel = TransactionViewModel(rpc, scanner, decoder, dispatcher)
+        radio = FakeRadioLink()
+        settings = OffgridSettings(MapPreferences(), CoroutineScope(dispatcher))
+        radioLog = RadioLog()
+        viewModel = TransactionViewModel(rpc, scanner, decoder, radio, settings, radioLog, dispatcher)
     }
 
     @After
@@ -191,7 +208,131 @@ class TransactionViewModelTest {
         assertEquals("unreadable QR", viewModel.uiState.value.scanError)
     }
 
+    // --- send by radio ---
+
+    @Test
+    fun `send by radio goes to the picked exit and shows what the exit says`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID)) }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("The exit says it sent it.", state.radioResult)
+        assertTrue(state.isRadioResultGood)
+        assertFalse(state.isSendingByRadio)
+        assertEquals(listOf(EXIT), radio.sent.map { it.first })
+        val part = OffgridCodec.decode(radio.sent.single().second) as OffgridMessage.TxPart
+        assertTrue(part.data.contentEquals(RADIO_TX))
+        assertTrue("the phone's own node is not used", rpc.sentRawTransactions.isEmpty())
+        assertTrue(radioLog.lines.value.any { it.endsWith("Sender: The exit says it sent it.") })
+    }
+
+    @Test
+    fun `an exit answering with another transaction id is not shown as sent`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, ByteArray(TXID_BYTES) { 9 })) }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isRadioResultGood)
+        assertTrue(state.radioResult.startsWith("The exit answered with another transaction id"))
+    }
+
+    @Test
+    fun `a part the exit radio never confirms is shown as not sent`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN) }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isRadioResultGood)
+        assertTrue(state.radioResult.startsWith("This radio does not know the exit radio's key yet"))
+        assertFalse(state.isSendingByRadio)
+    }
+
+    @Test
+    fun `nothing goes out by radio without a connected radio`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.state.value = RadioState.Disconnected
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(radio.sent.isEmpty())
+        assertEquals("Connect a radio on the Radio screen first.", viewModel.uiState.value.radioResult)
+        assertFalse(viewModel.uiState.value.isRadioResultGood)
+    }
+
+    @Test
+    fun `nothing goes out by radio before an exit is picked`() {
+        openConfirmation()
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(radio.sent.isEmpty())
+        assertEquals("Pick the exit on the Radio screen first.", viewModel.uiState.value.radioResult)
+    }
+
+    @Test
+    fun `a transaction id that is not 32 bytes is not sent by radio`() {
+        openConfirmation(decodedTransaction().copy(rawHex = RADIO_TX_HEX, txid = "abcd"))
+        settings.setExitId(EXIT)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(radio.sent.isEmpty())
+        assertEquals("Couldn't read this transaction.", viewModel.uiState.value.radioResult)
+    }
+
+    @Test
+    fun `the confirmation stays open while a radio send is running`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.uiState.value.isSendingByRadio)
+
+        viewModel.onAction(TransactionAction.OnDismissConfirmation)
+        assertTrue("still open while sending", viewModel.uiState.value.decodedTx != null)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+        assertEquals("a second tap does not send again", 1, radio.sent.size)
+
+        dispatcher.scheduler.advanceUntilIdle()
+        viewModel.onAction(TransactionAction.OnDismissConfirmation)
+        assertTrue(viewModel.uiState.value.decodedTx == null)
+        assertEquals("", viewModel.uiState.value.radioResult)
+    }
+
     // --- helpers / fakes ---
+
+    private fun openConfirmation(
+        decoded: DecodedTransaction = decodedTransaction().copy(rawHex = RADIO_TX_HEX, txid = RADIO_TXID_HEX),
+    ) {
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        decoder.result = Result.success(decoded)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
+    private suspend fun answerFromExit(answer: OffgridMessage): SendResult {
+        radio.receive(EXIT, OffgridCodec.encode(answer))
+        return SendResult.Delivered
+    }
 
     private fun blockchainInfo(ibd: Boolean, progress: Float): GetBlockchainInfoResponse =
         GetBlockchainInfoResponse(
@@ -225,6 +366,16 @@ class TransactionViewModelTest {
         payloadType = PayloadType.TRANSACTION,
         transport = ScanTransport.SINGLE,
     )
+
+    private companion object {
+        const val EXIT = 0x0000_00E1L
+        const val TXID_BYTES = 32
+        const val RADIO_TX_HEX = "0200000001aabbccdd"
+        val RADIO_TX = byteArrayOf(2, 0, 0, 0, 1, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
+        val RADIO_TXID = ByteArray(TXID_BYTES) { (it + 1).toByte() }
+        val RADIO_TXID_HEX = RADIO_TXID.joinToString("") { "%02x".format(it) }
+        val SESSION = TxChunker.sessionIdOf(RADIO_TX)
+    }
 
     private class FakeQrScanner : QrTransactionScanner {
         var nextState: ScanState = ScanState.Idle

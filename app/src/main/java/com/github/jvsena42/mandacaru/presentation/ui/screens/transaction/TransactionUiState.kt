@@ -18,4 +18,17 @@ data class TransactionUiState(
     val scanError: String = "",
     val isDecoding: Boolean = false,
     val decodedTx: DecodedTransaction? = null,
+    val isSendingByRadio: Boolean = false,
+    val radioProgress: String = "",
+    val radioResult: String = "",
+    val isRadioResultGood: Boolean = false,
+)
+
+/** Where a send by radio stands, for the confirm sheet. */
+@Stable
+data class RadioSendUi(
+    val isSending: Boolean = false,
+    val progress: String = "",
+    val result: String = "",
+    val isResultGood: Boolean = false,
 )

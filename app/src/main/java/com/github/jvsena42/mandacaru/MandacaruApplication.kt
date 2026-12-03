@@ -123,6 +123,9 @@ val presentationModule = module {
             florestaRpc = get(),
             qrScanner = get(),
             transactionDecoder = get(),
+            radioLink = get(),
+            offgridSettings = get(),
+            radioLog = get(),
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }

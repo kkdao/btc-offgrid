@@ -265,6 +265,13 @@ fun ScreenTransactionContent(
             TransactionConfirmSheet(
                 decoded = decoded,
                 isBroadcasting = uiState.isBroadcasting,
+                radio = RadioSendUi(
+                    isSending = uiState.isSendingByRadio,
+                    progress = uiState.radioProgress,
+                    result = uiState.radioResult,
+                    isResultGood = uiState.isRadioResultGood,
+                ),
+                onSendByRadio = { onAction(TransactionAction.OnSendByRadio) },
                 onConfirm = { onAction(TransactionAction.OnConfirmBroadcast) },
                 onDismiss = { onAction(TransactionAction.OnDismissConfirmation) },
             )

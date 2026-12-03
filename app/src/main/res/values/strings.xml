@@ -269,4 +269,5 @@
     <string name="radio_log_title">Log (last 50 events)</string>
     <string name="radio_log_copy">Copy log</string>
     <string name="radio_log_empty">Nothing yet.</string>
+    <string name="send_by_radio">Send by radio</string>
 </resources>
