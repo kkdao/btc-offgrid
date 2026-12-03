@@ -10,6 +10,6 @@ data class UpdateStatus(
     val isBadgeVisible: Boolean = false,
 ) {
     companion object {
-        const val RELEASES_URL = "https://github.com/jvsena42/mandacaru/releases/latest"
+        const val RELEASES_URL = "https://github.com/kkdao/btc-offgrid/releases/latest"
     }
 }

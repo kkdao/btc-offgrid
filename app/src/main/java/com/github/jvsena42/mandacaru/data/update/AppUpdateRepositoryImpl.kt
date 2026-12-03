@@ -126,6 +126,6 @@ class AppUpdateRepositoryImpl(
         private const val CHECK_INTERVAL_HOURS = 24L
         private val CHECK_INTERVAL_MS = TimeUnit.HOURS.toMillis(CHECK_INTERVAL_HOURS)
         private const val LATEST_RELEASE_URL =
-            "https://api.github.com/repos/jvsena42/mandacaru/releases/latest"
+            "https://api.github.com/repos/kkdao/btc-offgrid/releases/latest"
     }
 }

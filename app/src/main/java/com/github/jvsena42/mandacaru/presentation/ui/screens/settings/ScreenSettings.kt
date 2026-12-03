@@ -936,7 +936,7 @@ private fun ScreenSettings(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable {
-                                    uriHandler.openUri("https://github.com/jvsena42/mandacaru/issues")
+                                    uriHandler.openUri("https://github.com/kkdao/btc-offgrid/issues")
                                 }
                             )
 
@@ -947,7 +947,7 @@ private fun ScreenSettings(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable {
-                                    uriHandler.openUri("https://github.com/jvsena42/mandacaru/blob/main/LICENSE")
+                                    uriHandler.openUri("https://github.com/kkdao/btc-offgrid/blob/main/LICENSE")
                                 }
                             )
 
