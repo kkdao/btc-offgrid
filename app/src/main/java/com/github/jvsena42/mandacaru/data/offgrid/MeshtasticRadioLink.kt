@@ -1,0 +1,324 @@
+package com.github.jvsena42.mandacaru.data.offgrid
+
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString
+import org.meshtastic.proto.Config.LoRaConfig.RegionCode
+import org.meshtastic.proto.MeshPacket
+import org.meshtastic.proto.NodeInfo
+import org.meshtastic.proto.PortNum
+import org.meshtastic.proto.Routing
+import org.meshtastic.sdk.ConfigBundle
+import org.meshtastic.sdk.ConnectionState
+import org.meshtastic.sdk.InMemoryStorageProvider
+import org.meshtastic.sdk.MeshEvent
+import org.meshtastic.sdk.MessageId
+import org.meshtastic.sdk.MeshtasticException
+import org.meshtastic.sdk.NodeId
+import org.meshtastic.sdk.RadioClient
+import org.meshtastic.sdk.SendFailure
+import org.meshtastic.sdk.SendOutcome
+import org.meshtastic.sdk.nodeMap
+import org.meshtastic.sdk.send
+import org.meshtastic.sdk.transport.ble.BleResilience
+import org.meshtastic.sdk.transport.ble.BleScanner
+import org.meshtastic.sdk.transport.ble.BleTransport
+import org.meshtastic.sdk.transport.ble.DiscoveredRadio
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * [RadioLink] over a Meshtastic radio reached by Bluetooth, with the official Meshtastic
+ * library.
+ *
+ * Messages travel as private direct messages on Meshtastic's private application port,
+ * encrypted to the other radio's public key, so radios that pass them along cannot read them.
+ * Only packets on that port addressed to this radio itself are handed on.
+ *
+ * Not tried on a real radio yet.
+ */
+class MeshtasticRadioLink(
+    private val log: RadioLog,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+) : RadioLink {
+
+    private val _state = MutableStateFlow<RadioState>(RadioState.Disconnected)
+    override val state: StateFlow<RadioState> = _state.asStateFlow()
+
+    private val _ownRadio = MutableStateFlow<OwnRadio?>(null)
+    override val ownRadio: StateFlow<OwnRadio?> = _ownRadio.asStateFlow()
+
+    private val _nodes = MutableStateFlow<List<RadioNode>>(emptyList())
+    override val nodes: StateFlow<List<RadioNode>> = _nodes.asStateFlow()
+
+    private val _incoming = MutableSharedFlow<RadioMessage>(
+        extraBufferCapacity = INCOMING_BUFFER,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val incoming: Flow<RadioMessage> = _incoming.asSharedFlow()
+
+    /** Radios seen by the last scans, by Bluetooth address: connecting needs the scan's own record. */
+    private val found = ConcurrentHashMap<String, DiscoveredRadio>()
+    private val connectLock = Mutex()
+
+    @Volatile
+    private var client: RadioClient? = null
+    private var watcher: Job? = null
+
+    override fun scan(): Flow<FoundRadio> = BleScanner.scan().map { radio ->
+        found[radio.address] = radio
+        FoundRadio(name = radio.name, address = radio.address, rssi = radio.rssi)
+    }
+
+    override suspend fun connect(radio: FoundRadio) = connectLock.withLock {
+        close()
+        val label = radio.name ?: radio.address
+        log.add("Radio: connecting to $label")
+        _state.value = RadioState.Connecting
+        val newClient = runSuspendCatching { buildClient(radio) }.getOrElse {
+            fail("Could not open Bluetooth: ${it.message.orEmpty()}")
+            return@withLock
+        }
+        client = newClient
+        watcher = scope.launch { watch(newClient) }
+        val connected = runSuspendCatching { withTimeoutOrNull(CONNECT_TIMEOUT) { newClient.connect() } }
+        when {
+            connected.isFailure -> {
+                close()
+                fail("Could not connect: ${connected.exceptionOrNull()?.message.orEmpty()}")
+            }
+            connected.getOrNull() == null -> {
+                close()
+                fail(
+                    "No connection after ${CONNECT_TIMEOUT.inWholeSeconds} seconds. " +
+                        "Is the radio on and near, and was the pairing code typed?",
+                )
+            }
+        }
+    }
+
+    override suspend fun disconnect() = connectLock.withLock {
+        close()
+        _state.value = RadioState.Disconnected
+        log.add("Radio: disconnected")
+    }
+
+    override suspend fun send(to: Long, bytes: ByteArray): SendResult {
+        val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
+            ?: return SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+        val target = NodeId(to.toInt())
+        val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
+        if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
+        return runSuspendCatching { sendEncrypted(current, target, key, bytes) }.getOrElse(::toSendResult)
+    }
+
+    /**
+     * Sends one private message and waits for the other radio's own acknowledgement. The library
+     * also counts "a relay radio repeated it" as acknowledged; that alone is not delivery, so
+     * the wait goes on until the other radio itself confirms or the time is up.
+     */
+    private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
+        coroutineScope {
+            val reports = Channel<MeshEvent.RoutingReport>(Channel.UNLIMITED)
+            val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+                current.events.filterIsInstance<MeshEvent.RoutingReport>().collect { reports.trySend(it) }
+            }
+            val handle = current.send {
+                to(target)
+                wantAck()
+                pkiEncrypted(key)
+                data(PortNum.PRIVATE_APP, bytes)
+            }
+            val result = when (val outcome = handle.await()) {
+                is SendOutcome.Failure -> toSendResult(outcome)
+                is SendOutcome.Success -> confirmByTarget(reports, handle.id, target)
+            }
+            listener.cancel()
+            result
+        }
+
+    /** Delivered, unless the acknowledgement seen so far only shows that a relay repeated the message. */
+    private suspend fun confirmByTarget(
+        reports: Channel<MeshEvent.RoutingReport>,
+        id: MessageId,
+        target: NodeId,
+    ): SendResult {
+        val acks = reports.receiveAsFlow().filter { it.requestId == id && it.isAck }
+        val first = withTimeoutOrNull(REPORT_WAIT) { acks.first() }
+        // No report to judge by: keep the library's verdict.
+        if (first == null || !first.isImplicitAckFor(target)) return SendResult.Delivered
+        val confirmed = withTimeoutOrNull(ACK_TIMEOUT) { acks.first { !it.isImplicitAckFor(target) } }
+        return if (confirmed != null) {
+            SendResult.Delivered
+        } else {
+            SendResult.Failed(SendFailureReason.NO_ACK, "A relay radio passed it on, but the other radio did not confirm it")
+        }
+    }
+
+    private fun buildClient(radio: FoundRadio): RadioClient {
+        val transport = found[radio.address]?.let { BleTransport(it, resilience = RESILIENCE) }
+            ?: BleTransport(address = radio.address, resilience = RESILIENCE)
+        return RadioClient.Builder()
+            .transport(transport)
+            .storage(InMemoryStorageProvider())
+            .sendAckTimeout(ACK_TIMEOUT)
+            .build()
+    }
+
+    private suspend fun close() {
+        watcher?.cancel()
+        watcher = null
+        client?.let { old -> runSuspendCatching { old.disconnect() } }
+        client = null
+        _ownRadio.value = null
+        _nodes.value = emptyList()
+    }
+
+    private fun fail(reason: String) {
+        _state.value = RadioState.Failed(reason)
+        log.add("Radio: $reason")
+    }
+
+    /** Mirrors one client's flows into this link's state until it is cancelled. */
+    private suspend fun watch(current: RadioClient) = coroutineScope {
+        launch {
+            current.connection.map(::toRadioState).distinctUntilChanged().collect {
+                _state.value = it
+                log.add("Radio: ${describe(it)}")
+            }
+        }
+        launch {
+            combine(current.ownNode, current.configBundle, ::toOwnRadio).distinctUntilChanged().collect { own ->
+                _ownRadio.value = own
+                own?.let { log.add("Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}") }
+            }
+        }
+        launch {
+            combine(current.nodeMap(), current.ownNode) { nodes, own ->
+                nodes.values.filter { it.num != own?.num }.map(::toRadioNode).sortedBy { it.name }
+            }.distinctUntilChanged().collect { _nodes.value = it }
+        }
+        launch {
+            current.packets.collect { packet ->
+                toRadioMessage(packet, current.ownNode.value?.num)?.let { _incoming.emit(it) }
+            }
+        }
+    }
+
+    private fun toRadioState(state: ConnectionState): RadioState = when (state) {
+        is ConnectionState.Connected -> RadioState.Connected
+        is ConnectionState.Disconnected, is ConnectionState.Disconnecting -> RadioState.Disconnected
+        is ConnectionState.Failed -> RadioState.Failed(state.cause.message.orEmpty())
+        else -> RadioState.Connecting
+    }
+
+    private fun describe(state: RadioState): String = when (state) {
+        RadioState.Connected -> "connected"
+        RadioState.Connecting -> "connecting"
+        RadioState.Disconnected -> "not connected"
+        is RadioState.Failed -> "failed: ${state.reason}"
+    }
+
+    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?): OwnRadio? {
+        node ?: return null
+        val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
+        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name)
+    }
+
+    private fun toRadioNode(node: NodeInfo) = RadioNode(
+        id = unsigned(node.num),
+        name = nameOf(node),
+        hasKey = node.user?.public_key?.size == PUBLIC_KEY_BYTES,
+    )
+
+    private fun nameOf(node: NodeInfo): String =
+        node.user?.long_name?.takeIf { it.isNotBlank() } ?: radioIdText(unsigned(node.num))
+
+    private fun toSendResult(outcome: SendOutcome.Failure): SendResult =
+        SendResult.Failed(reasonOf(outcome.reason), outcome.reason.toString())
+
+    private fun toSendResult(error: Throwable): SendResult.Failed = when (error) {
+        is MeshtasticException.NotConnected -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+        is MeshtasticException.PayloadTooLarge -> SendResult.Failed(SendFailureReason.TOO_LARGE)
+        else -> SendResult.Failed(SendFailureReason.OTHER, error.message.orEmpty())
+    }
+
+    private fun reasonOf(failure: SendFailure): SendFailureReason = when (failure) {
+        SendFailure.NoRoute -> SendFailureReason.NO_ROUTE
+        SendFailure.MaxRetransmit, SendFailure.AckTimeout, SendFailure.Timeout -> SendFailureReason.NO_ACK
+        SendFailure.Disconnected, SendFailure.HandshakeFailed -> SendFailureReason.NOT_CONNECTED
+        is SendFailure.Other -> if (failure.routingError in KEY_ERRORS) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
+        is SendFailure.QueueRejected ->
+            if (failure.res == Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY.value) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
+        else -> SendFailureReason.OTHER
+    }
+
+    companion object {
+        private const val INCOMING_BUFFER = 64
+        private const val PUBLIC_KEY_BYTES = 32
+        private const val UNSIGNED_MASK = 0xFFFFFFFFL
+        private val CONNECT_TIMEOUT = 90.seconds
+        private val REPORT_WAIT = 2.seconds
+
+        /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
+        private val ACK_TIMEOUT = 60.seconds
+        private val RESILIENCE = BleResilience(bondFirst = true, autoConnectFallback = true, refreshStaleGattCache = true)
+        private val KEY_ERRORS = setOf(
+            Routing.Error.PKI_UNKNOWN_PUBKEY,
+            Routing.Error.PKI_FAILED,
+            Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY,
+        )
+
+        fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /**
+         * The btc-offgrid message in [packet], or null when the packet is anything else. Only
+         * private port packets addressed to this radio itself count: a broadcast, or a message
+         * for another radio that this radio merely overheard, is never handed on.
+         */
+        fun toRadioMessage(packet: MeshPacket, ownNodeNum: Int?): RadioMessage? {
+            val data = packet.decoded ?: return null
+            val isForThisRadio = ownNodeNum != null && packet.to == ownNodeNum && packet.from != ownNodeNum
+            if (data.portnum != PortNum.PRIVATE_APP || !isForThisRadio) return null
+            return RadioMessage(
+                from = unsigned(packet.from),
+                bytes = data.payload.toByteArray(),
+                encrypted = packet.pki_encrypted,
+            )
+        }
+    }
+}

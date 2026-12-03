@@ -30,6 +30,7 @@ coreSplashscreen = "1.2.0"
 orgJson = "20260814"
 hummingbird = "1.7.6"
 bdk = "3.1.1"
+meshtasticSdk = "0.7.0"
 
 [libraries]
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
@@ -79,6 +80,8 @@ mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version
 org-json = { module = "org.json:json", version.ref = "orgJson" }
 hummingbird = { module = "com.sparrowwallet:hummingbird", version.ref = "hummingbird" }
 bdk-android = { module = "org.bitcoindevkit:bdk-android", version.ref = "bdk" }
+meshtastic-sdk-core = { module = "org.meshtastic:sdk-core", version.ref = "meshtasticSdk" }
+meshtastic-sdk-transport-ble = { module = "org.meshtastic:sdk-transport-ble", version.ref = "meshtasticSdk" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
