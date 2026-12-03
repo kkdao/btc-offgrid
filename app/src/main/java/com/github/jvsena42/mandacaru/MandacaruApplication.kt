@@ -44,6 +44,7 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.Blockcha
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.DeveloperLogsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.NodeViewModel
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.RadioViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.TransactionViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.SettingsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsViewModel
@@ -125,6 +126,7 @@ val presentationModule = module {
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }
+    viewModel { RadioViewModel(link = get(), settings = get(), log = get()) }
 }
 
 val dataModule = module {

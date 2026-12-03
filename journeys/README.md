@@ -74,6 +74,7 @@ when adding or renaming a tag.
 | `nav_node`        | Node Info bottom-nav / rail item         |
 | `nav_blockchain`  | Blockchain nav item                      |
 | `nav_transaction` | Transactions nav item                    |
+| `nav_radio`       | Radio nav item                           |
 | `nav_settings`    | Settings nav item                        |
 | `snackbar_enable_notifications` | message text of the "Enable notifications…" snackbar (see below) |
 
@@ -182,6 +183,29 @@ action) on open. The snackbar is part of the Scaffold subtree, so its text and a
 the grey "Only transactions from your loaded wallet descriptors can be found" hint at the bottom
 of the lookup card while no descriptor is loaded, and reverts to that hint once one is. It
 navigates to Settings exactly like the Node banner.
+
+### Radio screen (`radio/ScreenRadio.kt`)
+
+Needs a Meshtastic radio in Bluetooth range for anything past `radio_scan`; without one only
+the status, the switches and the log can be asserted.
+
+| resource-id          | element                                                         |
+|---------------------|-----------------------------------------------------------------|
+| `radio_status`      | connection state text                                           |
+| `radio_scan`        | "Scan for radios" (asks for the Bluetooth permission first)     |
+| `radio_found_item`  | one row per radio found by the scan; tap to connect             |
+| `radio_disconnect`  | "Disconnect" (only while connected or connecting)               |
+| `radio_own_name`    | this radio's name and id (only while connected)                 |
+| `radio_own_region`  | this radio's region, or a warning that none is set              |
+| `toggle_exit`       | switch "This phone is an exit"                                  |
+| `toggle_sender_only`| switch "Sender only" (no node on this phone, needs a restart)   |
+| `radio_restart`     | "Restart now" (only after a switch that needs a restart)        |
+| `radio_no_nodes`    | hint shown while no other radio has been heard                  |
+| `radio_exit_item`   | one row per radio heard; tap to pick it as the exit             |
+| `radio_log`         | the last 50 radio events as plain text                          |
+| `radio_log_copy`    | copies the log                                                  |
+
+`toggle_exit` and `toggle_sender_only` are never on together: turning one on turns the other off.
 
 ### Settings screen (`settings/ScreenSettings.kt`)
 

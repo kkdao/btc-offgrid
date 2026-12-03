@@ -1,0 +1,13 @@
+package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
+
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+
+sealed interface RadioAction {
+    data object OnClickScan : RadioAction
+    data object OnBluetoothPermissionDenied : RadioAction
+    data class OnClickFoundRadio(val radio: FoundRadio) : RadioAction
+    data object OnClickDisconnect : RadioAction
+    data class OnToggleExit(val isExit: Boolean) : RadioAction
+    data class OnToggleSenderOnly(val isSenderOnly: Boolean) : RadioAction
+    data class OnPickExit(val radioId: Long) : RadioAction
+}

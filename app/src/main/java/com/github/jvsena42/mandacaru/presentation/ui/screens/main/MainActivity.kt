@@ -85,6 +85,7 @@ import com.github.jvsena42.mandacaru.presentation.service.FlorestaService
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.ScreenBlockchain
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.ScreenDeveloperLogs
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.ScreenNode
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ScreenRadio
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.ScreenSettings
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsEvent
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsViewModel
@@ -429,6 +430,10 @@ private fun MainScreen(
                         bottomContentPadding = bottomBarPadding,
                         needsDescriptor = needsDescriptor,
                         onAddDescriptor = onAddDescriptor,
+                    )
+                    Destinations.RADIO -> ScreenRadio(
+                        restartApplication = restartApplication,
+                        bottomContentPadding = bottomBarPadding,
                     )
                     Destinations.SETTINGS -> ScreenSettings(
                         restartApplication = restartApplication,

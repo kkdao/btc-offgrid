@@ -238,4 +238,35 @@
     <string name="value_sats">%1$s sats</string>
     <string name="value_sat_vb">%1$s sat/vB</string>
     <string name="value_vbytes">%1$s vBytes</string>
+
+    <!-- Radio link -->
+    <string name="radio_title">Radio</string>
+    <string name="radio_connection_title">Meshtastic radio</string>
+    <string name="radio_scan">Scan for radios</string>
+    <string name="radio_disconnect">Disconnect</string>
+    <string name="radio_connect">Connect</string>
+    <string name="radio_unnamed">Radio with no name</string>
+    <string name="radio_found_signal">%1$s, signal %2$d dBm</string>
+    <string name="radio_pin_note">When Android asks for a pairing code, type the code on the radio\'s screen. A radio with no screen uses 123456.</string>
+    <string name="radio_state_disconnected">Not connected</string>
+    <string name="radio_state_connecting">Connecting…</string>
+    <string name="radio_state_connected">Connected</string>
+    <string name="radio_state_failed">Failed: %1$s</string>
+    <string name="radio_own_name">This radio: %1$s (%2$s)</string>
+    <string name="radio_own_region">Region: %1$s</string>
+    <string name="radio_region_unset">Region: not set. Set it in the Meshtastic app first, or the radio will not transmit.</string>
+    <string name="radio_role_title">This phone</string>
+    <string name="radio_exit_switch">This phone is an exit</string>
+    <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>
+    <string name="radio_sender_only_switch">Sender only</string>
+    <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone. Applies after a restart.</string>
+    <string name="radio_restart">Restart the app now</string>
+    <string name="radio_exit_picker_title">Exit to send to</string>
+    <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the one connected to the exit phone.</string>
+    <string name="radio_no_nodes">No other radio heard yet. Leave both radios switched on near each other for a minute.</string>
+    <string name="radio_key_known">key known</string>
+    <string name="radio_key_unknown">key not known yet</string>
+    <string name="radio_log_title">Log (last 50 events)</string>
+    <string name="radio_log_copy">Copy log</string>
+    <string name="radio_log_empty">Nothing yet.</string>
 </resources>
