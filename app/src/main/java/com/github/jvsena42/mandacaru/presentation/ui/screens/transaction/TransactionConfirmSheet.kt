@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -40,7 +39,11 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.presentation.ui.components.StatusLed
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButton
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
+import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,15 +139,14 @@ private fun TransactionConfirmContent(
                     Text(stringResource(R.string.broadcast))
                 }
             }
-            OutlinedButton(
+            TerminalButton(
+                text = stringResource(R.string.send_by_radio),
                 onClick = onSendByRadio,
-                enabled = !isBusy,
+                isEnabled = !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("button_send_by_radio"),
-            ) {
-                Text(stringResource(R.string.send_by_radio))
-            }
+            )
             RadioSendStatus(radio)
         }
     }
@@ -153,27 +155,39 @@ private fun TransactionConfirmContent(
 @Composable
 private fun RadioSendStatus(radio: RadioSendUi) {
     if (radio.isSending) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Text(
-            radio.progress,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.testTag("radio_send_progress"),
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            color = TerminalColors.Phosphor,
+            trackColor = TerminalColors.Line,
         )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusLed(color = TerminalColors.Amber, isPulsing = true)
+            Text(
+                radio.progress,
+                color = TerminalColors.Text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("radio_send_progress"),
+            )
+        }
     }
     if (radio.result.isNotEmpty()) {
-        Text(
-            radio.result,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = if (radio.isResultGood) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag("radio_send_result"),
-        )
+        val color = if (radio.isResultGood) TerminalColors.Phosphor else TerminalColors.Red
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusLed(color = color)
+            Text(
+                radio.result,
+                color = color,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag("radio_send_result"),
+            )
+        }
     }
 }
 
 @Composable
 private fun SummaryCard(decoded: DecodedTransaction) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),

@@ -35,7 +35,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Wallet
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -81,6 +80,8 @@ import androidx.compose.foundation.layout.widthIn
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetTransactionResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.TransactionResult
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import kotlinx.coroutines.launch
@@ -201,14 +202,9 @@ fun ScreenTransactionContent(
                         .padding(horizontal = horizontalPadding)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text(
-                        stringResource(R.string.transactions),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                        textAlign = TextAlign.Center,
+                    TerminalTitle(
+                        stringResource(R.string.transactions).lowercase(),
+                        modifier = Modifier.padding(vertical = 16.dp),
                     )
                     AnimatedVisibility(
                         visible = uiState.isSearchLoading || uiState.isBroadcasting,
@@ -287,7 +283,7 @@ internal fun TransactionLookupCard(
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -419,7 +415,7 @@ internal fun BroadcastTransactionCard(
     uiState: TransactionUiState,
     onAction: (TransactionAction) -> Unit,
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -533,7 +529,7 @@ private class SuccessSnackbarVisuals(override val message: String) : SnackbarVis
 
 @Composable
 internal fun TransactionDetailsCard(tx: TransactionResult) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer

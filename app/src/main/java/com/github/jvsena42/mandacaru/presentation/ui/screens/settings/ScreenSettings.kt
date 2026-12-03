@@ -53,7 +53,6 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wallet
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
@@ -107,6 +106,8 @@ import com.github.jvsena42.mandacaru.domain.model.Constants
 import com.github.jvsena42.mandacaru.domain.model.UpdateStatus
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.presentation.ui.components.ExpandableHeader
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsAction
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsSection
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsUiState
@@ -249,15 +250,11 @@ private fun ScreenSettings(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(span = heroSpan) {
-                    Text(
-                        stringResource(R.string.settings),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
+                    TerminalTitle(
+                        stringResource(R.string.settings).lowercase(),
                         modifier = Modifier
-                            .fillMaxWidth()
                             .animateItem()
                             .padding(vertical = 16.dp),
-                        textAlign = TextAlign.Center
                     )
                 }
                 item(span = heroSpan) {
@@ -277,7 +274,7 @@ private fun ScreenSettings(
                     val clipboardManager = LocalClipboardManager.current
                     val message = stringResource(R.string.node_address_copied_to_clipboard)
 
-                    Card(
+                    TerminalCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem()
@@ -575,7 +572,7 @@ private fun ScreenSettings(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                Card(
+                                TerminalCard(
                                     colors = CardDefaults.cardColors(
                                         containerColor = MaterialTheme.colorScheme.secondaryContainer
                                     )
@@ -688,7 +685,7 @@ private fun ScreenSettings(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            Card(
+                            TerminalCard(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer
                                 )
@@ -979,7 +976,7 @@ private fun ScreenSettings(
 
                 // Advanced Features toggle
                 item {
-                    Card(
+                    TerminalCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItem(),
@@ -1285,7 +1282,7 @@ internal fun SectionCard(
     showBadge: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    Card(
+    TerminalCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer

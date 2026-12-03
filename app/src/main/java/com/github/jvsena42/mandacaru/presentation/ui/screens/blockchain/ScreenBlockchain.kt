@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.BlockHeaderResult
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import kotlinx.coroutines.launch
@@ -229,14 +230,9 @@ fun ScreenBlockchainContent(
 
 @Composable
 private fun BlockchainTitle(modifier: Modifier = Modifier) {
-    Text(
-        stringResource(R.string.blockchain),
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        textAlign = TextAlign.Center
+    TerminalTitle(
+        stringResource(R.string.blockchain).lowercase(),
+        modifier = modifier.padding(vertical = 8.dp),
     )
 }
 
@@ -246,7 +242,7 @@ private fun ChainStatusCard(
     onAction: (BlockchainAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    TerminalCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -353,7 +349,7 @@ internal fun SearchCard(
     focusManager: FocusManager,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    TerminalCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -450,7 +446,7 @@ internal fun BlockHeaderCard(
     blockHeight: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    TerminalCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer

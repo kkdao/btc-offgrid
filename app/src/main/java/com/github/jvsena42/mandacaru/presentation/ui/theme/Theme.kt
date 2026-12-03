@@ -1,101 +1,67 @@
 package com.github.jvsena42.mandacaru.presentation.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
-private val lightScheme = lightColorScheme(
-    primary = primaryLight,
-    onPrimary = onPrimaryLight,
-    primaryContainer = primaryContainerLight,
-    onPrimaryContainer = onPrimaryContainerLight,
-    secondary = secondaryLight,
-    onSecondary = onSecondaryLight,
-    secondaryContainer = secondaryContainerLight,
-    onSecondaryContainer = onSecondaryContainerLight,
-    tertiary = tertiaryLight,
-    onTertiary = onTertiaryLight,
-    tertiaryContainer = tertiaryContainerLight,
-    onTertiaryContainer = onTertiaryContainerLight,
-    error = errorLight,
-    onError = onErrorLight,
-    errorContainer = errorContainerLight,
-    onErrorContainer = onErrorContainerLight,
-    background = backgroundLight,
-    onBackground = onBackgroundLight,
-    surface = surfaceLight,
-    onSurface = onSurfaceLight,
-    surfaceVariant = surfaceVariantLight,
-    onSurfaceVariant = onSurfaceVariantLight,
-    outline = outlineLight,
-    outlineVariant = outlineVariantLight,
-    scrim = scrimLight,
-    inverseSurface = inverseSurfaceLight,
-    inverseOnSurface = inverseOnSurfaceLight,
-    inversePrimary = inversePrimaryLight,
-    surfaceDim = surfaceDimLight,
-    surfaceBright = surfaceBrightLight,
-    surfaceContainerLowest = surfaceContainerLowestLight,
-    surfaceContainerLow = surfaceContainerLowLight,
-    surfaceContainer = surfaceContainerLight,
-    surfaceContainerHigh = surfaceContainerHighLight,
-    surfaceContainerHighest = surfaceContainerHighestLight,
+/** One scheme for day and night: a terminal does not have a light mode. */
+private val terminalScheme = darkColorScheme(
+    primary = TerminalColors.Phosphor,
+    onPrimary = TerminalColors.OnPhosphor,
+    primaryContainer = TerminalColors.PhosphorDeep,
+    onPrimaryContainer = TerminalColors.TextBright,
+    secondary = TerminalColors.TextSoft,
+    onSecondary = TerminalColors.OnPhosphor,
+    secondaryContainer = TerminalColors.PanelBright,
+    onSecondaryContainer = TerminalColors.TextBright,
+    tertiary = TerminalColors.Orange,
+    onTertiary = TerminalColors.OnPhosphor,
+    tertiaryContainer = TerminalColors.OrangeDeep,
+    onTertiaryContainer = TerminalColors.Amber,
+    error = TerminalColors.Red,
+    onError = TerminalColors.OnPhosphor,
+    errorContainer = TerminalColors.RedDeep,
+    onErrorContainer = TerminalColors.RedSoft,
+    background = TerminalColors.Screen,
+    onBackground = TerminalColors.Text,
+    surface = TerminalColors.Screen,
+    onSurface = TerminalColors.Text,
+    surfaceVariant = TerminalColors.PanelHigh,
+    onSurfaceVariant = TerminalColors.TextDim,
+    surfaceTint = TerminalColors.Phosphor,
+    outline = TerminalColors.LineBright,
+    outlineVariant = TerminalColors.Line,
+    scrim = Color.Black,
+    inverseSurface = TerminalColors.Text,
+    inverseOnSurface = TerminalColors.Screen,
+    inversePrimary = TerminalColors.TextFaint,
+    surfaceDim = TerminalColors.ScreenDeep,
+    surfaceBright = TerminalColors.PanelBright,
+    surfaceContainerLowest = TerminalColors.ScreenDeep,
+    surfaceContainerLow = TerminalColors.Panel,
+    surfaceContainer = TerminalColors.PanelRaised,
+    surfaceContainerHigh = TerminalColors.PanelHigh,
+    surfaceContainerHighest = TerminalColors.PanelBright,
 )
 
-private val darkScheme = darkColorScheme(
-    primary = primaryDark,
-    onPrimary = onPrimaryDark,
-    primaryContainer = primaryContainerDark,
-    onPrimaryContainer = onPrimaryContainerDark,
-    secondary = secondaryDark,
-    onSecondary = onSecondaryDark,
-    secondaryContainer = secondaryContainerDark,
-    onSecondaryContainer = onSecondaryContainerDark,
-    tertiary = tertiaryDark,
-    onTertiary = onTertiaryDark,
-    tertiaryContainer = tertiaryContainerDark,
-    onTertiaryContainer = onTertiaryContainerDark,
-    error = errorDark,
-    onError = onErrorDark,
-    errorContainer = errorContainerDark,
-    onErrorContainer = onErrorContainerDark,
-    background = backgroundDark,
-    onBackground = onBackgroundDark,
-    surface = surfaceDark,
-    onSurface = onSurfaceDark,
-    surfaceVariant = surfaceVariantDark,
-    onSurfaceVariant = onSurfaceVariantDark,
-    outline = outlineDark,
-    outlineVariant = outlineVariantDark,
-    scrim = scrimDark,
-    inverseSurface = inverseSurfaceDark,
-    inverseOnSurface = inverseOnSurfaceDark,
-    inversePrimary = inversePrimaryDark,
-    surfaceDim = surfaceDimDark,
-    surfaceBright = surfaceBrightDark,
-    surfaceContainerLowest = surfaceContainerLowestDark,
-    surfaceContainerLow = surfaceContainerLowDark,
-    surfaceContainer = surfaceContainerDark,
-    surfaceContainerHigh = surfaceContainerHighDark,
-    surfaceContainerHighest = surfaceContainerHighestDark,
+private val terminalShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(18.dp),
 )
-
 
 @Composable
-fun MandacaruTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
-) {
-    val colorScheme = when {
-        darkTheme -> darkScheme
-        else -> lightScheme
-    }
-
+fun MandacaruTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = terminalScheme,
         typography = Typography,
-        content = content
+        shapes = terminalShapes,
+        content = content,
     )
 }

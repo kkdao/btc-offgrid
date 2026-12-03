@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Mandacaru" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Dark from the first frame, so no white flash shows before the terminal screen. -->
+    <style name="Theme.Mandacaru" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/terminal_screen</item>
+    </style>
 
     <style name="Theme.Mandacaru.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>

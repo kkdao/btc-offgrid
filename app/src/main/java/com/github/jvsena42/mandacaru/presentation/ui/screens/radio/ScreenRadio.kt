@@ -12,28 +12,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,9 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -57,6 +44,24 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
+import com.github.jvsena42.mandacaru.presentation.ui.components.SignalBars
+import com.github.jvsena42.mandacaru.presentation.ui.components.StatusLed
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButton
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButtonKind
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalField
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalHint
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalLog
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalPanel
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalSwitchRow
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
+import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import org.koin.androidx.compose.koinViewModel
@@ -88,7 +93,7 @@ fun ScreenRadioContent(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(TerminalColors.Screen),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
@@ -99,46 +104,31 @@ fun ScreenRadioContent(
                 .statusBarsPadding()
                 .padding(horizontal = layout.horizontalPadding)
                 .padding(top = 16.dp, bottom = bottomContentPadding + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(
-                stringResource(R.string.radio_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            ConnectionCard(uiState = uiState, onAction = onAction)
-            RoleCard(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
-            if (!uiState.isExit) ExitPickerCard(uiState = uiState, onAction = onAction)
-            LogCard(lines = uiState.logLines)
+            TerminalTitle(stringResource(R.string.radio_title)) {
+                StatusLed(color = ledColor(uiState.radioState), isPulsing = isBusy(uiState))
+            }
+            LinkPanel(uiState = uiState, onAction = onAction)
+            RolePanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
+            if (!uiState.isExit) ExitPanel(uiState = uiState, onAction = onAction)
+            LogPanel(lines = uiState.logLines)
         }
     }
 }
 
-@Composable
-private fun RadioCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            content()
-        }
-    }
+private fun isBusy(uiState: RadioUiState): Boolean =
+    uiState.isScanning || uiState.radioState is RadioState.Connecting
+
+private fun ledColor(state: RadioState): Color = when (state) {
+    RadioState.Connected -> TerminalColors.Phosphor
+    RadioState.Connecting -> TerminalColors.Amber
+    RadioState.Disconnected -> TerminalColors.TextFaint
+    is RadioState.Failed -> TerminalColors.Red
 }
 
 @Composable
-private fun Hint(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier = modifier,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun ConnectionCard(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     val context = LocalContext.current
     val currentOnAction by rememberUpdatedState(onAction)
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -158,139 +148,157 @@ private fun ConnectionCard(uiState: RadioUiState, onAction: (RadioAction) -> Uni
         }
     }
     val isConnected = uiState.radioState is RadioState.Connected
+    val isLinked = isConnected || uiState.radioState is RadioState.Connecting
 
-    RadioCard(title = stringResource(R.string.radio_connection_title)) {
-        Text(
-            statusText(uiState.radioState),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.testTag("radio_status"),
-        )
+    TerminalPanel(title = stringResource(R.string.radio_connection_title), isLit = isConnected) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatusLed(color = ledColor(uiState.radioState), isPulsing = isBusy(uiState))
+            Text(
+                statusText(uiState.radioState),
+                color = ledColor(uiState.radioState).takeIf { isLinked } ?: TerminalColors.Text,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.testTag("radio_status"),
+            )
+        }
         uiState.ownRadio?.let { OwnRadioDetails(it) }
-        if (uiState.isScanning || uiState.radioState is RadioState.Connecting) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (isBusy(uiState)) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = TerminalColors.Phosphor,
+                trackColor = TerminalColors.Line,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            TerminalButton(
+                text = stringResource(R.string.radio_scan),
                 onClick = onScan,
-                enabled = !uiState.isScanning,
+                kind = if (isLinked) TerminalButtonKind.OUTLINE else TerminalButtonKind.SOLID,
+                isEnabled = !uiState.isScanning,
                 modifier = Modifier.testTag("radio_scan"),
-            ) {
-                Text(stringResource(R.string.radio_scan))
-            }
-            if (isConnected || uiState.radioState is RadioState.Connecting) {
-                OutlinedButton(
+            )
+            if (isLinked) {
+                TerminalButton(
+                    text = stringResource(R.string.radio_disconnect),
                     onClick = { onAction(RadioAction.OnClickDisconnect) },
+                    kind = TerminalButtonKind.DANGER,
                     modifier = Modifier.testTag("radio_disconnect"),
-                ) {
-                    Text(stringResource(R.string.radio_disconnect))
-                }
+                )
             }
         }
-        if (uiState.scanMessage.isNotEmpty()) Hint(uiState.scanMessage)
+        if (uiState.scanMessage.isNotEmpty()) TerminalHint(uiState.scanMessage, color = TerminalColors.Amber)
         uiState.foundRadios.forEach { radio ->
             FoundRadioRow(radio = radio, onClick = { onAction(RadioAction.OnClickFoundRadio(radio)) })
         }
-        Hint(stringResource(R.string.radio_pin_note))
+        TerminalHint(stringResource(R.string.radio_pin_note))
     }
 }
 
 @Composable
 private fun OwnRadioDetails(own: OwnRadio) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            stringResource(R.string.radio_own_name, own.name, radioIdText(own.id)),
-            style = MaterialTheme.typography.bodyMedium,
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        TerminalField(
+            label = stringResource(R.string.radio_field_name),
+            value = "${own.name} ${radioIdText(own.id)}",
             modifier = Modifier.testTag("radio_own_name"),
         )
         if (own.region != null) {
-            Text(
-                stringResource(R.string.radio_own_region, own.region),
-                style = MaterialTheme.typography.bodyMedium,
+            TerminalField(
+                label = stringResource(R.string.radio_field_region),
+                value = own.region,
                 modifier = Modifier.testTag("radio_own_region"),
             )
         } else {
-            Text(
+            TerminalHint(
                 stringResource(R.string.radio_region_unset),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
+                color = TerminalColors.Red,
                 modifier = Modifier.testTag("radio_own_region"),
             )
         }
     }
+}
+
+/** A tappable line inside a panel: a darker box with a thin border. */
+@Composable
+private fun PanelRow(onClick: () -> Unit, tag: String, isLit: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    val shape = MaterialTheme.shapes.small
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (isLit) TerminalColors.PhosphorDeep else TerminalColors.PanelHigh)
+            .border(1.dp, if (isLit) TerminalColors.Phosphor else TerminalColors.Line, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        content = content,
+    )
 }
 
 @Composable
 private fun FoundRadioRow(radio: FoundRadio, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp)
-            .testTag("radio_found_item"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    PanelRow(onClick = onClick, tag = "radio_found_item") {
+        SignalBars(rssi = radio.rssi)
         Column(modifier = Modifier.weight(1f)) {
-            Text(radio.name ?: stringResource(R.string.radio_unnamed), style = MaterialTheme.typography.bodyLarge)
-            Hint(radio.rssi?.let { stringResource(R.string.radio_found_signal, radio.address, it) } ?: radio.address)
+            Text(
+                radio.name ?: stringResource(R.string.radio_unnamed),
+                color = TerminalColors.TextBright,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                radio.rssi?.let { stringResource(R.string.radio_found_signal, radio.address, it) } ?: radio.address,
+                color = TerminalColors.TextDim,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Text(
             stringResource(R.string.radio_connect),
+            color = TerminalColors.Phosphor,
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
 
 @Composable
-private fun RoleCard(uiState: RadioUiState, onAction: (RadioAction) -> Unit, restartApplication: () -> Unit) {
-    RadioCard(title = stringResource(R.string.radio_role_title)) {
-        SwitchRow(
+private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, restartApplication: () -> Unit) {
+    TerminalPanel(title = stringResource(R.string.radio_role_title), isLit = uiState.isExit) {
+        TerminalSwitchRow(
             title = stringResource(R.string.radio_exit_switch),
             hint = stringResource(R.string.radio_exit_hint),
             isChecked = uiState.isExit,
-            tag = "toggle_exit",
+            switchTag = "toggle_exit",
             onChange = { onAction(RadioAction.OnToggleExit(it)) },
         )
-        HorizontalDivider()
-        SwitchRow(
+        HorizontalDivider(color = TerminalColors.Line)
+        TerminalSwitchRow(
             title = stringResource(R.string.radio_sender_only_switch),
             hint = stringResource(R.string.radio_sender_only_hint),
             isChecked = uiState.isSenderOnly,
-            tag = "toggle_sender_only",
+            switchTag = "toggle_sender_only",
             onChange = { onAction(RadioAction.OnToggleSenderOnly(it)) },
         )
         if (uiState.needsRestart) {
-            Button(onClick = restartApplication, modifier = Modifier.testTag("radio_restart")) {
-                Text(stringResource(R.string.radio_restart))
-            }
+            TerminalButton(
+                text = stringResource(R.string.radio_restart),
+                onClick = restartApplication,
+                kind = TerminalButtonKind.SOLID,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("radio_restart"),
+            )
         }
     }
 }
 
 @Composable
-private fun SwitchRow(title: String, hint: String, isChecked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Hint(hint)
-        }
-        Switch(
-            checked = isChecked,
-            onCheckedChange = onChange,
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .testTag(tag),
-        )
-    }
-}
-
-@Composable
-private fun ExitPickerCard(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
-    RadioCard(title = stringResource(R.string.radio_exit_picker_title)) {
-        Hint(stringResource(R.string.radio_exit_picker_hint))
+private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+    TerminalPanel(title = stringResource(R.string.radio_exit_picker_title)) {
+        TerminalHint(stringResource(R.string.radio_exit_picker_hint))
         if (uiState.nodes.isEmpty()) {
             Text(
                 stringResource(R.string.radio_no_nodes),
+                color = TerminalColors.Amber,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("radio_no_nodes"),
             )
@@ -307,42 +315,44 @@ private fun ExitPickerCard(uiState: RadioUiState, onAction: (RadioAction) -> Uni
 
 @Composable
 private fun ExitRow(node: RadioNode, isSelected: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .testTag("radio_exit_item"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = isSelected, onClick = onClick)
+    PanelRow(onClick = onClick, tag = "radio_exit_item", isLit = isSelected) {
+        Text(
+            if (isSelected) "(*)" else "( )",
+            color = if (isSelected) TerminalColors.Phosphor else TerminalColors.TextFaint,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.semantics { selected = isSelected },
+        )
         Column(modifier = Modifier.weight(1f)) {
-            Text(node.name, style = MaterialTheme.typography.bodyLarge)
-            val key = stringResource(if (node.hasKey) R.string.radio_key_known else R.string.radio_key_unknown)
-            Hint("${radioIdText(node.id)}  $key")
+            Text(node.name, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
+            Text(radioIdText(node.id), color = TerminalColors.TextDim, style = MaterialTheme.typography.bodySmall)
         }
+        Text(
+            stringResource(if (node.hasKey) R.string.radio_key_known else R.string.radio_key_unknown),
+            color = if (node.hasKey) TerminalColors.TextSoft else TerminalColors.Amber,
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 
 @Composable
-private fun LogCard(lines: List<String>) {
+private fun LogPanel(lines: List<String>) {
     val clipboard = LocalClipboardManager.current
-    RadioCard(title = stringResource(R.string.radio_log_title)) {
-        TextButton(
-            onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) },
-            enabled = lines.isNotEmpty(),
-            modifier = Modifier.testTag("radio_log_copy"),
-        ) {
-            Text(stringResource(R.string.radio_log_copy))
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        SelectionContainer {
-            Text(
-                text = if (lines.isEmpty()) stringResource(R.string.radio_log_empty) else lines.joinToString("\n"),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.testTag("radio_log"),
+    TerminalPanel(
+        title = stringResource(R.string.radio_log_title),
+        trailing = {
+            TerminalButton(
+                text = stringResource(R.string.radio_log_copy),
+                onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) },
+                isEnabled = lines.isNotEmpty(),
+                modifier = Modifier.testTag("radio_log_copy"),
             )
-        }
+        },
+    ) {
+        TerminalLog(
+            lines = lines,
+            emptyText = stringResource(R.string.radio_log_empty),
+            modifier = Modifier.testTag("radio_log"),
+        )
     }
 }
 
@@ -366,7 +376,7 @@ private fun hasBluetoothPermissions(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
     }
 
-@PreviewLightDark
+@Preview
 @Composable
 private fun ScreenRadioPreview() {
     MandacaruTheme {

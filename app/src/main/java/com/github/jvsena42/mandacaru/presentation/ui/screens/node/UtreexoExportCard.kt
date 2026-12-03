@@ -15,7 +15,6 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -30,6 +29,7 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.presentation.ui.components.ExpandableHeader
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 
 @Composable
@@ -41,7 +41,7 @@ fun UtreexoExportCard(
     onShareClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    TerminalCard(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,

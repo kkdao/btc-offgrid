@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.NetworkPing
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
 import java.text.NumberFormat
 
 @Composable
@@ -182,7 +182,7 @@ private fun HeroStatusBand(
     )
     val allDone = steps.allDone
 
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -382,7 +382,7 @@ private fun TabletPeersCard(
     onPingClick: () -> Unit,
     onRequestDisconnect: (String) -> Unit,
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -458,7 +458,7 @@ private fun TabletPeersCard(
 
 @Composable
 private fun TabletDiagnosticsCard(uiState: NodeUiState) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,

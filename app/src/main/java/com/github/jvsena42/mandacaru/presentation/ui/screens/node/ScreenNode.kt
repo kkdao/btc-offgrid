@@ -65,7 +65,6 @@ import androidx.compose.material.icons.outlined.NetworkPing
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,12 +91,13 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import java.text.NumberFormat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
@@ -223,7 +223,7 @@ fun ScreenNode(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (uiState.isWaitingForWifi) {
-                Card(
+                TerminalCard(
                     modifier = bannerWidth
                         .padding(horizontal = bannerHorizontalPadding, vertical = 8.dp),
                     colors = CardDefaults.cardColors(
@@ -588,20 +588,15 @@ private fun ScreenNodeOverlays(
 
 @Composable
 private fun NodeTitle() {
-    Text(
-        stringResource(R.string.node),
-        style = MaterialTheme.typography.headlineSmall,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        textAlign = TextAlign.Center
+    TerminalTitle(
+        stringResource(R.string.node).lowercase(),
+        modifier = Modifier.padding(vertical = 8.dp),
     )
 }
 
 @Composable
 internal fun NetworkInfoCard(uiState: NodeUiState) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -673,7 +668,7 @@ private fun PeersCard(
     onPingClick: () -> Unit,
     onRequestDisconnect: (String) -> Unit,
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -743,7 +738,7 @@ private fun DiagnosticsCard(
     uiState: NodeUiState,
     onToggle: () -> Unit,
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -924,7 +919,7 @@ private fun SyncProgressCard(
     val percentageText = inputs.percentageText()
     val steps = computeSyncStepStates(phase, syncDecimal, filterSyncDecimal)
 
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1147,7 +1142,7 @@ internal fun ErrorWarningCard(
     titleModifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer
@@ -1240,7 +1235,7 @@ private fun AddDescriptorSnackbar(onAdd: () -> Unit, onDismiss: () -> Unit) {
 
 @Composable
 internal fun UtreexoWarningCard() {
-    Card(
+    TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer
