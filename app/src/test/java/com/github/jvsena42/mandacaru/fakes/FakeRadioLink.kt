@@ -1,0 +1,52 @@
+package com.github.jvsena42.mandacaru.fakes
+
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asFlow
+
+/**
+ * Hand-rolled fake of [RadioLink]. Records what was sent, answers every send with [onSend]
+ * (delivered by default) and lets a test push messages in with [receive].
+ */
+class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
+
+    override val state = MutableStateFlow<RadioState>(RadioState.Connected)
+    override val ownRadio = MutableStateFlow<OwnRadio?>(OwnRadio(ownId, "Fake radio", "JP"))
+    override val nodes = MutableStateFlow<List<RadioNode>>(emptyList())
+
+    private val messages = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
+    override val incoming: Flow<RadioMessage> = messages
+
+    var foundRadios: List<FoundRadio> = emptyList()
+    val connectedTo = mutableListOf<FoundRadio>()
+    val sent = mutableListOf<Pair<Long, ByteArray>>()
+    var onSend: suspend (to: Long, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
+
+    suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true) {
+        messages.emit(RadioMessage(from, bytes, encrypted))
+    }
+
+    override fun scan(): Flow<FoundRadio> = foundRadios.asFlow()
+
+    override suspend fun connect(radio: FoundRadio) {
+        connectedTo.add(radio)
+        state.value = RadioState.Connected
+    }
+
+    override suspend fun disconnect() {
+        state.value = RadioState.Disconnected
+    }
+
+    override suspend fun send(to: Long, bytes: ByteArray): SendResult {
+        sent.add(to to bytes)
+        return onSend(to, bytes)
+    }
+}
