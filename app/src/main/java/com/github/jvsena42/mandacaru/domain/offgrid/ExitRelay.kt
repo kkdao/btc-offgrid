@@ -1,0 +1,148 @@
+package com.github.jvsena42.mandacaru.domain.offgrid
+
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import kotlinx.coroutines.flow.firstOrNull
+import java.io.IOException
+
+/**
+ * The exit side of the radio link: takes the messages a radio received, joins transaction
+ * parts, hands a complete transaction to the node and returns the answer to radio back.
+ *
+ * Every message comes from a stranger's radio. Nothing reaches the node unless the joined
+ * bytes hash to their session id, read as a fully signed raw transaction, and the sender and
+ * the exit as a whole are inside their limits. An exit cannot change a transaction: the
+ * exact bytes that were received are the ones broadcast.
+ *
+ * Not thread safe: feed it from one coroutine, one message at a time.
+ */
+class ExitRelay(
+    private val decoder: TransactionDecoder,
+    private val rpc: FlorestaRpc,
+    private val nowMs: () -> Long,
+) {
+    private class SenderState {
+        var lastAttemptMs: Long? = null
+        var toldBusy = false
+        var sentSessionId: Int? = null
+        var sentReply: ByteArray? = null
+    }
+
+    private val reassembler = TxReassembler(nowMs)
+
+    /** Keyed by the sender's radio id, oldest first. */
+    private val senders = LinkedHashMap<Long, SenderState>()
+    private val recentAttemptsMs = ArrayDeque<Long>()
+
+    /**
+     * @param sender the radio id the message came from.
+     * @return the bytes to send back to [sender], or null when there is nothing to say.
+     */
+    suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? {
+        val part = OffgridCodec.decode(bytes) as? OffgridMessage.TxPart ?: return null
+        repeatedAnswer(sender, part)?.let { return it }
+        val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
+        val state = stateFor(sender)
+        if (!withinLimits(state)) return busyAnswer(state, complete.sessionId)
+        noteAttempt(state)
+        val answer = broadcast(complete)
+        if (answer is OffgridMessage.Sent) {
+            state.sentSessionId = complete.sessionId
+            state.sentReply = OffgridCodec.encode(answer)
+        }
+        return OffgridCodec.encode(answer)
+    }
+
+    /**
+     * The last part of a transaction this exit already sent arrives again when the answer
+     * was lost on the way back: repeat the answer, do not broadcast twice.
+     */
+    private fun repeatedAnswer(sender: Long, part: OffgridMessage.TxPart): ByteArray? {
+        val state = senders[sender] ?: return null
+        val isRepeat = part.sessionId == state.sentSessionId && part.index == part.count - 1
+        return if (isRepeat) state.sentReply else null
+    }
+
+    private fun stateFor(sender: Long): SenderState =
+        senders[sender] ?: SenderState().also {
+            if (senders.size >= MAX_TRACKED_SENDERS) senders.remove(senders.keys.first())
+            senders[sender] = it
+        }
+
+    private fun withinLimits(state: SenderState): Boolean {
+        val now = nowMs()
+        while (recentAttemptsMs.isNotEmpty() && now - recentAttemptsMs.first() >= WINDOW_MS) {
+            recentAttemptsMs.removeFirst()
+        }
+        val senderIsFree = state.lastAttemptMs?.let { now - it >= WINDOW_MS } ?: true
+        return senderIsFree && recentAttemptsMs.size < MAX_ATTEMPTS_PER_WINDOW
+    }
+
+    private fun noteAttempt(state: SenderState) {
+        val now = nowMs()
+        state.lastAttemptMs = now
+        state.toldBusy = false
+        recentAttemptsMs.addLast(now)
+    }
+
+    /** One "too many requests" per sender and window, so the exit cannot be made to chatter. */
+    private fun busyAnswer(state: SenderState, sessionId: Int): ByteArray? {
+        if (state.toldBusy) return null
+        state.toldBusy = true
+        return OffgridCodec.encode(
+            OffgridMessage.Failed(sessionId, RelayError.TOO_MANY_REQUESTS, "Try again in a minute."),
+        )
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage {
+        val sessionId = complete.sessionId
+        val rawHex = complete.rawTx.toHexString()
+        if (isPsbt(complete.rawTx)) {
+            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Send the final transaction.")
+        }
+        val decoded = decoder.decode(complete.rawTx, ScanTransport.SINGLE).getOrElse {
+            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, it.message.orEmpty())
+        }
+        if (!decoded.rawHex.equals(rawHex, ignoreCase = true)) {
+            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Not in standard form.")
+        }
+        val txid = txidBytes(decoded.txid)
+            ?: return OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid.")
+        val response = runSuspendCatching { rpc.sendRawTransaction(rawHex).firstOrNull() }.getOrElse { Result.failure(it) }
+            ?: return OffgridMessage.Failed(sessionId, RelayError.NODE_NOT_READY, "The node did not answer.")
+        return response.fold(
+            onSuccess = {
+                if (it.result.equals(decoded.txid, ignoreCase = true)) {
+                    OffgridMessage.Sent(sessionId, txid)
+                } else {
+                    OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, "The node answered another txid.")
+                }
+            },
+            onFailure = {
+                val error = if (it is IOException) RelayError.NODE_NOT_READY else RelayError.REJECTED_BY_NODE
+                OffgridMessage.Failed(sessionId, error, it.message.orEmpty())
+            },
+        )
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun txidBytes(txid: String): ByteArray? =
+        runCatching { txid.hexToByteArray() }.getOrNull()?.takeIf { it.size == OffgridCodec.TXID_BYTES }
+
+    private fun isPsbt(bytes: ByteArray): Boolean =
+        bytes.size >= PSBT_MAGIC.size && PSBT_MAGIC.indices.all { bytes[it] == PSBT_MAGIC[it] }
+
+    companion object {
+        /** A sender gets one transaction per window. */
+        const val WINDOW_MS = 60 * 1000L
+
+        /** All senders together get this many per window. */
+        const val MAX_ATTEMPTS_PER_WINDOW = 10
+        const val MAX_TRACKED_SENDERS = 64
+
+        private val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
+    }
+}

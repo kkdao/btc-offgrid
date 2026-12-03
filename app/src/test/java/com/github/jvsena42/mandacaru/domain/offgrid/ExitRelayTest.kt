@@ -1,0 +1,313 @@
+package com.github.jvsena42.mandacaru.domain.offgrid
+
+import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
+import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
+import com.github.jvsena42.mandacaru.domain.scan.PayloadType
+import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
+import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+
+@OptIn(ExperimentalStdlibApi::class)
+class ExitRelayTest {
+
+    private var now = 0L
+    private val rpc = FakeFlorestaRpc().apply { sendRawTransactionResult = nodeAnswers(TXID) }
+    private val decoder = FakeDecoder()
+    private val relay = ExitRelay(decoder, rpc) { now }
+
+    private val alice = 0xA11CEL
+    private val rawTx = transaction(seed = 1)
+
+    private fun transaction(seed: Int, size: Int = 500) = ByteArray(size) { (it * 7 + seed).toByte() }
+
+    private fun nodeAnswers(txid: String) =
+        Result.success(SendRawTransactionResponse(id = 1, jsonrpc = "2.0", result = txid))
+
+    private fun partsOf(tx: ByteArray) = TxChunker.split(tx, TxChunker.MESH_MESSAGE_BYTES)
+
+    /** Feeds every part of [tx] through the exit and returns its answer to the last one. */
+    private suspend fun deliver(sender: Long, tx: ByteArray): OffgridMessage? {
+        var reply: ByteArray? = null
+        for (part in partsOf(tx)) reply = relay.onMessage(sender, OffgridCodec.encode(part))
+        return reply?.let(OffgridCodec::decode)
+    }
+
+    private fun assertFailed(expected: RelayError, reply: OffgridMessage?) {
+        assertTrue("expected Failed($expected), got $reply", reply is OffgridMessage.Failed)
+        assertEquals(expected, (reply as OffgridMessage.Failed).error)
+        assertEquals(TxChunker.sessionIdOf(rawTx), reply.sessionId)
+    }
+
+    private fun assertSent(tx: ByteArray, reply: OffgridMessage?) {
+        assertTrue("expected Sent, got $reply", reply is OffgridMessage.Sent)
+        assertEquals(TxChunker.sessionIdOf(tx), (reply as OffgridMessage.Sent).sessionId)
+        assertEquals(TXID, reply.txid.toHexString())
+    }
+
+    // --- the good case ---
+
+    @Test
+    fun `a complete signed transaction is broadcast once with the exact bytes`() = runTest {
+        val reply = deliver(alice, rawTx)
+
+        assertSent(rawTx, reply)
+        assertEquals(listOf(rawTx.toHexString()), rpc.sentRawTransactions)
+    }
+
+    @Test
+    fun `nothing is broadcast before the last part arrives`() = runTest {
+        val parts = partsOf(rawTx)
+
+        assertNull(relay.onMessage(alice, OffgridCodec.encode(parts[0])))
+        assertNull(relay.onMessage(alice, OffgridCodec.encode(parts[1])))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a repeat of the last part gets the same answer and no second broadcast`() = runTest {
+        val parts = partsOf(rawTx)
+        val first = parts.map { relay.onMessage(alice, OffgridCodec.encode(it)) }.last()
+
+        val second = relay.onMessage(alice, OffgridCodec.encode(parts.last()))
+
+        assertNotNull(first)
+        assertArrayEquals(first, second)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `the whole transaction sent again is not broadcast twice`() = runTest {
+        deliver(alice, rawTx)
+
+        assertSent(rawTx, deliver(alice, rawTx))
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    // --- bad input never reaches the node ---
+
+    @Test
+    fun `junk bytes are ignored`() = runTest {
+        assertNull(relay.onMessage(alice, ByteArray(40) { 0x5A }))
+        assertNull(relay.onMessage(alice, ByteArray(0)))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a result message arriving at the exit is ignored`() = runTest {
+        val sent = OffgridCodec.encode(OffgridMessage.Sent(TxChunker.sessionIdOf(rawTx), ByteArray(OffgridCodec.TXID_BYTES)))
+        val failed = OffgridCodec.encode(OffgridMessage.Failed(1, RelayError.UNKNOWN, "x"))
+
+        assertNull(relay.onMessage(alice, sent))
+        assertNull(relay.onMessage(alice, failed))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a damaged part stops the transaction`() = runTest {
+        val parts = partsOf(rawTx)
+        val damaged = parts[1].data.copyOf().also { it[10] = (it[10] + 1).toByte() }
+        val forged = OffgridMessage.TxPart(parts[1].sessionId, 1, parts.size, damaged)
+
+        relay.onMessage(alice, OffgridCodec.encode(parts[0]))
+        relay.onMessage(alice, OffgridCodec.encode(forged))
+
+        assertNull(relay.onMessage(alice, OffgridCodec.encode(parts[2])))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a made up session id stops the transaction`() = runTest {
+        var reply: ByteArray? = null
+        for (part in partsOf(rawTx)) {
+            val forged = OffgridMessage.TxPart(part.sessionId + 1, part.index, part.count, part.data)
+            reply = relay.onMessage(alice, OffgridCodec.encode(forged))
+        }
+
+        assertNull(reply)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a PSBT is refused`() = runTest {
+        val psbt = PSBT_MAGIC + ByteArray(100) { it.toByte() }
+
+        val reply = deliver(alice, psbt)
+
+        assertTrue(reply is OffgridMessage.Failed)
+        assertEquals(RelayError.NOT_A_TRANSACTION, (reply as OffgridMessage.Failed).error)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `bytes the decoder refuses are not broadcast`() = runTest {
+        decoder.result = { Result.failure(TransactionDecodeException("This transaction isn't fully signed.")) }
+
+        val reply = deliver(alice, rawTx)
+
+        assertFailed(RelayError.NOT_A_TRANSACTION, reply)
+        assertEquals("This transaction isn't fully signed.", (reply as OffgridMessage.Failed).detail)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `bytes the decoder reads as another transaction are not broadcast`() = runTest {
+        decoder.result = { Result.success(decoded(rawHex = transaction(seed = 2).toHexString())) }
+
+        assertFailed(RelayError.NOT_A_TRANSACTION, deliver(alice, rawTx))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a decoder txid that is not 32 bytes is not broadcast`() = runTest {
+        decoder.result = { Result.success(decoded(rawHex = it.toHexString(), txid = "abcd")) }
+
+        assertFailed(RelayError.UNKNOWN, deliver(alice, rawTx))
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    // --- limits ---
+
+    @Test
+    fun `a second transaction inside a minute gets one refusal then silence`() = runTest {
+        val second = transaction(seed = 2)
+        val third = transaction(seed = 3)
+        deliver(alice, rawTx)
+
+        now = ExitRelay.WINDOW_MS - 1
+        val refusal = deliver(alice, second)
+        val silence = deliver(alice, third)
+
+        assertTrue(refusal is OffgridMessage.Failed)
+        assertEquals(RelayError.TOO_MANY_REQUESTS, (refusal as OffgridMessage.Failed).error)
+        assertEquals(TxChunker.sessionIdOf(second), refusal.sessionId)
+        assertNull(silence)
+        assertEquals(listOf(rawTx.toHexString()), rpc.sentRawTransactions)
+    }
+
+    @Test
+    fun `a sender may send again after a minute`() = runTest {
+        val second = transaction(seed = 2)
+        deliver(alice, rawTx)
+
+        now = ExitRelay.WINDOW_MS
+
+        assertSent(second, deliver(alice, second))
+        assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a refused transaction also uses up the sender's minute`() = runTest {
+        decoder.result = { Result.failure(TransactionDecodeException("no")) }
+        deliver(alice, rawTx)
+        decoder.result = null
+
+        val reply = deliver(alice, transaction(seed = 2))
+
+        assertEquals(RelayError.TOO_MANY_REQUESTS, (reply as OffgridMessage.Failed).error)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `all senders together are limited per minute`() = runTest {
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW) { assertSent(transaction(it), deliver(it.toLong(), transaction(it))) }
+
+        val late = transaction(seed = 99)
+        val reply = deliver(0xBEEFL, late)
+
+        assertTrue(reply is OffgridMessage.Failed)
+        assertEquals(RelayError.TOO_MANY_REQUESTS, (reply as OffgridMessage.Failed).error)
+        assertEquals(ExitRelay.MAX_ATTEMPTS_PER_WINDOW, rpc.sentRawTransactions.size)
+
+        now = ExitRelay.WINDOW_MS
+        assertSent(late, deliver(0xBEEFL, late))
+    }
+
+    // --- the node's answer ---
+
+    @Test
+    fun `a node refusal is reported`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(IllegalStateException("bad-txns-inputs-missingorspent"))
+
+        val reply = deliver(alice, rawTx)
+
+        assertFailed(RelayError.REJECTED_BY_NODE, reply)
+        assertEquals("bad-txns-inputs-missingorspent", (reply as OffgridMessage.Failed).detail)
+    }
+
+    @Test
+    fun `a node that cannot be reached is reported as not ready`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(IOException("Connection refused"))
+
+        assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
+    }
+
+    @Test
+    fun `a node call that throws is reported and does not crash the exit`() = runTest {
+        val throwing = object : FakeFlorestaRpc() {
+            override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> =
+                flow { throw IOException("socket closed") }
+        }
+        val relay = ExitRelay(decoder, throwing) { now }
+        var reply: ByteArray? = null
+        for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
+
+        assertFailed(RelayError.NODE_NOT_READY, reply?.let(OffgridCodec::decode))
+    }
+
+    @Test
+    fun `a node that gives no answer is reported as not ready`() = runTest {
+        val silent = object : FakeFlorestaRpc() {
+            override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow { }
+        }
+        val relay = ExitRelay(decoder, silent) { now }
+        var reply: ByteArray? = null
+        for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
+
+        assertFailed(RelayError.NODE_NOT_READY, reply?.let(OffgridCodec::decode))
+    }
+
+    @Test
+    fun `a node answering another txid is not reported as sent`() = runTest {
+        rpc.sendRawTransactionResult = nodeAnswers("cd".repeat(OffgridCodec.TXID_BYTES))
+
+        assertFailed(RelayError.REJECTED_BY_NODE, deliver(alice, rawTx))
+    }
+
+    private class FakeDecoder : TransactionDecoder {
+        /** Null means: read the bytes as a signed transaction whose txid is [TXID]. */
+        var result: ((ByteArray) -> Result<DecodedTransaction>)? = null
+
+        override fun decode(payload: ByteArray, transport: ScanTransport): Result<DecodedTransaction> =
+            result?.invoke(payload) ?: Result.success(decoded(rawHex = payload.toHexString()))
+    }
+
+    private companion object {
+        val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)
+        val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
+
+        fun decoded(rawHex: String, txid: String = TXID) = DecodedTransaction(
+            rawHex = rawHex,
+            txid = txid,
+            inputCount = 1,
+            outputCount = 2,
+            totalOutSats = 1_000,
+            feeSats = null,
+            feeRateSatVb = null,
+            vsize = 150,
+            weight = 600,
+            payloadType = PayloadType.TRANSACTION,
+            transport = ScanTransport.SINGLE,
+        )
+    }
+}
