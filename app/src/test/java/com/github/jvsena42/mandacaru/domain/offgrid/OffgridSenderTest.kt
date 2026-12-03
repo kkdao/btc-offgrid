@@ -1,0 +1,220 @@
+package com.github.jvsena42.mandacaru.domain.offgrid
+
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
+import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class OffgridSenderTest {
+
+    private val link = FakeRadioLink()
+    private val sender = OffgridSender(link, resultTimeoutMs = TIMEOUT_MS)
+
+    private val exit = 0xE817L
+    private val stranger = 0x5712A46E2L and 0xFFFFFFFFL
+    private val rawTx = ByteArray(500) { (it * 7).toByte() }
+    private val txid = ByteArray(OffgridCodec.TXID_BYTES) { it.toByte() }
+    private val sessionId = TxChunker.sessionIdOf(rawTx)
+    private val parts = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES)
+
+    private fun sent(session: Int = sessionId, id: ByteArray = txid) = OffgridCodec.encode(OffgridMessage.Sent(session, id))
+
+    private fun failed(error: RelayError, detail: String = "") =
+        OffgridCodec.encode(OffgridMessage.Failed(sessionId, error, detail))
+
+    /** Starts a send and runs it until it waits for the exit's answer. */
+    private fun TestScope.startSend(steps: MutableList<Step> = mutableListOf()) =
+        async { sender.send(exit, rawTx, txid) { steps.add(it) } }.also { runCurrent() }
+
+    // --- sending the parts ---
+
+    @Test
+    fun `parts go to the exit in order, each once`() = runTest {
+        val steps = mutableListOf<Step>()
+        val report = startSend(steps)
+
+        assertEquals(parts.size, link.sent.size)
+        link.sent.forEachIndexed { index, (to, bytes) ->
+            assertEquals(exit, to)
+            assertArrayEquals(OffgridCodec.encode(parts[index]), bytes)
+        }
+        assertEquals(Step.WaitingForExit, steps.last())
+        assertFalse(report.isCompleted)
+        report.cancel()
+    }
+
+    @Test
+    fun `the next part waits for the acknowledgement of the one before`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSend = { _, _ -> gate.await().let { SendResult.Delivered } }
+
+        val report = startSend()
+
+        assertEquals(1, link.sent.size)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(parts.size, link.sent.size)
+        report.cancel()
+    }
+
+    @Test
+    fun `a part that is not acknowledged is tried three times and then given up`() = runTest {
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NO_ACK) }
+
+        val report = startSend().await()
+
+        assertEquals(Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.NO_ACK)), report)
+        assertEquals(3, link.sent.size)
+    }
+
+    @Test
+    fun `a part acknowledged on the second try lets the send go on`() = runTest {
+        var calls = 0
+        link.onSend = { _, _ -> if (++calls == 1) SendResult.Failed(SendFailureReason.NO_ACK) else SendResult.Delivered }
+
+        val report = startSend()
+
+        assertEquals(parts.size + 1, link.sent.size)
+        assertArrayEquals(link.sent[0].second, link.sent[1].second)
+        assertFalse(report.isCompleted)
+        report.cancel()
+    }
+
+    @Test
+    fun `an unknown key stops at once`() = runTest {
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN) }
+
+        val report = startSend().await()
+
+        assertEquals(Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.KEY_UNKNOWN)), report)
+        assertEquals(1, link.sent.size)
+    }
+
+    @Test
+    fun `a transaction too large for the radio is not sent`() = runTest {
+        val report = sender.send(exit, ByteArray(TxChunker.MAX_TX_BYTES + 1), txid)
+
+        assertEquals(Report.TooLarge, report)
+        assertTrue(link.sent.isEmpty())
+    }
+
+    // --- the exit's answer ---
+
+    @Test
+    fun `the exit's answer with the phone's own txid is reported as sent`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `an answer from another radio is not believed`() = runTest {
+        val report = startSend()
+
+        link.receive(stranger, sent())
+        runCurrent()
+
+        assertFalse(report.isCompleted)
+        advanceTimeBy(2 * TIMEOUT_MS + 1)
+        assertEquals(Report.NoAnswer, report.await())
+    }
+
+    @Test
+    fun `an answer for another transaction is not believed`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, sent(session = sessionId + 1))
+        runCurrent()
+
+        assertFalse(report.isCompleted)
+        report.cancel()
+    }
+
+    @Test
+    fun `an answer with another txid is not reported as sent`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, sent(id = ByteArray(OffgridCodec.TXID_BYTES) { 0x55 }))
+
+        assertEquals(Report.WrongAnswer, report.await())
+    }
+
+    @Test
+    fun `the exit's refusal is reported with its reason`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, failed(RelayError.REJECTED_BY_NODE, "bad-txns"))
+
+        assertEquals(Report.ExitRefused(RelayError.REJECTED_BY_NODE, "bad-txns"), report.await())
+    }
+
+    @Test
+    fun `a transaction part or junk from the exit is not an answer`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, OffgridCodec.encode(parts[0]))
+        link.receive(exit, ByteArray(40) { 0x5A })
+        runCurrent()
+
+        assertFalse(report.isCompleted)
+        report.cancel()
+    }
+
+    @Test
+    fun `with no answer the last part is asked once more and then it gives up`() = runTest {
+        val steps = mutableListOf<Step>()
+        val report = startSend(steps)
+
+        advanceTimeBy(TIMEOUT_MS + 1)
+        assertEquals(parts.size + 1, link.sent.size)
+        assertArrayEquals(OffgridCodec.encode(parts.last()), link.sent.last().second)
+        assertEquals(Step.AskingAgain, steps.last())
+        assertFalse(report.isCompleted)
+
+        advanceTimeBy(TIMEOUT_MS + 1)
+        assertEquals(Report.NoAnswer, report.await())
+        assertEquals(parts.size + 1, link.sent.size)
+    }
+
+    @Test
+    fun `an answer after asking again is still taken`() = runTest {
+        val report = startSend()
+        advanceTimeBy(TIMEOUT_MS + 1)
+
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `an answer that arrives while parts are still going out is not missed`() = runTest {
+        var answered = false
+        link.onSend = { _, bytes ->
+            if (!answered && bytes.contentEquals(OffgridCodec.encode(parts.last()))) {
+                answered = true
+                link.receive(exit, sent())
+            }
+            SendResult.Delivered
+        }
+
+        assertEquals(Report.ExitSaysSent, startSend().await())
+        assertEquals(parts.size, link.sent.size)
+    }
+
+    private companion object {
+        const val TIMEOUT_MS = 1_000L
+    }
+}

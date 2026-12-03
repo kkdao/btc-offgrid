@@ -1,0 +1,142 @@
+package com.github.jvsena42.mandacaru.domain.offgrid
+
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The sender side of the radio link: cuts a signed transaction into parts, sends them to one
+ * exit one at a time, and waits for that exit's answer.
+ *
+ * The answer comes over the radio, so it is untrusted. "The exit says it sent it" is reported
+ * only when the answer comes from the exit the transaction went to, names this transaction's
+ * session id, and carries the transaction id this phone computed itself.
+ */
+class OffgridSender(
+    private val link: RadioLink,
+    private val maxMessageBytes: Int = TxChunker.MESH_MESSAGE_BYTES,
+    private val resultTimeoutMs: Long = RESULT_TIMEOUT_MS,
+) {
+    sealed interface Step {
+        data class SendingPart(val index: Int, val count: Int, val attempt: Int) : Step
+        data class PartDelivered(val index: Int, val count: Int) : Step
+        data class PartFailed(val index: Int, val count: Int, val failure: SendResult.Failed) : Step
+        data object WaitingForExit : Step
+        data object AskingAgain : Step
+    }
+
+    sealed interface Report {
+        /** The exit answered that its node took the transaction. An exit can lie; it cannot change it. */
+        data object ExitSaysSent : Report
+
+        /** The exit answered that it did not broadcast the transaction. */
+        data class ExitRefused(val error: RelayError, val detail: String) : Report
+
+        /** The exit answered "sent" for another transaction id than this phone computed. */
+        data object WrongAnswer : Report
+
+        /** A part never got the exit radio's acknowledgement. Nothing was broadcast by this try. */
+        data class PartNotDelivered(val index: Int, val count: Int, val failure: SendResult.Failed) : Report
+
+        /** Every part was acknowledged but no answer came back in time. It may or may not have been sent. */
+        data object NoAnswer : Report
+
+        /** The transaction is empty or larger than the radio link carries. */
+        data object TooLarge : Report
+    }
+
+    /**
+     * @param exit the radio id of the exit.
+     * @param txid the 32 byte transaction id this phone computed from [rawTx].
+     */
+    suspend fun send(exit: Long, rawTx: ByteArray, txid: ByteArray, onStep: (Step) -> Unit = {}): Report {
+        val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes) }.getOrElse { return Report.TooLarge }
+        val sessionId = parts.first().sessionId
+        return coroutineScope {
+            // Listening starts before the first part leaves, so a fast answer is never missed.
+            val answer = async(start = CoroutineStart.UNDISPATCHED) {
+                link.incoming.mapNotNull { answerIn(it, exit, sessionId) }.first()
+            }
+            val failure = deliverAll(exit, parts, onStep)
+            val report = failure ?: awaitAnswer(exit, parts.last(), onStep) { answer.await() }.toReport(txid)
+            answer.cancel()
+            report
+        }
+    }
+
+    private fun OffgridMessage?.toReport(txid: ByteArray): Report = when (this) {
+        is OffgridMessage.Sent -> if (this.txid.contentEquals(txid)) Report.ExitSaysSent else Report.WrongAnswer
+        is OffgridMessage.Failed -> Report.ExitRefused(error, detail)
+        else -> Report.NoAnswer
+    }
+
+    /** The exit's answer for this transaction, or null for anything else heard on the radio. */
+    private fun answerIn(message: RadioMessage, exit: Long, sessionId: Int): OffgridMessage? {
+        if (message.from != exit) return null
+        val decoded = OffgridCodec.decode(message.bytes) ?: return null
+        val isAnswer = decoded is OffgridMessage.Sent || decoded is OffgridMessage.Failed
+        return decoded.takeIf { isAnswer && it.sessionId == sessionId }
+    }
+
+    /** Returns the failure report, or null when every part was acknowledged. */
+    private suspend fun deliverAll(exit: Long, parts: List<OffgridMessage.TxPart>, onStep: (Step) -> Unit): Report? {
+        for (part in parts) {
+            val failure = deliver(exit, part, onStep) ?: continue
+            return Report.PartNotDelivered(part.index, part.count, failure)
+        }
+        return null
+    }
+
+    /** Returns null when the part was acknowledged, else the last failure. */
+    private suspend fun deliver(exit: Long, part: OffgridMessage.TxPart, onStep: (Step) -> Unit): SendResult.Failed? {
+        val bytes = OffgridCodec.encode(part)
+        var failure: SendResult.Failed? = null
+        for (attempt in 1..MAX_TRIES_PER_PART) {
+            onStep(Step.SendingPart(part.index, part.count, attempt))
+            when (val result = link.send(exit, bytes)) {
+                SendResult.Delivered -> {
+                    onStep(Step.PartDelivered(part.index, part.count))
+                    return null
+                }
+                is SendResult.Failed -> {
+                    onStep(Step.PartFailed(part.index, part.count, result))
+                    failure = result
+                    if (result.reason in NO_RETRY) return result
+                }
+            }
+        }
+        return failure
+    }
+
+    /**
+     * Waits for the exit's answer. When none comes, the last part is sent once more: an exit
+     * that already broadcast the transaction repeats its answer and does not broadcast twice.
+     */
+    private suspend fun awaitAnswer(
+        exit: Long,
+        lastPart: OffgridMessage.TxPart,
+        onStep: (Step) -> Unit,
+        answer: suspend () -> OffgridMessage,
+    ): OffgridMessage? {
+        onStep(Step.WaitingForExit)
+        withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
+        onStep(Step.AskingAgain)
+        link.send(exit, OffgridCodec.encode(lastPart))
+        return withTimeoutOrNull(resultTimeoutMs) { answer() }
+    }
+
+    companion object {
+        const val MAX_TRIES_PER_PART = 3
+        const val RESULT_TIMEOUT_MS = 120 * 1000L
+
+        /** Trying again cannot help these. */
+        private val NO_RETRY = setOf(
+            SendFailureReason.NOT_CONNECTED,
+            SendFailureReason.KEY_UNKNOWN,
+            SendFailureReason.TOO_LARGE,
+        )
+    }
+}
