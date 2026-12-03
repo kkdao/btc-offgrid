@@ -1,3 +1,15 @@
+# btc-offgrid
+
+A fork of [Mandacaru](https://github.com/jvsena42/mandacaru) for sending a signed bitcoin
+transaction with no internet: the phone scans the signed QR from a signing device and
+passes the transaction over a [Meshtastic](https://meshtastic.org) radio to a second phone
+that is online and broadcasts it.
+
+Work in progress. The radio link is not built yet, and everything below this line still
+describes Mandacaru, the app this fork starts from.
+
+---
+
 # Mandacaru 🌵
 
 A lightweight Bitcoin validator node for Android, powered by [Utreexo](https://dci.mit.edu/utreexo) and [Floresta](https://github.com/vinteumorg/Floresta).

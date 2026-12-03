@@ -21,7 +21,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.github.jvsena42.mandacaru"
+        applicationId = "com.github.kkdao.btcoffgrid"
         minSdk = 29
         targetSdk = 36
         versionCode = 40
@@ -78,7 +78,7 @@ androidComponents {
         // AGP 9 removed the legacy applicationVariants output API; the APK file
         // name is now set through the internal VariantOutputImpl.
         variant.outputs.forEach { output ->
-            (output as? VariantOutputImpl)?.outputFileName?.set("Mandacaru-$appVersionName.apk")
+            (output as? VariantOutputImpl)?.outputFileName?.set("btc-offgrid-$appVersionName.apk")
         }
     }
 }

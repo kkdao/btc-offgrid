@@ -69,7 +69,7 @@ class FlorestaService : Service() {
         private const val TAG = "FlorestaService"
         private const val FLORESTA_NOTIFICATION_ID = 1000
         private const val CHANNEL_ID = "floresta_service_channel"
-        private const val CHANNEL_NAME = "Mandacaru Service"
+        private const val CHANNEL_NAME = "btc-offgrid service"
 
         const val ACTION_STOP_SERVICE = "com.github.jvsena42.mandacaru.ACTION_STOP_SERVICE"
         private const val EXIT_GRACE_MS = 500L
@@ -94,7 +94,7 @@ class FlorestaService : Service() {
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Shows when Mandacaru is running"
+            description = "Shows when btc-offgrid is running"
             setShowBadge(false)
         }
 
@@ -126,7 +126,7 @@ class FlorestaService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mandacaru")
+            .setContentTitle("btc-offgrid")
             .setContentText("Starting node...")
             .setSubText("Initializing")
             .setSmallIcon(R.drawable.ic_notification)
@@ -373,7 +373,7 @@ class FlorestaService : Service() {
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mandacaru")
+            .setContentTitle("btc-offgrid")
             .setSmallIcon(R.drawable.ic_notification)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -464,7 +464,7 @@ class FlorestaService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mandacaru")
+            .setContentTitle("btc-offgrid")
             .setContentText(getString(R.string.waiting_for_wifi))
             .setSubText(getString(R.string.waiting_for_wifi_subtitle))
             .setSmallIcon(R.drawable.ic_notification)
@@ -481,7 +481,7 @@ class FlorestaService : Service() {
 
     private fun createStoppingNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mandacaru")
+            .setContentTitle("btc-offgrid")
             .setContentText("Stopping node...")
             .setSubText("Shutting down")
             .setSmallIcon(R.drawable.ic_notification)

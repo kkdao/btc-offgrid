@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Mandacaru</string>
+    <string name="app_name">btc-offgrid</string>
     <string name="transactions">Transactions</string>
     <string name="node">Node</string>
     <string name="number_of_peers">Number of peers</string>
@@ -26,7 +26,7 @@
     <string name="sync_step_blocks">Blocks</string>
     <string name="sync_step_filters">Filters</string>
     <string name="sync_stalled_title">Sync stalled</string>
-    <string name="sync_stalled_message">The node is stuck far behind the chain tip. This usually means a storage problem. Reinstall Mandacaru on internal storage.</string>
+    <string name="sync_stalled_message">The node is stuck far behind the chain tip. This usually means a storage problem. Reinstall btc-offgrid on internal storage.</string>
     <string name="splash_tagline">Your mobile Bitcoin node</string>
     <string name="settings">Settings</string>
     <string name="set_your_wallet_descriptor">Set your wallet descriptor</string>
@@ -67,7 +67,7 @@
     <string name="tor_proxy_unreachable_message">No SOCKS5 proxy answers at %1$s, so the node cannot reach any peer. Start Orbot or turn off Tor in Settings.</string>
     <string name="tor_proxy_unreachable_onion_peers_message">No SOCKS5 proxy answers at %1$s, so the node cannot reach onion peers. Other peers are unaffected. Start Orbot or turn off Tor in Settings.</string>
     <string name="tor_restart_required_title">Tor setting not applied</string>
-    <string name="tor_restart_required_message">The node is still running with its previous connection setting. Restart Mandacaru to apply your Tor setting.</string>
+    <string name="tor_restart_required_message">The node is still running with its previous connection setting. Restart btc-offgrid to apply your Tor setting.</string>
     <string name="restart_now">Restart now</string>
     <string name="peer_onion_content_description">Onion peer, connected over Tor</string>
     <string name="the_application_will_be_restarted_to_update_the_network">The application will be restarted to update the network</string>

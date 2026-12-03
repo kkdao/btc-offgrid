@@ -79,7 +79,7 @@ jobs:
 
       - name: Verify APK signature
         run: |
-          apk="app/build/outputs/apk/release/Mandacaru-${VERSION}.apk"
+          apk="app/build/outputs/apk/release/btc-offgrid-${VERSION}.apk"
           test -f "$apk" || { echo "::error::$apk was not produced"; exit 1; }
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           certs=$("$apksigner" verify --print-certs "$apk")

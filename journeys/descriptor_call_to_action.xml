@@ -9,7 +9,7 @@
         is deliberately suppressed.
     </description>
     <actions>
-        <action>Grant the notification permission (`adb shell pm grant com.github.jvsena42.mandacaru android.permission.POST_NOTIFICATIONS`) so the enable-notifications snackbar cannot suppress the descriptor snackbar</action>
+        <action>Grant the notification permission (`adb shell pm grant com.github.kkdao.btcoffgrid android.permission.POST_NOTIFICATIONS`) so the enable-notifications snackbar cannot suppress the descriptor snackbar</action>
         <action>Launch the Mandacaru app and wait for the splash screen to dismiss (poll until nav_node is present)</action>
         <action>Poll for up to 30 seconds until snackbar_add_descriptor appears on the Node tab; it is absent until the node's RPC server answers listdescriptors twice, so do not fail on the first layout dump</action>
         <action>Dismiss the snackbar with its ✕ (target the "Dismiss" content-description) and verify snackbar_add_descriptor disappears without a descriptor being loaded</action>

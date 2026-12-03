@@ -96,7 +96,7 @@ system settings page. Its ✕ dismisses it for the rest of the process. Target t
 below there is no runtime permission, so it appears only if notifications were turned off in
 system settings. While it is showing, `snackbar_add_descriptor` is deliberately suppressed so the
 two prompts cannot overlap. Reset it for a journey with
-`adb shell pm revoke com.github.jvsena42.mandacaru android.permission.POST_NOTIFICATIONS`.
+`adb shell pm revoke com.github.kkdao.btcoffgrid android.permission.POST_NOTIFICATIONS`.
 
 ### Node screen (`node/ScreenNode.kt`)
 
@@ -139,7 +139,7 @@ flags at all** until that download lands; they then appear on the next 10-second
 restart. To check whether the database is present:
 
 ```bash
-adb shell run-as com.github.jvsena42.mandacaru ls -l files/dbip-country.mmdb   # ~8.2 MB when installed
+adb shell run-as com.github.kkdao.btcoffgrid ls -l files/dbip-country.mmdb   # ~8.2 MB when installed
 ```
 
 #### Utreexo paste sheet (`node/UtreexoPasteSheet.kt`)
@@ -266,7 +266,7 @@ forward the RPC port and query the daemon directly:
 
 ```bash
 adb forward tcp:8332 tcp:8332
-COOKIE=$(adb shell run-as com.github.jvsena42.mandacaru cat files/.cookie)
+COOKIE=$(adb shell run-as com.github.kkdao.btcoffgrid cat files/.cookie)
 curl -s -u "$COOKIE" -X POST http://127.0.0.1:8332 \
   -d '{"jsonrpc":"2.0","method":"getblockchaininfo","params":[],"id":1}'
 ```
