@@ -548,6 +548,22 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `the kept attempt on another network is not its answer`() = runTest {
+        val bitcoin = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt = 5)
+        bitcoin.forEach { relay.onMessage(alice, OffgridCodec.encode(it)) }
+        val sameAttemptOnSignet = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt = 5, network = OffgridNetwork.SIGNET.code)
+        val ask = OffgridMessage.Ask(TxChunker.sessionIdOf(rawTx), attempt = 5, network = OffgridNetwork.SIGNET.code)
+
+        assertNull(relay.onMessage(alice, OffgridCodec.encode(ask)))
+        now = ExitRelay.WINDOW_MS
+        var reply: OffgridMessage? = null
+        sameAttemptOnSignet.forEach { reply = relay.onMessage(alice, OffgridCodec.encode(it))?.let(OffgridCodec::decode) }
+
+        assertFailed(RelayError.WRONG_NETWORK, reply)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
     fun `an exit whose node is not running hands nothing on`() = runTest {
         exitNetwork = null
 
