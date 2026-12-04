@@ -16,6 +16,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -103,17 +106,18 @@ class MeshtasticRadioLink(
         FoundRadio(name = radio.name, address = radio.address, rssi = radio.rssi)
     }
 
-    override suspend fun connect(radio: FoundRadio) = connectLock.withLock {
+    override suspend fun connect(radio: FoundRadio) = inLinkScope {
         close()
         val label = radio.name ?: radio.address
         log.add("Radio: connecting to $label")
         _state.value = RadioState.Connecting
         val newClient = runSuspendCatching { buildClient(radio) }.getOrElse {
             fail("Could not open Bluetooth: ${it.message.orEmpty()}")
-            return@withLock
+            return@inLinkScope
         }
         client = newClient
-        watcher = scope.launch { watch(newClient) }
+        // Listening starts before the connection does, so nothing the radio says first is missed.
+        watcher = scope.launch(start = CoroutineStart.UNDISPATCHED) { watch(newClient) }
         val connected = runSuspendCatching { withTimeoutOrNull(CONNECT_TIMEOUT) { newClient.connect() } }
         when {
             connected.isFailure -> {
@@ -130,11 +134,18 @@ class MeshtasticRadioLink(
         }
     }
 
-    override suspend fun disconnect() = connectLock.withLock {
+    override suspend fun disconnect() = inLinkScope {
         close()
         _state.value = RadioState.Disconnected
         log.add("Radio: disconnected")
     }
+
+    /**
+     * Connecting and disconnecting run in the link's own scope, one at a time: a caller that
+     * goes away half way (the screen closing) cannot leave a half made connection behind.
+     */
+    private suspend fun inLinkScope(block: suspend () -> Unit) =
+        scope.async { connectLock.withLock { block() } }.await()
 
     override suspend fun send(to: Long, bytes: ByteArray): SendResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
@@ -200,7 +211,7 @@ class MeshtasticRadioLink(
     }
 
     private suspend fun close() {
-        watcher?.cancel()
+        watcher?.cancelAndJoin()
         watcher = null
         client?.let { old -> runSuspendCatching { old.disconnect() } }
         client = null
@@ -215,11 +226,19 @@ class MeshtasticRadioLink(
 
     /** Mirrors one client's flows into this link's state until it is cancelled. */
     private suspend fun watch(current: RadioClient) = coroutineScope {
-        launch {
-            current.connection.map(::toRadioState).distinctUntilChanged().collect {
-                _state.value = it
-                log.add("Radio: ${describe(it)}")
+        // First, and at once: from here on every packet the client hands out is seen.
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            current.packets.collect { packet ->
+                toRadioMessage(packet, current.ownNode.value?.num)?.let { _incoming.emit(it) }
             }
+        }
+        launch {
+            // A client that has not started yet says "not connected"; that is not news.
+            current.connection.dropWhile { it is ConnectionState.Disconnected }
+                .map(::toRadioState).distinctUntilChanged().collect {
+                    _state.value = it
+                    log.add("Radio: ${describe(it)}")
+                }
         }
         launch {
             combine(current.ownNode, current.configBundle, ::toOwnRadio).distinctUntilChanged().collect { own ->
@@ -231,11 +250,6 @@ class MeshtasticRadioLink(
             combine(current.nodeMap(), current.ownNode) { nodes, own ->
                 nodes.values.filter { it.num != own?.num }.map(::toRadioNode).sortedBy { it.name }
             }.distinctUntilChanged().collect { _nodes.value = it }
-        }
-        launch {
-            current.packets.collect { packet ->
-                toRadioMessage(packet, current.ownNode.value?.num)?.let { _incoming.emit(it) }
-            }
         }
     }
 
