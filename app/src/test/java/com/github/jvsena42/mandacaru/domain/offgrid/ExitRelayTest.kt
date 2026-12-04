@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -247,8 +248,33 @@ class ExitRelayTest {
         val second = transaction(seed = 77)
         val reply = deliver(alice, second)
 
-        assertTrue("alice sent 11 seconds ago, got $reply", (reply as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS)
+        assertFalse("alice sent 11 seconds ago, got $reply", reply is OffgridMessage.Sent)
         assertEquals(sentBefore, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `too many requests is answered only so often for all senders together`() = runTest {
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW) { deliver(STRANGERS + it, transaction(seed = it)) }
+
+        // Every new radio id is a new sender, and each would get its own "too many requests".
+        val answers = (0 until 3 * ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW).mapNotNull {
+            deliver(CROWD + it, transaction(seed = 100 + it))
+        }
+
+        assertEquals(10, ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW)
+        assertEquals(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW, answers.size)
+        assertTrue(answers.all { (it as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS })
+        assertEquals(ExitRelay.MAX_ATTEMPTS_PER_WINDOW, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `repeated answers count toward the limit for all senders together`() = runTest {
+        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        deliver(alice, rawTx)
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
+        repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
+
+        assertNull("the shared limit is used up", relay.onMessage(alice, last))
     }
 
     @Test
@@ -256,6 +282,7 @@ class ExitRelayTest {
         val last = OffgridCodec.encode(partsOf(rawTx).last())
         deliver(alice, rawTx)
 
+        assertEquals(3, ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW)
         repeat(ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW) { assertNotNull(relay.onMessage(alice, last)) }
         assertNull(relay.onMessage(alice, last))
         assertNull(relay.onMessage(alice, last))

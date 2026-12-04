@@ -41,6 +41,9 @@ class ExitRelay(
     /** Every transaction handed on inside the window, with who sent it: both limits count from here. */
     private val recentAttempts = ArrayDeque<Attempt>()
 
+    /** When the exit last answered without handing anything to the node, all senders together. */
+    private val extraAnswersMs = ArrayDeque<Long>()
+
     /**
      * @param sender the radio id the message came from.
      * @return the bytes to send back to [sender], or null when there is nothing to say.
@@ -71,7 +74,7 @@ class ExitRelay(
     private fun repeatedAnswer(state: SenderState): ByteArray? {
         val now = nowMs()
         while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
-        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW) return null
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
         state.repeatsMs.addLast(now)
         return state.sentReply
     }
@@ -96,9 +99,21 @@ class ExitRelay(
         recentAttempts.addLast(Attempt(nowMs(), sender))
     }
 
+    /**
+     * "Too many requests" and repeated answers cost airtime and hand nothing to the node. A new
+     * radio id gets a fresh sender record, so they are also limited for all senders together.
+     */
+    private fun withinExtraAnswers(): Boolean {
+        val now = nowMs()
+        while (extraAnswersMs.isNotEmpty() && now - extraAnswersMs.first() >= WINDOW_MS) extraAnswersMs.removeFirst()
+        if (extraAnswersMs.size >= MAX_EXTRA_ANSWERS_PER_WINDOW) return false
+        extraAnswersMs.addLast(now)
+        return true
+    }
+
     /** One "too many requests" per sender and window, so the exit cannot be made to chatter. */
     private fun busyAnswer(state: SenderState, sessionId: Int): ByteArray? {
-        if (state.toldBusy) return null
+        if (state.toldBusy || !withinExtraAnswers()) return null
         state.toldBusy = true
         return OffgridCodec.encode(
             OffgridMessage.Failed(sessionId, RelayError.TOO_MANY_REQUESTS, "Try again in a minute."),
@@ -154,6 +169,9 @@ class ExitRelay(
 
         /** How often a window the answer to an already sent transaction is repeated to its sender. */
         const val MAX_REPEATED_ANSWERS_PER_WINDOW = 3
+
+        /** "Too many requests" and repeated answers together, for all senders, per window. */
+        const val MAX_EXTRA_ANSWERS_PER_WINDOW = 10
 
         private val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
     }
