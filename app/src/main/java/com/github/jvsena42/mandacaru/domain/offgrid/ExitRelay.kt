@@ -27,8 +27,11 @@ class ExitRelay(
     /** What is remembered to answer a sender; never what limits it, so losing it frees nobody. */
     private class SenderState {
         var toldBusy = false
-        var sentSessionId: Int? = null
-        var sentReply: ByteArray? = null
+        var answeredSessionId: Int? = null
+        var lastAnswer: ByteArray? = null
+
+        /** Null once the answer was "sent": that one is repeated for as long as it is kept. */
+        var answerExpiresMs: Long? = null
         val repeatsMs = ArrayDeque<Long>()
     }
 
@@ -66,15 +69,24 @@ class ExitRelay(
         if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)?.let { Answer(it, false) }
         noteAttempt(sender, state)
         val answer = broadcast(complete)
-        if (answer is OffgridMessage.Sent) {
-            state.sentSessionId = complete.sessionId
-            state.sentReply = OffgridCodec.encode(answer)
-        }
+        remember(state, complete.sessionId, answer)
         return Answer(OffgridCodec.encode(answer), true)
     }
 
+    /**
+     * The answer is kept so a sender asking again hears it, not a "too many requests" that
+     * would read as a refusal. Any answer but "sent" only for the sender's own window: after
+     * it the transaction is handed to the node again, which is how sending again helps.
+     */
+    private fun remember(state: SenderState, sessionId: Int, answer: OffgridMessage) {
+        state.answeredSessionId = sessionId
+        state.lastAnswer = OffgridCodec.encode(answer)
+        state.answerExpiresMs = if (answer is OffgridMessage.Sent) null else nowMs() + WINDOW_MS
+    }
+
     private fun SenderState.isRepeatOf(part: OffgridMessage.TxPart): Boolean =
-        part.sessionId == sentSessionId && part.index == part.count - 1
+        part.sessionId == answeredSessionId && part.index == part.count - 1 &&
+            answerExpiresMs.let { it == null || nowMs() < it }
 
     /**
      * The last part of a transaction this exit already sent arrives again when the answer
@@ -86,7 +98,7 @@ class ExitRelay(
         while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
         if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
         state.repeatsMs.addLast(now)
-        return state.sentReply
+        return state.lastAnswer
     }
 
     private fun stateFor(sender: Long): SenderState =

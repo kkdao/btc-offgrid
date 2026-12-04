@@ -281,6 +281,32 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `asking again after an unclear outcome hears that outcome, not too many requests`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+
+        now = ExitRelay.WINDOW_MS - 1
+        val again = relay.onMessage(alice, last)?.let(OffgridCodec::decode)
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, again)
+        assertEquals("not handed to the node twice", 1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `an answer other than sent is not repeated after the sender's window`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
+        assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+
+        now = ExitRelay.WINDOW_MS
+        val later = deliver(alice, rawTx)
+
+        assertSent(rawTx, later)
+        assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
     fun `the answer to a sent transaction is repeated only a few times a minute`() = runTest {
         val last = OffgridCodec.encode(partsOf(rawTx).last())
         deliver(alice, rawTx)
