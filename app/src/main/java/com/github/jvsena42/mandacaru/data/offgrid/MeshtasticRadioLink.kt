@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
@@ -36,8 +35,6 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
@@ -98,7 +95,7 @@ class MeshtasticRadioLink(
 
     /** Radios seen by the last scans, by Bluetooth address: connecting needs the scan's own record. */
     private val found = ConcurrentHashMap<String, DiscoveredRadio>()
-    private val connectLock = Mutex()
+    private val requests = LatestRequest(scope)
 
     @Volatile
     private var client: RadioClient? = null
@@ -109,14 +106,14 @@ class MeshtasticRadioLink(
         FoundRadio(name = radio.name, address = radio.address, rssi = radio.rssi)
     }
 
-    override suspend fun connect(radio: FoundRadio) = inLinkScope {
+    override suspend fun connect(radio: FoundRadio) = requests.run {
         close()
         val label = radio.name ?: radio.address
         log.add("Radio: connecting to $label")
         _state.value = RadioState.Connecting
         val newClient = runSuspendCatching { buildClient(radio) }.getOrElse {
             fail("Could not open Bluetooth: ${it.message.orEmpty()}")
-            return@inLinkScope
+            return@run
         }
         client = newClient
         // Listening starts before the connection does, so nothing the radio says first is missed.
@@ -137,18 +134,11 @@ class MeshtasticRadioLink(
         }
     }
 
-    override suspend fun disconnect() = inLinkScope {
+    override suspend fun disconnect() = requests.run {
         close()
         _state.value = RadioState.Disconnected
         log.add("Radio: disconnected")
     }
-
-    /**
-     * Connecting and disconnecting run in the link's own scope, one at a time: a caller that
-     * goes away half way (the screen closing) cannot leave a half made connection behind.
-     */
-    private suspend fun inLinkScope(block: suspend () -> Unit) =
-        scope.async { connectLock.withLock { block() } }.await()
 
     override suspend fun send(to: Long, bytes: ByteArray): SendResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
