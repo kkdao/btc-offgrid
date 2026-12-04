@@ -137,7 +137,9 @@ class FlorestaRpcSendToNodeTest {
 
         val result = phone.sendRawTransaction("deadbeef").first()
 
-        assertTrue("got $result", result.exceptionOrNull() is NodeNotReadyException)
+        val error = result.exceptionOrNull()
+        assertTrue("got $result", error is NodeNotReadyException)
+        assertTrue("the read error is kept", error?.cause is java.io.IOException)
         assertTrue(atSettingsPort.isEmpty())
     }
 
