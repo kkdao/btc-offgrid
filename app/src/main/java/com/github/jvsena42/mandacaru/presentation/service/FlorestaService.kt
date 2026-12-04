@@ -86,6 +86,7 @@ class FlorestaService : Service() {
 
         const val ACTION_STOP_SERVICE = "com.github.jvsena42.mandacaru.ACTION_STOP_SERVICE"
         private const val EXIT_GRACE_MS = 500L
+        private const val EXIT_STOP_WAIT_MS = 2_000L
         const val ACTION_EXIT_APP = "com.github.jvsena42.mandacaru.ACTION_EXIT_APP"
         private const val STOP_TIMEOUT_MS = 10_000L
         private const val NOTIFICATION_POLL_INTERVAL_MS = 10_000L
@@ -128,7 +129,9 @@ class FlorestaService : Service() {
      * handed to the node, and the answer goes back by radio.
      */
     private fun observeExitMode() {
-        exitJob?.cancel()
+        // One listener for the life of the service: a second start command must not restart
+        // it, or a message in hand is dropped and two listeners could use the relay at once.
+        if (exitJob?.isActive == true) return
         exitJob = ioScope.launch {
             offgridSettings.exitMode.collectLatest { isExit ->
                 if (!isExit) return@collectLatest
@@ -475,6 +478,8 @@ class FlorestaService : Service() {
         ioScope.launch {
             // No timeout: the process ends right after, so giving up on the stop (for
             // example while a start is still loading the chain) would kill the node mid-write.
+            // The exit is done with the node before the node goes away.
+            withTimeoutOrNull(EXIT_STOP_WAIT_MS) { exitJob?.join() }
             Log.d(TAG, "Stopping Floresta daemon before exit")
             runSuspendCatching { florestaDaemon.stopForExit() }
                 .onFailure { e -> Log.e(TAG, "Error stopping Floresta daemon", e) }
@@ -558,9 +563,12 @@ class FlorestaService : Service() {
         Log.d(TAG, "onDestroy called")
         notificationPollingJob?.cancel()
         wifiStateJob?.cancel()
+        exitJob?.cancel()
         if (isStopping.compareAndSet(false, true)) {
             // Only stop daemon here if stopServiceAndExitApp wasn't called
             runBlocking(Dispatchers.IO) {
+                // The exit is done with the node before the node goes away.
+                withTimeoutOrNull(EXIT_STOP_WAIT_MS) { exitJob?.join() }
                 stopDaemonWithTimeout()
             }
         }
