@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -29,10 +31,10 @@ class RadioViewModel(
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
-    private data class PairingOffer(val radioId: Long, val code: Int)
+    private data class PairingOffer(val radioId: Long, val code: Int, val address: String?)
 
     /** What the screen says about a code tried on the radio [radioId]; it names the code. */
-    private data class PairingResult(val radioId: Long, val text: String)
+    private data class PairingResult(val radioId: Long, val address: String?, val text: String)
 
     /** What only this screen knows: the running scan and whether a restart is owed. */
     private data class Local(
@@ -43,6 +45,8 @@ class RadioViewModel(
         val pairingOffer: PairingOffer? = null,
         val isSettingPairingCode: Boolean = false,
         val pairingResult: PairingResult? = null,
+        /** The Bluetooth address last connected to from this screen. */
+        val connectedAddress: String? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -69,8 +73,7 @@ class RadioViewModel(
             // An offer shows only beside the radio it was made for.
             pairingCodeOffer = local.pairingOffer?.takeIf { it.radioId == radio.ownRadio?.id }?.code,
             isSettingPairingCode = local.isSettingPairingCode,
-            // A result names its code, so it shows only beside its own radio, or with none connected.
-            pairingMessage = local.pairingResult?.takeIf { radio.ownRadio == null || it.radioId == radio.ownRadio.id }?.text.orEmpty(),
+            pairingMessage = visibleResult(local.pairingResult, radio.ownRadio)?.text.orEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
 
@@ -99,7 +102,7 @@ class RadioViewModel(
                 log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
             }
             RadioAction.OnClickNewPairingCode -> offerPairingCode()
-            is RadioAction.OnConfirmPairingCode -> setPairingCode(action.code)
+            is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
         }
     }
@@ -108,21 +111,23 @@ class RadioViewModel(
      * Sets the code the user was shown. The code never goes to the log, which users copy and
      * share; only the screen shows it.
      */
-    private fun setPairingCode(shownCode: Int) {
-        // Only the code on screen when the user tapped is ever set.
-        val offer = local.value.pairingOffer?.takeIf { it.code == shownCode } ?: return
+    private fun setPairingCode(shownRadioId: Long, shownCode: Int) {
+        // Only the code on screen, for the radio on screen, when the user tapped is ever set.
+        val offer = local.value.pairingOffer?.takeIf { it.radioId == shownRadioId && it.code == shownCode } ?: return
         if (local.value.isSettingPairingCode) return
         local.update { it.copy(isSettingPairingCode = true) }
         viewModelScope.launch {
             val result = runSuspendCatching { link.setPairingCode(offer.radioId, offer.code) }
                 .getOrDefault(PairingCodeResult.NOT_CONFIRMED)
             log.add("Radio: new pairing code for ${radioIdText(offer.radioId)} ${resultText(result)}")
-            local.update {
-                it.copy(
+            val text = pairingMessage(result, offer.radioId, offer.code)
+            local.update { now ->
+                now.copy(
                     // No other offer can be open: none is made while a code is being set.
                     pairingOffer = null,
                     isSettingPairingCode = false,
-                    pairingResult = PairingResult(offer.radioId, pairingMessage(result, offer.radioId, offer.code)),
+                    // Kept only while the user stays with that radio: after picking another it is dropped.
+                    pairingResult = PairingResult(offer.radioId, offer.address, text).takeIf { offer.address == now.connectedAddress },
                 )
             }
         }
@@ -135,7 +140,7 @@ class RadioViewModel(
     private fun offerPairingCode() {
         val radioId = link.ownRadio.value?.id ?: return
         if (local.value.pairingOffer != null || local.value.isSettingPairingCode) return
-        local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode()), pairingResult = null) }
+        local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode(), it.connectedAddress), pairingResult = null) }
     }
 
     private fun resultText(result: PairingCodeResult): String = when (result) {
@@ -168,8 +173,31 @@ class RadioViewModel(
 
     private fun connect(radio: FoundRadio) {
         scanJob?.cancel()
-        local.update { it.copy(isScanning = false, foundRadios = emptyList(), scanMessage = "", pairingOffer = null) }
+        local.update {
+            it.copy(
+                isScanning = false,
+                foundRadios = emptyList(),
+                scanMessage = "",
+                pairingOffer = null,
+                // A result names its code: picking another radio drops it, reconnecting the same keeps it.
+                pairingResult = it.pairingResult?.takeIf { result -> result.address == radio.address },
+                connectedAddress = radio.address,
+            )
+        }
         viewModelScope.launch { link.connect(radio) }
+    }
+
+    /**
+     * A result names its code, so it shows only beside its own radio, or while no radio is known
+     * (the radio restarting after the change). Once that radio's own settings gave a verdict on
+     * the code, the verdict replaces it.
+     */
+    private fun visibleResult(result: PairingResult?, own: OwnRadio?): PairingResult? = when {
+        result == null -> null
+        own == null -> result
+        own.id != result.radioId -> null
+        own.newCode == NewCode.TAKEN || own.newCode == NewCode.NOT_TAKEN -> null
+        else -> result
     }
 
     companion object {

@@ -255,7 +255,8 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TerminalHint(stringResource(R.string.radio_pairing_easy), color = TerminalColors.Red, modifier = Modifier.testTag("radio_pairing_easy"))
         val offer = uiState.pairingCodeOffer
-        if (offer == null) {
+        val radioId = uiState.ownRadio?.id
+        if (offer == null || radioId == null) {
             TerminalButton(
                 text = stringResource(R.string.radio_pairing_new),
                 onClick = { onAction(RadioAction.OnClickNewPairingCode) },
@@ -272,7 +273,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TerminalButton(
                 text = stringResource(R.string.radio_pairing_confirm),
-                onClick = { onAction(RadioAction.OnConfirmPairingCode(offer)) },
+                onClick = { onAction(RadioAction.OnConfirmPairingCode(radioId, offer)) },
                 kind = TerminalButtonKind.SOLID,
                 isEnabled = !uiState.isSettingPairingCode,
                 modifier = Modifier.testTag("radio_pairing_confirm"),

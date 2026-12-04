@@ -11,6 +11,6 @@ sealed interface RadioAction {
     data class OnToggleSenderOnly(val isSenderOnly: Boolean) : RadioAction
     data class OnPickExit(val radioId: Long) : RadioAction
     data object OnClickNewPairingCode : RadioAction
-    data class OnConfirmPairingCode(val code: Int) : RadioAction
+    data class OnConfirmPairingCode(val radioId: Long, val code: Int) : RadioAction
     data object OnCancelPairingCode : RadioAction
 }

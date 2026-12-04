@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
@@ -170,7 +171,7 @@ class RadioViewModelTest {
 
     private fun offerAndConfirm() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
     }
 
@@ -182,7 +183,7 @@ class RadioViewModelTest {
         assertEquals(CODE, state.pairingCodeOffer)
         assertTrue("nothing set before the user confirms", link.pairingCodes.isEmpty())
 
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
 
         assertEquals(listOf(RADIO to CODE), link.pairingCodes)
@@ -231,7 +232,7 @@ class RadioViewModelTest {
     fun `a cancelled pairing code is never set`() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         viewModel.onAction(RadioAction.OnCancelPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
 
         assertTrue(link.pairingCodes.isEmpty())
@@ -246,7 +247,7 @@ class RadioViewModelTest {
 
         assertNull("the offer is not shown beside the other radio", state.pairingCodeOffer)
 
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
 
         assertEquals("asked only for the radio it was offered for", listOf(RADIO to CODE), link.pairingCodes)
@@ -256,7 +257,7 @@ class RadioViewModelTest {
     fun `connecting to a radio drops a code not yet set`() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:03", -60)))
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
 
         assertTrue(link.pairingCodes.isEmpty())
@@ -267,7 +268,7 @@ class RadioViewModelTest {
     fun `disconnecting drops a code not yet set`() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         viewModel.onAction(RadioAction.OnClickDisconnect)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
 
         assertTrue(link.pairingCodes.isEmpty())
@@ -290,7 +291,7 @@ class RadioViewModelTest {
         offerAndConfirm()
         assertTrue(state.isSettingPairingCode)
 
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(CODE))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         answer.complete(PairingCodeResult.SENT)
         idle()
 
@@ -301,7 +302,7 @@ class RadioViewModelTest {
     @Test
     fun `a confirm for a code no longer shown sets nothing`() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode(111_111))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, 111_111))
         idle()
 
         assertTrue(link.pairingCodes.isEmpty())
@@ -338,7 +339,7 @@ class RadioViewModelTest {
         assertEquals("the first radio's code is not shown beside the other one", "", state.pairingMessage)
         link.ownRadio.value = null
         idle()
-        assertTrue(state.pairingMessage, state.pairingMessage.contains("$CODE"))
+        assertEquals("nor while the other radio is still connecting", "", state.pairingMessage)
     }
 
     @Test
@@ -349,6 +350,55 @@ class RadioViewModelTest {
         val message = state.pairingMessage
         assertTrue(message, message.startsWith("No change was sent") && message.contains("could not be read"))
         assertFalse(message, message.contains("may use it"))
+    }
+
+    @Test
+    fun `a confirm for the same digits on another radio sets nothing`() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(OTHER_RADIO, CODE))
+        idle()
+
+        assertTrue(link.pairingCodes.isEmpty())
+    }
+
+    @Test
+    fun `a result stays through its radio's restart and goes once another radio is picked`() {
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:01", -60)))
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE)
+        offerAndConfirm()
+        link.ownRadio.value = null
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:01", -60)))
+        idle()
+        assertTrue("kept while reconnecting the same radio", state.pairingMessage.contains("$CODE"))
+
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("Other", "AA:02", -60)))
+        idle()
+
+        assertEquals("", state.pairingMessage)
+    }
+
+    @Test
+    fun `the radio's own verdict replaces the sent message`() {
+        offerAndConfirm()
+        assertTrue(state.pairingMessage.contains("$CODE"))
+
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.OWN_CODE, NewCode.TAKEN)
+        idle()
+        assertEquals("", state.pairingMessage)
+
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, NewCode.NOT_TAKEN)
+        idle()
+        assertEquals("", state.pairingMessage)
+    }
+
+    @Test
+    fun `the sent message stays while the code is not verified yet`() {
+        offerAndConfirm()
+
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, NewCode.NOT_READ)
+        idle()
+
+        assertTrue(state.pairingMessage.contains("$CODE"))
     }
 
     private companion object {
