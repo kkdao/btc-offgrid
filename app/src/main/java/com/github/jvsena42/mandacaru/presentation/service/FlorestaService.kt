@@ -131,7 +131,8 @@ class FlorestaService : Service() {
     private fun observeExitMode() {
         // One listener for the life of the service: a second start command must not restart
         // it, or a message in hand is dropped and two listeners could use the relay at once.
-        if (exitJob?.isActive == true) return
+        // None is started once the service is stopping: the node is about to go away.
+        if (isStopping.get() || exitJob?.isActive == true) return
         exitJob = ioScope.launch {
             offgridSettings.exitMode.collectLatest { isExit ->
                 if (!isExit) return@collectLatest
