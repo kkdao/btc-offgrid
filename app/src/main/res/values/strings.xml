@@ -255,6 +255,11 @@
     <string name="radio_field_name">name</string>
     <string name="radio_field_region">region</string>
     <string name="radio_region_unset">Region not set. Set it in the Meshtastic app first, or the radio will not transmit.</string>
+    <string name="radio_pairing_easy">This radio pairs over Bluetooth with no code or with 123456, so anyone near it can connect to it while this phone is not connected.</string>
+    <string name="radio_pairing_new">set a new pairing code</string>
+    <string name="radio_pairing_offer">New pairing code: %1$s. Write it down first: pairing any phone with this radio again needs it.</string>
+    <string name="radio_pairing_confirm">written down, set it</string>
+    <string name="radio_pairing_cancel">cancel</string>
     <string name="radio_role_title">this phone</string>
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>

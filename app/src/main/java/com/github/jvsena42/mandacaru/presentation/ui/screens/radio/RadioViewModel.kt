@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.randomPairingCode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,6 +24,7 @@ class RadioViewModel(
     private val settings: OffgridSettings,
     private val log: RadioLog,
     private val scanMs: Long = SCAN_MS,
+    private val newPairingCode: () -> Int = { randomPairingCode() },
 ) : ViewModel() {
 
     /** What only this screen knows: the running scan and whether a restart is owed. */
@@ -30,6 +33,9 @@ class RadioViewModel(
         val foundRadios: List<FoundRadio> = emptyList(),
         val scanMessage: String = "",
         val needsRestart: Boolean = false,
+        val pairingCodeOffer: Int? = null,
+        val isSettingPairingCode: Boolean = false,
+        val pairingMessage: String = "",
     )
 
     private val local = MutableStateFlow(Local())
@@ -53,6 +59,9 @@ class RadioViewModel(
             foundRadios = local.foundRadios,
             scanMessage = local.scanMessage,
             needsRestart = local.needsRestart,
+            pairingCodeOffer = local.pairingCodeOffer,
+            isSettingPairingCode = local.isSettingPairingCode,
+            pairingMessage = local.pairingMessage,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
 
@@ -77,7 +86,34 @@ class RadioViewModel(
                 settings.setExitId(action.radioId)
                 log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
             }
+            RadioAction.OnClickNewPairingCode ->
+                local.update { it.copy(pairingCodeOffer = newPairingCode(), pairingMessage = "") }
+            RadioAction.OnConfirmPairingCode -> setPairingCode()
+            RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingCodeOffer = null) }
         }
+    }
+
+    /**
+     * Sets the code the user was shown. The code never goes to the log, which users copy and
+     * share; only the screen shows it.
+     */
+    private fun setPairingCode() {
+        val code = local.value.pairingCodeOffer ?: return
+        if (local.value.isSettingPairingCode) return
+        local.update { it.copy(isSettingPairingCode = true) }
+        viewModelScope.launch {
+            val result = runSuspendCatching { link.setPairingCode(code) }.getOrDefault(PairingCodeResult.NOT_CONFIRMED)
+            log.add("Radio: new pairing code ${resultText(result)}")
+            local.update {
+                it.copy(pairingCodeOffer = null, isSettingPairingCode = false, pairingMessage = pairingMessage(result, code))
+            }
+        }
+    }
+
+    private fun resultText(result: PairingCodeResult): String = when (result) {
+        PairingCodeResult.SET -> "set, the radio restarts"
+        PairingCodeResult.NOT_SENT -> "not sent, no radio connected"
+        PairingCodeResult.NOT_CONFIRMED -> "not confirmed by the radio"
     }
 
     private fun scan() {
@@ -109,6 +145,14 @@ class RadioViewModel(
     }
 
     companion object {
+        fun pairingMessage(result: PairingCodeResult, code: Int): String = when (result) {
+            PairingCodeResult.SET ->
+                "Done. The radio restarts and from now on pairs with the code $code. Connect again once it is back."
+            PairingCodeResult.NOT_SENT -> "No radio is connected, so nothing was changed."
+            PairingCodeResult.NOT_CONFIRMED ->
+                "The radio did not confirm. It may now pair with the code $code, so keep that code until a connection works."
+        }
+
         const val SCAN_MS = 20_000L
         private const val STOP_TIMEOUT_MS = 5_000L
         const val NOTHING_FOUND =

@@ -18,5 +18,9 @@ data class RadioUiState(
     val isExit: Boolean = false,
     val isSenderOnly: Boolean = false,
     val needsRestart: Boolean = false,
+    /** A new pairing code shown for the user to write down before it is set, or null. */
+    val pairingCodeOffer: Int? = null,
+    val isSettingPairingCode: Boolean = false,
+    val pairingMessage: String = "",
     val logLines: List<String> = emptyList(),
 )

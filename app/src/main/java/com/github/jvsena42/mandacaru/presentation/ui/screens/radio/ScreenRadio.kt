@@ -161,6 +161,10 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             )
         }
         uiState.ownRadio?.let { OwnRadioDetails(it) }
+        if (uiState.ownRadio?.easyPairing == true) PairingCodePanel(uiState, onAction)
+        if (uiState.pairingMessage.isNotEmpty()) {
+            TerminalHint(uiState.pairingMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_pairing_message"))
+        }
         if (isBusy(uiState)) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
@@ -212,6 +216,44 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 stringResource(R.string.radio_region_unset),
                 color = TerminalColors.Red,
                 modifier = Modifier.testTag("radio_own_region"),
+            )
+        }
+    }
+}
+
+/** The warning for a radio anyone near can pair with, and the steps to give it its own code. */
+@Composable
+private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TerminalHint(stringResource(R.string.radio_pairing_easy), color = TerminalColors.Red, modifier = Modifier.testTag("radio_pairing_easy"))
+        val offer = uiState.pairingCodeOffer
+        if (offer == null) {
+            TerminalButton(
+                text = stringResource(R.string.radio_pairing_new),
+                onClick = { onAction(RadioAction.OnClickNewPairingCode) },
+                modifier = Modifier.testTag("radio_pairing_new"),
+            )
+            return@Column
+        }
+        Text(
+            stringResource(R.string.radio_pairing_offer, offer.toString()),
+            color = TerminalColors.TextBright,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.testTag("radio_pairing_offer"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TerminalButton(
+                text = stringResource(R.string.radio_pairing_confirm),
+                onClick = { onAction(RadioAction.OnConfirmPairingCode) },
+                kind = TerminalButtonKind.SOLID,
+                isEnabled = !uiState.isSettingPairingCode,
+                modifier = Modifier.testTag("radio_pairing_confirm"),
+            )
+            TerminalButton(
+                text = stringResource(R.string.radio_pairing_cancel),
+                onClick = { onAction(RadioAction.OnCancelPairingCode) },
+                isEnabled = !uiState.isSettingPairingCode,
+                modifier = Modifier.testTag("radio_pairing_cancel"),
             )
         }
     }
