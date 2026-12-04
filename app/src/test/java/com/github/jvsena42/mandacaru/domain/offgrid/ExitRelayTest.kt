@@ -251,6 +251,20 @@ class ExitRelayTest {
         assertEquals(sentBefore, rpc.sentRawTransactions.size)
     }
 
+    @Test
+    fun `the answer to a sent transaction is repeated only a few times a minute`() = runTest {
+        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        deliver(alice, rawTx)
+
+        repeat(ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW) { assertNotNull(relay.onMessage(alice, last)) }
+        assertNull(relay.onMessage(alice, last))
+        assertNull(relay.onMessage(alice, last))
+
+        now = ExitRelay.WINDOW_MS
+        assertNotNull(relay.onMessage(alice, last))
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
     // --- the node's answer ---
 
     @Test

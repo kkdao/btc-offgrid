@@ -28,6 +28,7 @@ class ExitRelay(
         var toldBusy = false
         var sentSessionId: Int? = null
         var sentReply: ByteArray? = null
+        val repeatsMs = ArrayDeque<Long>()
     }
 
     private class Attempt(val atMs: Long, val sender: Long)
@@ -64,9 +65,16 @@ class ExitRelay(
 
     /**
      * The last part of a transaction this exit already sent arrives again when the answer
-     * was lost on the way back: repeat the answer, do not broadcast twice.
+     * was lost on the way back: repeat the answer, do not broadcast twice. Only a few times
+     * a window, so the exit cannot be made to transmit without end.
      */
-    private fun repeatedAnswer(state: SenderState): ByteArray? = state.sentReply
+    private fun repeatedAnswer(state: SenderState): ByteArray? {
+        val now = nowMs()
+        while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW) return null
+        state.repeatsMs.addLast(now)
+        return state.sentReply
+    }
 
     private fun stateFor(sender: Long): SenderState =
         senders[sender] ?: SenderState().also {
@@ -143,6 +151,9 @@ class ExitRelay(
         /** All senders together get this many per window. */
         const val MAX_ATTEMPTS_PER_WINDOW = 10
         const val MAX_TRACKED_SENDERS = 64
+
+        /** How often a window the answer to an already sent transaction is repeated to its sender. */
+        const val MAX_REPEATED_ANSWERS_PER_WINDOW = 3
 
         private val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
     }
