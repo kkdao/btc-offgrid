@@ -74,7 +74,8 @@ class OffgridSenderTest {
 
         val report = startSend().await()
 
-        assertEquals(Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.NO_ACK)), report)
+        val expected = Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.NO_ACK), mayHaveArrived = true)
+        assertEquals(expected, report)
         assertEquals(3, link.sent.size)
     }
 
@@ -115,8 +116,61 @@ class OffgridSenderTest {
         assertFalse(report.isCompleted)
         advanceTimeBy(TIMEOUT_MS + 1)
 
-        val expected = Report.PartNotDelivered(parts.size - 1, parts.size, SendResult.Failed(SendFailureReason.NO_ACK))
+        val expected = Report.PartNotDelivered(
+            index = parts.size - 1,
+            count = parts.size,
+            failure = SendResult.Failed(SendFailureReason.NO_ACK),
+            mayHaveArrived = true,
+        )
         assertEquals(expected, report.await())
+    }
+
+    /** The last part leaves the phone unconfirmed once, then the radio is gone for the retry. */
+    private fun lastPartLeavesThenRadioDrops() {
+        val last = OffgridCodec.encode(parts.last())
+        var tries = 0
+        link.onSend = { _, bytes ->
+            when {
+                !bytes.contentEquals(last) -> SendResult.Delivered
+                tries++ == 0 -> SendResult.Failed(SendFailureReason.NO_ACK)
+                else -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+            }
+        }
+    }
+
+    @Test
+    fun `an answer is still taken when the last part may have arrived and the retry finds the radio gone`() = runTest {
+        lastPartLeavesThenRadioDrops()
+        val report = startSend()
+
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `a last part that may have arrived is never reported as surely not sent`() = runTest {
+        lastPartLeavesThenRadioDrops()
+        val report = startSend()
+
+        assertFalse("waits for the exit's answer", report.isCompleted)
+        advanceTimeBy(TIMEOUT_MS + 1)
+
+        val result = report.await() as Report.PartNotDelivered
+        assertEquals(SendFailureReason.NOT_CONNECTED, result.failure.reason)
+        assertTrue(result.mayHaveArrived)
+        assertTrue(result.isUncertain)
+    }
+
+    @Test
+    fun `an earlier part that left the phone unconfirmed is not uncertain`() = runTest {
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NO_ACK) }
+
+        val result = startSend().await() as Report.PartNotDelivered
+
+        assertEquals(0, result.index)
+        assertTrue(result.mayHaveArrived)
+        assertFalse("the exit cannot hold every part", result.isUncertain)
     }
 
     @Test

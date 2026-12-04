@@ -43,10 +43,18 @@ class OffgridSender(
         data object WrongAnswer : Report
 
         /**
-         * A part never got the exit radio's acknowledgement and no answer came. Unless it was the
-         * last part, the exit cannot have broadcast the transaction from this try.
+         * A part never got the exit radio's acknowledgement and no answer came. The exit can
+         * only have broadcast the transaction when this was the last part and a try of it
+         * [mayHaveArrived]: it left the phone and only its acknowledgement is missing.
          */
-        data class PartNotDelivered(val index: Int, val count: Int, val failure: SendResult.Failed) : Report
+        data class PartNotDelivered(
+            val index: Int,
+            val count: Int,
+            val failure: SendResult.Failed,
+            val mayHaveArrived: Boolean = false,
+        ) : Report {
+            val isUncertain: Boolean get() = mayHaveArrived && index == count - 1
+        }
 
         /** Every part was acknowledged but no answer came back in time. It may or may not have been sent. */
         data object NoAnswer : Report
@@ -78,7 +86,7 @@ class OffgridSender(
             val reply = when {
                 failure == null -> awaitAnswer(exit, parts.last(), onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
-                failure.mayHaveArrived() -> {
+                failure.isUncertain -> {
                     onStep(Step.WaitingForExit)
                     withTimeoutOrNull(resultTimeoutMs) { answer.await() }
                 }
@@ -88,9 +96,6 @@ class OffgridSender(
             reply?.toReport(txid) ?: failure ?: Report.NoAnswer
         }
     }
-
-    private fun Report.PartNotDelivered.mayHaveArrived(): Boolean =
-        index == count - 1 && failure.reason !in NO_RETRY
 
     private fun OffgridMessage.toReport(txid: ByteArray): Report = when (this) {
         is OffgridMessage.Sent -> if (this.txid.contentEquals(txid)) Report.ExitSaysSent else Report.WrongAnswer
@@ -113,16 +118,22 @@ class OffgridSender(
         onStep: (Step) -> Unit,
     ): Report.PartNotDelivered? {
         for (part in parts) {
-            val failure = deliver(exit, part, onStep) ?: continue
-            return Report.PartNotDelivered(part.index, part.count, failure)
+            val undelivered = deliver(exit, part, onStep) ?: continue
+            return Report.PartNotDelivered(part.index, part.count, undelivered.failure, undelivered.mayHaveArrived)
         }
         return null
     }
 
-    /** Returns null when the part was acknowledged, else the last failure. */
-    private suspend fun deliver(exit: Long, part: OffgridMessage.TxPart, onStep: (Step) -> Unit): SendResult.Failed? {
+    private class Undelivered(val failure: SendResult.Failed, val mayHaveArrived: Boolean)
+
+    /**
+     * Returns null when the part was acknowledged, else the last failure and whether any try
+     * left the phone: such a try may have reached the exit radio with only its acknowledgement lost.
+     */
+    private suspend fun deliver(exit: Long, part: OffgridMessage.TxPart, onStep: (Step) -> Unit): Undelivered? {
         val bytes = OffgridCodec.encode(part)
-        var failure: SendResult.Failed? = null
+        var failure = SendResult.Failed(SendFailureReason.OTHER)
+        var mayHaveArrived = false
         for (attempt in 1..MAX_TRIES_PER_PART) {
             onStep(Step.SendingPart(part.index, part.count, attempt))
             when (val result = link.send(exit, bytes)) {
@@ -133,11 +144,12 @@ class OffgridSender(
                 is SendResult.Failed -> {
                     onStep(Step.PartFailed(part.index, part.count, result))
                     failure = result
-                    if (result.reason in NO_RETRY) return result
+                    if (result.reason in NO_RETRY) return Undelivered(result, mayHaveArrived)
+                    mayHaveArrived = true
                 }
             }
         }
-        return failure
+        return Undelivered(failure, mayHaveArrived)
     }
 
     /**
@@ -161,7 +173,7 @@ class OffgridSender(
         const val MAX_TRIES_PER_PART = 3
         const val RESULT_TIMEOUT_MS = 120 * 1000L
 
-        /** Trying again cannot help these. */
+        /** Trying again cannot help these, and the message never left the phone. */
         private val NO_RETRY = setOf(
             SendFailureReason.NOT_CONNECTED,
             SendFailureReason.KEY_UNKNOWN,

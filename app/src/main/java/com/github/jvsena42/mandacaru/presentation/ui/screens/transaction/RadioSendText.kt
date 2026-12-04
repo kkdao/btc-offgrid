@@ -42,19 +42,17 @@ private fun refusalText(error: RelayError): String = when (error) {
 
 private fun notDeliveredText(report: Report.PartNotDelivered): String {
     val part = "Part ${report.index + 1} of ${report.count}"
-    val isLast = report.index == report.count - 1
-    return when (report.failure.reason) {
-        SendFailureReason.NOT_CONNECTED -> "The radio is not connected. Nothing was sent."
-        SendFailureReason.KEY_UNKNOWN ->
+    val reason = report.failure.reason
+    return when {
+        // Checked first: a later try failing for another reason does not undo an earlier one that may have arrived.
+        report.isUncertain ->
+            "$part was not confirmed by the exit radio and no answer came. It may or may not have been sent. " +
+                "Sending the same transaction again is safe."
+        reason == SendFailureReason.NOT_CONNECTED -> "The radio is not connected. Nothing was sent."
+        reason == SendFailureReason.KEY_UNKNOWN ->
             "This radio does not know the exit radio's key yet. Leave both radios switched on near each other " +
                 "for a minute, then try again. Nothing was sent."
-        SendFailureReason.TOO_LARGE -> "$part is too large for this radio. Nothing was sent."
-        else ->
-            if (isLast) {
-                "$part was not confirmed by the exit radio and no answer came. It may or may not have been sent. " +
-                    "Sending the same transaction again is safe."
-            } else {
-                "$part did not reach the exit radio. Nothing was sent."
-            }
+        reason == SendFailureReason.TOO_LARGE -> "$part is too large for this radio. Nothing was sent."
+        else -> "$part did not reach the exit radio. Nothing was sent."
     }
 }
