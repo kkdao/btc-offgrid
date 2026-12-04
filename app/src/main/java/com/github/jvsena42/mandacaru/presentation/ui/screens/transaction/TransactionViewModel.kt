@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
@@ -99,9 +100,22 @@ class TransactionViewModel(
         }
         val (rawTx, txid) = payload
         _uiState.update { it.copy(isSendingByRadio = true, radioProgress = "Starting", radioResult = "") }
-        radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes) to ${radioIdText(exit)}")
         viewModelScope.launch(ioDispatcher) {
-            val report = OffgridSender(radioLink).send(exit, rawTx, txid) { step ->
+            val network = runSuspendCatching { offgridSettings.network() }.getOrNull()
+            if (network == null) {
+                _uiState.update {
+                    it.copy(
+                        isSendingByRadio = false,
+                        radioProgress = "",
+                        radioResult = "Couldn't read this phone's bitcoin network setting.",
+                        isRadioResultGood = false,
+                    )
+                }
+                return@launch
+            }
+            val on = network.name.lowercase()
+            radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes, $on) to ${radioIdText(exit)}")
+            val report = OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
                 val text = radioStepText(step)
                 radioLog.add("Sender: $text")
                 _uiState.update { it.copy(radioProgress = text) }

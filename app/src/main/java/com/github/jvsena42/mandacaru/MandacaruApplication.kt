@@ -32,6 +32,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.UtreexoBridgeAutoConnect
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
@@ -184,9 +185,15 @@ val dataModule = module {
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
     single {
+        val daemon: FlorestaDaemon = get()
         ExitRunner(
             link = get(),
-            relay = ExitRelay(decoder = get(), rpc = get(), nowMs = SystemClock::elapsedRealtime),
+            relay = ExitRelay(
+                decoder = get(),
+                rpc = get(),
+                network = { OffgridNetwork.fromName(daemon.runningNetwork()) },
+                nowMs = SystemClock::elapsedRealtime,
+            ),
             log = get(),
         )
     }

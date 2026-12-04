@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +65,10 @@ class OffgridSettings(
     }
 
     suspend fun isSenderOnly(): Boolean = preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
+
+    /** The network this phone's setting names, which its radio sends are meant for; null if unknown here. */
+    suspend fun network(): OffgridNetwork? =
+        OffgridNetwork.fromName(preferences.getString(PreferenceKeys.CURRENT_NETWORK, OffgridNetwork.BITCOIN.name))
 
     fun setExitMode(on: Boolean) {
         synchronized(lock) {

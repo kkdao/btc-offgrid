@@ -17,6 +17,9 @@ interface FlorestaDaemon {
     /** The Tor route the running node was started with, or null when it connects directly. */
     fun runningTorRoute(): TorRoute? = null
 
+    /** The network setting name the running node was started with, or null while it isn't running. */
+    fun runningNetwork(): String? = null
+
     /** The JSON-RPC cookie the running node wrote, or null while it isn't running. */
     fun rpcCookieFile(): File?
 

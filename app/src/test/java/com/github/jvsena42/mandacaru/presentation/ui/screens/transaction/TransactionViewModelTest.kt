@@ -1,11 +1,13 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockchainInfoResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -43,6 +45,7 @@ class TransactionViewModelTest {
     private lateinit var decoder: FakeTransactionDecoder
     private lateinit var radio: FakeRadioLink
     private lateinit var settings: OffgridSettings
+    private lateinit var preferences: MapPreferences
     private lateinit var radioLog: RadioLog
     private lateinit var viewModel: TransactionViewModel
 
@@ -53,7 +56,8 @@ class TransactionViewModelTest {
         scanner = FakeQrScanner()
         decoder = FakeTransactionDecoder()
         radio = FakeRadioLink()
-        settings = OffgridSettings(MapPreferences(), CoroutineScope(dispatcher))
+        preferences = MapPreferences()
+        settings = OffgridSettings(preferences, CoroutineScope(dispatcher))
         radioLog = RadioLog()
         viewModel = TransactionViewModel(rpc, scanner, decoder, radio, settings, radioLog, dispatcher)
     }
@@ -243,8 +247,39 @@ class TransactionViewModelTest {
         assertEquals(listOf(EXIT), radio.sent.map { it.first })
         val part = OffgridCodec.decode(radio.sent.single().second) as OffgridMessage.TxPart
         assertTrue(part.data.contentEquals(RADIO_TX))
+        assertEquals("no network setting means bitcoin", OffgridNetwork.BITCOIN.code, part.network)
         assertTrue("the phone's own node is not used", rpc.sentRawTransactions.isEmpty())
         assertTrue(radioLog.lines.value.any { it.endsWith("Sender: The exit says it sent it.") })
+    }
+
+    @Test
+    fun `a radio send names the network of this phone's setting`() {
+        preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "SIGNET"
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes))) }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val part = OffgridCodec.decode(radio.sent.single().second) as OffgridMessage.TxPart
+        assertEquals(OffgridNetwork.SIGNET.code, part.network)
+    }
+
+    @Test
+    fun `nothing goes out by radio when this phone's network setting is unknown`() {
+        preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "LIQUID"
+        openConfirmation()
+        settings.setExitId(EXIT)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertTrue(radio.sent.isEmpty())
+        assertEquals("Couldn't read this phone's bitcoin network setting.", state.radioResult)
+        assertFalse(state.isSendingByRadio)
+        assertFalse(state.isRadioResultGood)
     }
 
     @Test

@@ -37,6 +37,17 @@ class RadioSendTextTest {
     }
 
     @Test
+    fun `a refusal for another network names the exit's network`() {
+        val text = radioReportText(Report.ExitRefused(RelayError.WRONG_NETWORK, "signet"))
+
+        assertEquals(
+            "The exit reports that a submission of this transaction was not sent: " +
+                "its node runs another bitcoin network than this phone's setting: signet",
+            text,
+        )
+    }
+
+    @Test
     fun `a refusal is worded as about a submission, with the exit's reason`() {
         val text = radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, "missing inputs"))
 

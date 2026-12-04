@@ -35,6 +35,7 @@ class FlorestaDaemonImpl(
     private var daemon: Florestad? = null
     @Volatile private var runningDataDir: String? = null
     @Volatile private var runningTorRoute: TorRoute? = null
+    @Volatile private var runningNetwork: String? = null
 
     // The service can deliver two start commands back to back; without this both pass the
     // isRunning check and the second start aborts the process inside the node.
@@ -97,8 +98,7 @@ class FlorestaDaemonImpl(
             daemon = Florestad.fromConfig(config)
             // Published before the blocking start so requests authenticate as soon as the
             // node has written its cookie, not only once start() returns.
-            runningDataDir = effectiveDataDir
-            runningTorRoute = torRoute
+            publishRunning(effectiveDataDir, torRoute, network)
             daemon?.start()
             Log.i(TAG, "start: Floresta running (snapshotSource=$snapshotSource)")
             isRunning = true
@@ -109,6 +109,12 @@ class FlorestaDaemonImpl(
             // a 401 while that server still answers.
             isRunning = false
         }
+    }
+
+    private fun publishRunning(dataDir: String, torRoute: TorRoute?, network: FlorestaNetwork) {
+        runningDataDir = dataDir
+        runningTorRoute = torRoute
+        runningNetwork = network.name
     }
 
     private suspend fun filtersStartHeightFor(network: FlorestaNetwork): Int? {
@@ -142,12 +148,15 @@ class FlorestaDaemonImpl(
             daemon = null
             runningDataDir = null
             runningTorRoute = null
+            runningNetwork = null
         }
     }
 
     override fun isRunning(): Boolean = isRunning
 
     override fun runningTorRoute(): TorRoute? = runningTorRoute
+
+    override fun runningNetwork(): String? = runningNetwork
 
     override fun rpcCookieFile(): File? = runningDataDir?.let { File(it, RPC_COOKIE_FILE) }
 

@@ -8,7 +8,7 @@ import java.nio.ByteBuffer
  * Every message starts with one byte holding the format version (high half) and the message
  * type (low half), then the four byte session id and the two byte attempt.
  *
- * - Transaction part: part index, part count, then the piece of the transaction.
+ * - Transaction part: part index, part count, network code, then the piece of the transaction.
  * - Ask: nothing more.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
@@ -22,7 +22,7 @@ object OffgridCodec {
     const val MAX_MESSAGE_BYTES = 233
 
     /** Bytes in front of the transaction data in a [OffgridMessage.TxPart]. */
-    const val TX_PART_HEADER_BYTES = 9
+    const val TX_PART_HEADER_BYTES = 10
 
     const val MAX_PARTS = 32
     const val TXID_BYTES = 32
@@ -31,7 +31,7 @@ object OffgridCodec {
     /** Attempts are 0 until this, exclusive. */
     const val ATTEMPTS = 0x10000
 
-    /** 2 since the attempt was added: a build that reads version 1 drops these messages. */
+    /** 2 since the attempt and network were added: a build that reads version 1 drops these. */
     private const val VERSION = 2
     private const val TYPE_TX_PART = 1
     private const val TYPE_RESULT = 2
@@ -44,6 +44,7 @@ object OffgridCodec {
     private const val ATTEMPT_OFFSET = 5
     private const val INDEX_OFFSET = 7
     private const val COUNT_OFFSET = 8
+    private const val NETWORK_OFFSET = 9
     private const val STATUS_OFFSET = 7
     private const val HEADER_BYTES = 7
     private const val RESULT_HEADER_BYTES = 8
@@ -75,10 +76,12 @@ object OffgridCodec {
         require(part.count in 1..MAX_PARTS) { "Invalid part count" }
         require(part.index in 0 until part.count) { "Invalid part index" }
         require(part.data.isNotEmpty()) { "Empty part" }
+        require(part.network in 0..BYTE_MASK) { "Invalid network" }
         require(part.data.size <= MAX_MESSAGE_BYTES - TX_PART_HEADER_BYTES) { "Part too large" }
         return header(TYPE_TX_PART, part.sessionId, part.attempt, TX_PART_HEADER_BYTES + part.data.size)
             .put(part.index.toByte())
             .put(part.count.toByte())
+            .put(part.network.toByte())
             .put(part.data)
             .array()
     }
@@ -129,6 +132,7 @@ object OffgridCodec {
             count = count,
             data = bytes.copyOfRange(TX_PART_HEADER_BYTES, bytes.size),
             attempt = attempt,
+            network = bytes[NETWORK_OFFSET].toInt() and BYTE_MASK,
         )
     }
 

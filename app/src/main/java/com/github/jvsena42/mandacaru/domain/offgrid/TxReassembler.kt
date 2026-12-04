@@ -18,7 +18,12 @@ class TxReassembler(private val nowMs: () -> Long) {
         data class Waiting(val received: Int, val count: Int) : Outcome
 
         /** Every part arrived and the bytes match the session id. */
-        class Complete(val sessionId: Int, val rawTx: ByteArray, val attempt: Int = 0) : Outcome
+        class Complete(
+            val sessionId: Int,
+            val rawTx: ByteArray,
+            val attempt: Int = 0,
+            val network: Int = OffgridNetwork.BITCOIN.code,
+        ) : Outcome
 
         /** The part was refused. Unless the reason is [DropReason.BAD_PART], so was its session. */
         data class Dropped(val reason: DropReason) : Outcome
@@ -26,8 +31,8 @@ class TxReassembler(private val nowMs: () -> Long) {
 
     enum class DropReason { BAD_PART, MISMATCH, TOO_LARGE, DAMAGED }
 
-    /** One press's parts: parts of different presses are never joined. */
-    private class Session(val id: Int, val attempt: Int, val count: Int, val startedMs: Long) {
+    /** One press's parts: parts of different presses, or naming different networks, are never joined. */
+    private class Session(val id: Int, val attempt: Int, val count: Int, val network: Int, val startedMs: Long) {
         val parts = HashMap<Int, ByteArray>()
         var bytes = 0
     }
@@ -53,7 +58,7 @@ class TxReassembler(private val nowMs: () -> Long) {
         sessions.remove(key)
         val rawTx = join(session)
         return if (TxChunker.sessionIdOf(rawTx) == session.id) {
-            Outcome.Complete(session.id, rawTx, session.attempt)
+            Outcome.Complete(session.id, rawTx, session.attempt, session.network)
         } else {
             Outcome.Dropped(DropReason.DAMAGED)
         }
@@ -76,12 +81,12 @@ class TxReassembler(private val nowMs: () -> Long) {
         val ofSender = sessions.keys.filter { it.sender == key.sender }
         if (ofSender.size >= MAX_PER_SENDER) sessions.remove(ofSender.first())
         if (sessions.size >= MAX_SESSIONS) sessions.remove(sessions.keys.first())
-        return Session(part.sessionId, part.attempt, part.count, nowMs()).also { sessions[key] = it }
+        return Session(part.sessionId, part.attempt, part.count, part.network, nowMs()).also { sessions[key] = it }
     }
 
     /** Returns why the session must be dropped, or null when the part is stored or a repeat. */
     private fun store(session: Session, part: OffgridMessage.TxPart): DropReason? {
-        if (part.count != session.count) return DropReason.MISMATCH
+        if (part.count != session.count || part.network != session.network) return DropReason.MISMATCH
         val held = session.parts[part.index]
         if (held != null) {
             return if (held.contentEquals(part.data)) null else DropReason.MISMATCH

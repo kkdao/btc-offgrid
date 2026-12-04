@@ -20,6 +20,8 @@ import kotlin.random.Random
  */
 class OffgridSender(
     private val link: RadioLink,
+    /** The network the transactions are meant for; the exit refuses them on another one. */
+    private val network: OffgridNetwork,
     private val maxMessageBytes: Int = TxChunker.MESH_MESSAGE_BYTES,
     private val resultTimeoutMs: Long = RESULT_TIMEOUT_MS,
     private val newAttempt: () -> Int = { Random.nextInt(OffgridCodec.ATTEMPTS) },
@@ -75,7 +77,7 @@ class OffgridSender(
      */
     suspend fun send(exit: Long, rawTx: ByteArray, txid: ByteArray, onStep: (Step) -> Unit = {}): Report {
         val attempt = newAttempt()
-        val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes, attempt) }.getOrElse { return Report.TooLarge }
+        val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes, attempt, network.code) }.getOrElse { return Report.TooLarge }
         val sessionId = parts.first().sessionId
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.

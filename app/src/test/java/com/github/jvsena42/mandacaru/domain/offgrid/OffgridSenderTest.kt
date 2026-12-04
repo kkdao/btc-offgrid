@@ -19,7 +19,7 @@ import org.junit.Test
 class OffgridSenderTest {
 
     private val link = FakeRadioLink()
-    private val sender = OffgridSender(link, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
+    private val sender = OffgridSender(link, OffgridNetwork.BITCOIN, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
 
     private val exit = 0xE817L
     private val stranger = 0x5712A46E2L and 0xFFFFFFFFL
@@ -407,6 +407,17 @@ class OffgridSenderTest {
 
         val attempts = link.sent.map { OffgridCodec.decode(it.second)?.attempt }
         assertEquals(List(parts.size + 1) { ATTEMPT }, attempts)
+        report.cancel()
+    }
+
+    @Test
+    fun `every part names the network the sender was given`() = runTest {
+        val onSignet = OffgridSender(link, OffgridNetwork.SIGNET, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
+        val report = async { onSignet.send(exit, rawTx, txid) }
+        runCurrent()
+
+        val networks = link.sent.map { (OffgridCodec.decode(it.second) as OffgridMessage.TxPart).network }
+        assertEquals(List(parts.size) { OffgridNetwork.SIGNET.code }, networks)
         report.cancel()
     }
 

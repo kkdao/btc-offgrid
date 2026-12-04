@@ -24,6 +24,8 @@ import java.net.ConnectException
 class ExitRelay(
     private val decoder: TransactionDecoder,
     private val rpc: FlorestaRpc,
+    /** The network the exit's node is running, or null while it is not running. */
+    private val network: () -> OffgridNetwork?,
     private val nowMs: () -> Long,
 ) {
     /**
@@ -168,7 +170,20 @@ class ExitRelay(
     }
 
     @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage {
+    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage =
+        refusedForNetwork(complete) ?: handOn(complete)
+
+    /**
+     * A refusal when the exit's node is not running or runs another network than the sender
+     * meant: a node with no UTXO set would return a txid for it all the same.
+     */
+    private fun refusedForNetwork(complete: TxReassembler.Outcome.Complete): OffgridMessage.Failed? {
+        val running = network() ?: return OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, "")
+        if (complete.network == running.code) return null
+        return OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, running.name.lowercase())
+    }
+
+    private suspend fun handOn(complete: TxReassembler.Outcome.Complete): OffgridMessage {
         val sessionId = complete.sessionId
         val rawHex = complete.rawTx.toHexString()
         if (isPsbt(complete.rawTx)) {

@@ -20,13 +20,17 @@ sealed interface OffgridMessage {
      */
     val attempt: Int
 
-    /** One piece of a signed transaction, sender to exit. */
+    /**
+     * One piece of a signed transaction, sender to exit. [network] is the [OffgridNetwork] code
+     * of the network the sender means it for: a raw transaction does not say.
+     */
     class TxPart(
         override val sessionId: Int,
         val index: Int,
         val count: Int,
         val data: ByteArray,
         override val attempt: Int = 0,
+        val network: Int = OffgridNetwork.BITCOIN.code,
     ) : OffgridMessage
 
     /**
@@ -57,10 +61,32 @@ enum class RelayError(val code: Int) {
 
     /** The exit asked its node and cannot tell whether the node took the transaction. */
     OUTCOME_UNKNOWN(6),
+
+    /** The exit's node runs another bitcoin network than the sender meant; the detail names it. */
+    WRONG_NETWORK(7),
     UNKNOWN(255),
     ;
 
     companion object {
         fun fromCode(code: Int): RelayError = entries.firstOrNull { it.code == code } ?: UNKNOWN
+    }
+}
+
+/**
+ * A bitcoin network, by the name the app's network setting uses. The code is what travels over
+ * the radio. A node with no UTXO set returns a txid even for a transaction of another network,
+ * so the exit compares the network before handing anything on.
+ */
+enum class OffgridNetwork(val code: Int) {
+    BITCOIN(1),
+    SIGNET(2),
+    TESTNET(3),
+    REGTEST(4),
+    TESTNET4(5),
+    ;
+
+    companion object {
+        /** The network of a setting or running node name, or null for one this link does not know. */
+        fun fromName(name: String?): OffgridNetwork? = entries.firstOrNull { it.name == name }
     }
 }

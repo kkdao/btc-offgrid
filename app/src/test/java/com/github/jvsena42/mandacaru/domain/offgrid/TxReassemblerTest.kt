@@ -35,6 +35,20 @@ class TxReassemblerTest {
     }
 
     @Test
+    fun `a part naming another network drops the transaction, and the network comes out`() {
+        val signet = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, network = OffgridNetwork.SIGNET.code)
+        reassembler.accept(alice, signet[0])
+        reassembler.accept(alice, signet[1])
+
+        assertEquals(Outcome.Dropped(DropReason.MISMATCH), reassembler.accept(alice, parts[2]))
+
+        signet.dropLast(1).forEach { reassembler.accept(bob, it) }
+        val complete = reassembler.accept(bob, signet.last())
+        assertComplete(rawTx, complete)
+        assertEquals(OffgridNetwork.SIGNET.code, (complete as Outcome.Complete).network)
+    }
+
+    @Test
     fun `a completed transaction is let go`() {
         parts.forEach { reassembler.accept(alice, it) }
 
@@ -105,7 +119,7 @@ class TxReassemblerTest {
             part(id, index = -1, count = 3, data = byteArrayOf(1)),
             part(id, index = 0, count = 33, data = byteArrayOf(1)),
             part(id, index = 2, count = 3, data = ByteArray(0)),
-            part(id, index = 2, count = 3, data = ByteArray(227)),
+            part(id, index = 2, count = 3, data = ByteArray(224)),
         )
 
         bad.forEach { assertEquals(Outcome.Dropped(DropReason.BAD_PART), reassembler.accept(alice, it)) }
@@ -114,9 +128,9 @@ class TxReassemblerTest {
 
     @Test
     fun `more than 4096 bytes drops the transaction`() {
-        // 19 parts of 224 bytes are 4256 bytes: the 19th crosses the limit.
+        // 19 parts of 223 bytes are 4237 bytes: the 19th crosses the limit.
         val outcomes = (0 until 19).map { index ->
-            reassembler.accept(alice, part(sessionId = 7, index = index, count = 32, data = ByteArray(224) { index.toByte() }))
+            reassembler.accept(alice, part(sessionId = 7, index = index, count = 32, data = ByteArray(223) { index.toByte() }))
         }
 
         assertEquals(Outcome.Waiting(18, 32), outcomes[17])

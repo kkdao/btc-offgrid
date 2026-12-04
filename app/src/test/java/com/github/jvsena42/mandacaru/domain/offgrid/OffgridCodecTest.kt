@@ -12,26 +12,36 @@ class OffgridCodecTest {
     private val sessionId = 0x1A2B3C4D
 
     @Test
-    fun `a transaction part is laid out as version and type, session id, attempt, index, count, data`() {
+    fun `a transaction part is laid out as version and type, session id, attempt, index, count, network, data`() {
         val bytes = OffgridCodec.encode(
-            OffgridMessage.TxPart(sessionId, index = 2, count = 5, data = byteArrayOf(9, 8, 7), attempt = 0xBEEF),
+            OffgridMessage.TxPart(
+                sessionId,
+                index = 2,
+                count = 5,
+                data = byteArrayOf(9, 8, 7),
+                attempt = 0xBEEF,
+                network = OffgridNetwork.SIGNET.code,
+            ),
         )
 
-        assertArrayEquals(byteArrayOf(0x21, 0x1A, 0x2B, 0x3C, 0x4D, 0xBE.toByte(), 0xEF.toByte(), 2, 5, 9, 8, 7), bytes)
+        assertArrayEquals(byteArrayOf(0x21, 0x1A, 0x2B, 0x3C, 0x4D, 0xBE.toByte(), 0xEF.toByte(), 2, 5, 2, 9, 8, 7), bytes)
     }
 
     @Test
     fun `a transaction part survives a round trip`() {
-        val data = ByteArray(224) { it.toByte() }
+        val data = ByteArray(223) { it.toByte() }
 
         val decoded = OffgridCodec.decode(
-            OffgridCodec.encode(OffgridMessage.TxPart(sessionId, index = 31, count = 32, data = data, attempt = 0xFFFF)),
+            OffgridCodec.encode(
+                OffgridMessage.TxPart(sessionId, index = 31, count = 32, data = data, attempt = 0xFFFF, network = 0xFF),
+            ),
         ) as OffgridMessage.TxPart
 
         assertEquals(sessionId, decoded.sessionId)
         assertEquals(0xFFFF, decoded.attempt)
         assertEquals(31, decoded.index)
         assertEquals(32, decoded.count)
+        assertEquals(0xFF, decoded.network)
         assertArrayEquals(data, decoded.data)
     }
 
@@ -118,7 +128,7 @@ class OffgridCodecTest {
 
     @Test
     fun `an unknown version or type is dropped`() {
-        val tail = byteArrayOf(0, 0, 0, 1, 0, 0, 0, 1, 42)
+        val tail = byteArrayOf(0, 0, 0, 1, 0, 0, 0, 1, 1, 42)
 
         // Version 1, before the attempt, is dropped too.
         assertNull(OffgridCodec.decode(byteArrayOf(0x11) + tail))
@@ -132,7 +142,7 @@ class OffgridCodecTest {
     @Test
     fun `a part with an impossible index or count is dropped`() {
         fun part(index: Int, count: Int) =
-            OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, index.toByte(), count.toByte(), 42))
+            OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, index.toByte(), count.toByte(), 1, 42))
 
         assertNull(part(index = 0, count = 0))
         assertNull(part(index = 1, count = 1))
@@ -169,7 +179,7 @@ class OffgridCodecTest {
         assertThrows(IllegalArgumentException::class.java) { encode(index = 2, count = 2, size = 1) }
         assertThrows(IllegalArgumentException::class.java) { encode(index = 0, count = 33, size = 1) }
         assertThrows(IllegalArgumentException::class.java) { encode(index = 0, count = 1, size = 0) }
-        assertThrows(IllegalArgumentException::class.java) { encode(index = 0, count = 1, size = 225) }
+        assertThrows(IllegalArgumentException::class.java) { encode(index = 0, count = 1, size = 224) }
         assertThrows(IllegalArgumentException::class.java) {
             OffgridCodec.encode(OffgridMessage.Sent(sessionId, ByteArray(31)))
         }
