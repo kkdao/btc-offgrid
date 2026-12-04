@@ -4,7 +4,10 @@ import org.bitcoindevkit.Psbt
 import org.bitcoindevkit.Transaction
 import java.util.Base64
 
-class TransactionDecodeException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class TransactionDecodeException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** A raw transaction that reads fine but has an input with no signature data. */
+class UnsignedTransactionException(message: String) : TransactionDecodeException(message)
 
 interface TransactionDecoder {
     fun decode(payload: ByteArray, transport: ScanTransport): Result<DecodedTransaction>
@@ -73,7 +76,7 @@ class BdkTransactionDecoder : TransactionDecoder {
     private fun ensureFullySigned(tx: Transaction) {
         val hasUnsignedInput = tx.input().any { it.scriptSig.toBytes().isEmpty() && it.witness.isEmpty() }
         if (hasUnsignedInput) {
-            throw TransactionDecodeException(
+            throw UnsignedTransactionException(
                 "This transaction isn't fully signed, so it can't be broadcast. " +
                     "Sign it on your signing device first.",
             )

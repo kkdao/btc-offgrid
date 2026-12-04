@@ -6,6 +6,7 @@ import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import kotlinx.coroutines.flow.firstOrNull
 import java.net.ConnectException
 
@@ -167,6 +168,9 @@ class ExitRelay(
             return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Send the final transaction.")
         }
         val decoded = decoder.decode(complete.rawTx, ScanTransport.SINGLE).getOrElse {
+            if (it is UnsignedTransactionException) {
+                return OffgridMessage.Failed(sessionId, RelayError.NOT_FULLY_SIGNED, "Sign it on your signing device first.")
+            }
             return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, it.message.orEmpty())
         }
         if (!decoded.rawHex.equals(rawHex, ignoreCase = true)) {

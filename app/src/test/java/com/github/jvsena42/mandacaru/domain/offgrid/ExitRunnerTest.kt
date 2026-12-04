@@ -5,8 +5,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
-import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import kotlinx.coroutines.CompletableDeferred
@@ -72,12 +72,12 @@ class ExitRunnerTest {
 
     @Test
     fun `a transaction the exit refuses is not broadcast and the sender is told why`() = runTest {
-        decodeFailure = TransactionDecodeException("This transaction isn't fully signed.")
+        decodeFailure = UnsignedTransactionException("This transaction isn't fully signed.")
         startExit()
 
         val report = sender.send(exitId, rawTx, txid)
 
-        assertEquals(Report.ExitRefused(RelayError.NOT_A_TRANSACTION, "This transaction isn't fully signed."), report)
+        assertEquals(Report.ExitRefused(RelayError.NOT_FULLY_SIGNED, "Sign it on your signing device first."), report)
         assertTrue(rpc.sentRawTransactions.isEmpty())
     }
 

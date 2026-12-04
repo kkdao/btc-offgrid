@@ -8,6 +8,7 @@ import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -168,12 +169,23 @@ class ExitRelayTest {
 
     @Test
     fun `bytes the decoder refuses are not broadcast`() = runTest {
-        decoder.result = { Result.failure(TransactionDecodeException("This transaction isn't fully signed.")) }
+        decoder.result = { Result.failure(TransactionDecodeException("Couldn't read this transaction.")) }
 
         val reply = deliver(alice, rawTx)
 
         assertFailed(RelayError.NOT_A_TRANSACTION, reply)
-        assertEquals("This transaction isn't fully signed.", (reply as OffgridMessage.Failed).detail)
+        assertEquals("Couldn't read this transaction.", (reply as OffgridMessage.Failed).detail)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `a transaction with an unsigned input is answered as not fully signed`() = runTest {
+        decoder.result = { Result.failure(UnsignedTransactionException("This transaction isn't fully signed.")) }
+
+        val reply = deliver(alice, rawTx)
+
+        assertFailed(RelayError.NOT_FULLY_SIGNED, reply)
+        assertEquals("Sign it on your signing device first.", (reply as OffgridMessage.Failed).detail)
         assertTrue(rpc.sentRawTransactions.isEmpty())
     }
 
