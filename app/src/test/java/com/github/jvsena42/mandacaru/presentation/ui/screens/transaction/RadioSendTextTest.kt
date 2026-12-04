@@ -84,6 +84,17 @@ class RadioSendTextTest {
         assertTrue(radioReportText(lost).startsWith("The radio was lost while Part 1 of 3 was on its way."))
     }
 
+    @Test
+    fun `only this phone's own key check says which radio lacks a key`() {
+        val own = Report.PartNotDelivered(0, COUNT, SendResult.Failed(SendFailureReason.KEY_UNKNOWN, mayHaveLeft = false))
+        val fromMesh = Report.PartNotDelivered(0, COUNT, SendResult.Failed(SendFailureReason.KEY_UNKNOWN, mayHaveLeft = true), true)
+
+        assertTrue(radioReportText(own).startsWith("This radio does not know the exit radio's key yet."))
+        val text = radioReportText(fromMesh)
+        assertFalse(text, text.contains("This radio does not know"))
+        assertTrue(text, text.startsWith("The private encryption for Part 1 of 3 failed"))
+    }
+
     private companion object {
         const val COUNT = 3
     }

@@ -52,9 +52,13 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
     val what = when (report.failure.reason) {
         SendFailureReason.NOT_CONNECTED ->
             if (report.failure.mayHaveLeft) "The radio was lost while $part was on its way." else "The radio is not connected."
+        // Only this phone's own check names a radio: a key error from the mesh can come from either.
         SendFailureReason.KEY_UNKNOWN ->
-            "This radio does not know the exit radio's key yet. Leave both radios switched on near each other " +
-                "for a minute, then try again."
+            if (report.failure.mayHaveLeft) {
+                "The private encryption for $part failed: one of the two radios does not know the other's key yet. $KEY_ADVICE"
+            } else {
+                "This radio does not know the exit radio's key yet. $KEY_ADVICE"
+            }
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
     }
@@ -69,3 +73,4 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
 }
 
 private const val SAFE_AGAIN = "Sending the same transaction again is safe."
+private const val KEY_ADVICE = "Leave both radios switched on near each other for a minute, then try again."

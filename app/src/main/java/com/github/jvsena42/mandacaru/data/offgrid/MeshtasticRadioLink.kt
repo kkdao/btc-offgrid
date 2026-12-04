@@ -321,14 +321,13 @@ class MeshtasticRadioLink(
 
         /**
          * The kinds that show the message cannot have reached the other radio's app: the library
-         * or this radio held it back, or a radio could not do the private encryption. A limit
-         * hit by a relay radio on the way (rate, duty cycle) is not one of them: the message
-         * left, and another relay may have carried it.
+         * or this radio's own queue held it back. A routing error is not one of them, a key error
+         * included: any radio on the way can report one for a message that already left, and the
+         * library does not say which radio it came from.
          */
         private fun neverLeft(failure: SendFailure): Boolean = when (failure) {
             SendFailure.HandshakeFailed, SendFailure.Cancelled, SendFailure.IdCollision, SendFailure.QueueFull -> true
             is SendFailure.QueueRejected -> true
-            is SendFailure.Other -> failure.routingError in KEY_ERRORS
             else -> false
         }
 

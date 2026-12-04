@@ -129,9 +129,24 @@ class MeshtasticRadioLinkTest {
             SendFailure.HandshakeFailed,
             SendFailure.QueueFull,
             SendFailure.Cancelled,
-            SendFailure.Other(Routing.Error.PKI_UNKNOWN_PUBKEY),
+            SendFailure.QueueRejected(Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY.value),
         )
         for (failure in kinds) assertFalse("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
+    }
+
+    @Test
+    fun `a key error reported over the mesh may come after the message left`() {
+        val errors = listOf(
+            Routing.Error.PKI_UNKNOWN_PUBKEY,
+            Routing.Error.PKI_FAILED,
+            Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY,
+        )
+        for (error in errors) {
+            val failure = MeshtasticRadioLink.failureOf(SendFailure.Other(error))
+
+            assertEquals("$error", SendFailureReason.KEY_UNKNOWN, failure.reason)
+            assertTrue("$error", failure.mayHaveLeft)
+        }
     }
 
     // --- which acknowledgement counts as delivered ---
