@@ -165,11 +165,15 @@ class TransactionViewModel(
             transactionDecoder.decode(complete.payload, complete.transport)
                 .onSuccess { decoded ->
                     _uiState.update {
+                        // What a radio send said belongs to the transaction it was about.
                         it.copy(
                             decodedTx = decoded,
                             isScannerVisible = false,
                             isDecoding = false,
                             scanProgress = 0f,
+                            radioProgress = "",
+                            radioResult = "",
+                            isRadioResultGood = false,
                         )
                     }
                 }
@@ -294,6 +298,9 @@ class TransactionViewModel(
                             isBroadcasting = false,
                             decodedTx = null,
                             rawTxHex = if (clearInput) "" else it.rawTxHex,
+                            radioProgress = "",
+                            radioResult = "",
+                            isRadioResultGood = false,
                         )
                     }
                 }.onFailure { error ->

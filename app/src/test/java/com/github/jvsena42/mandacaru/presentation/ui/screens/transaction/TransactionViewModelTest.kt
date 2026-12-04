@@ -231,6 +231,54 @@ class TransactionViewModelTest {
     }
 
     @Test
+    fun `what the exit said about one transaction is not shown beside the next`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID)) }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isRadioResultGood)
+
+        // The same transaction is also broadcast by the phone's own node, which closes the sheet.
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.radioResult)
+        assertFalse(viewModel.uiState.value.isRadioResultGood)
+
+        openConfirmation(decodedTransaction().copy(txid = "cd".repeat(OffgridCodec.TXID_BYTES)))
+
+        val state = viewModel.uiState.value
+        assertEquals("cd".repeat(OffgridCodec.TXID_BYTES), state.decodedTx?.txid)
+        assertEquals("", state.radioResult)
+        assertFalse(state.isRadioResultGood)
+    }
+
+    @Test
+    fun `a radio answer that comes after its transaction left the sheet is not shown beside the next`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        val exitAnswers = kotlinx.coroutines.CompletableDeferred<Unit>()
+        radio.onSend = { _, _ ->
+            exitAnswers.await()
+            answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID))
+        }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // Broadcast by the phone's own node meanwhile, which closes the sheet; then the exit answers.
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        exitAnswers.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isRadioResultGood)
+
+        openConfirmation(decodedTransaction().copy(txid = "cd".repeat(OffgridCodec.TXID_BYTES)))
+
+        assertEquals("", viewModel.uiState.value.radioResult)
+        assertFalse(viewModel.uiState.value.isRadioResultGood)
+    }
+
+    @Test
     fun `an exit answering with another transaction id is not shown as sent`() {
         openConfirmation()
         settings.setExitId(EXIT)
