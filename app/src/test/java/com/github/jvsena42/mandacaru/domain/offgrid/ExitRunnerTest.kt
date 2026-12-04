@@ -153,6 +153,50 @@ class ExitRunnerTest {
         assertTrue("got $toSender", toSender.single() is OffgridMessage.Sent)
     }
 
+    @Test
+    fun `extra answers get only the few places and each place comes back`() = runTest {
+        startExit()
+        val waiting = mutableListOf<CompletableDeferred<SendResult>>()
+        exitRadio.onSend = { _, bytes ->
+            val answer = OffgridCodec.decode(bytes) as? OffgridMessage.Failed
+            if (answer?.error == RelayError.TOO_MANY_REQUESTS) CompletableDeferred<SendResult>().also { waiting += it }.await() else SendResult.Delivered
+        }
+        fun busyAnswersSent() =
+            exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS }
+        suspend fun twoTransactionsFrom(stranger: Int) {
+            for (seed in 0..1) exitRadio.receive(STRANGERS + stranger, oneMessageTransaction(seed = 10 * stranger + seed))
+        }
+
+        for (stranger in 0..ExitRunner.MAX_ANSWERS_IN_FLIGHT) twoTransactionsFrom(stranger)
+        runCurrent()
+        assertEquals("one more than the places is dropped", ExitRunner.MAX_ANSWERS_IN_FLIGHT, busyAnswersSent())
+
+        waiting.first().complete(SendResult.Failed(SendFailureReason.NO_ACK))
+        twoTransactionsFrom(ExitRunner.MAX_ANSWERS_IN_FLIGHT + 1)
+        runCurrent()
+        assertEquals("the freed place is used", ExitRunner.MAX_ANSWERS_IN_FLIGHT + 1, busyAnswersSent())
+    }
+
+    @Test
+    fun `the log tells an answer that may have arrived from one that cannot have`() = runTest {
+        startExit()
+        exitRadio.onSend = { to, _ ->
+            if (to == senderId) {
+                SendResult.Failed(SendFailureReason.NO_ACK)
+            } else {
+                SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+            }
+        }
+
+        exitRadio.receive(senderId, oneMessageTransaction(seed = 1))
+        exitRadio.receive(STRANGERS, oneMessageTransaction(seed = 2))
+        runCurrent()
+
+        val lines = log.lines.value
+        assertTrue(lines.toString(), lines.any { it.contains("answer to !00005e4d was not confirmed (NO_ACK)") })
+        assertTrue(lines.toString(), lines.any { it.contains("answer did not reach !00001000 (NOT_CONNECTED)") })
+    }
+
     private fun oneMessageTransaction(seed: Int): ByteArray =
         OffgridCodec.encode(TxChunker.split(ByteArray(60) { (it + seed).toByte() }, TxChunker.MESH_MESSAGE_BYTES).single())
 
