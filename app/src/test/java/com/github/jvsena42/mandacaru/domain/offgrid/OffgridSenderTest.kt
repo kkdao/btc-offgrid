@@ -411,6 +411,22 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `each send is a new press with its own attempt`() = runTest {
+        val ids = ArrayDeque(listOf(7, 8))
+        val pressing = OffgridSender(link, OffgridNetwork.BITCOIN, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ids.removeFirst() })
+
+        for (attempt in listOf(7, 8)) {
+            val report = async { pressing.send(exit, rawTx, txid) }
+            runCurrent()
+            link.receive(exit, sent(attempt = attempt))
+            assertEquals(Report.ExitSaysSent, report.await())
+        }
+
+        val attempts = link.sent.map { OffgridCodec.decode(it.second)?.attempt }
+        assertEquals(List(parts.size) { 7 } + List(parts.size) { 8 }, attempts)
+    }
+
+    @Test
     fun `every part and the ask name the network the sender was given`() = runTest {
         val onSignet = OffgridSender(link, OffgridNetwork.SIGNET, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
         val report = async { onSignet.send(exit, rawTx, txid) }

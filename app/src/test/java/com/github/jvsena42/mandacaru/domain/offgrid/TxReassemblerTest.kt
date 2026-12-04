@@ -231,6 +231,24 @@ class TxReassemblerTest {
     }
 
     @Test
+    fun `sixteen joinings are held in all, two from each of eight senders, and the oldest goes first`() {
+        val pressOf = { attempt: Int -> TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt) }
+        val first = pressOf(0)
+        val second = pressOf(1)
+        (1..8).forEach { sender ->
+            reassembler.accept(sender.toLong(), first[0])
+            reassembler.accept(sender.toLong(), second[0])
+        }
+
+        // A ninth sender pushes out the oldest joining of all: sender 1's first press.
+        reassembler.accept(9L, first[0])
+
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(1L, second[1]))
+        assertEquals(Outcome.Waiting(1, 3), reassembler.accept(1L, first[1]))
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(2L, first[1]))
+    }
+
+    @Test
     fun `the caller's array is copied`() {
         val data = parts[0].data.copyOf()
         reassembler.accept(alice, part(parts[0].sessionId, 0, 3, data))

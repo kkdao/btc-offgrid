@@ -121,12 +121,12 @@ class OffgridCodecTest {
         assertNull(OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0)))
         // A result with no status byte.
         assertNull(OffgridCodec.decode(byteArrayOf(0x22, 0, 0, 0, 1, 0, 0)))
-        // A transaction part with a header and no data.
-        assertNull(OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, 0, 1)))
-        assertNull(OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, 0, 1) + ByteArray(225)))
-        assertTrue(
-            OffgridCodec.decode(byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, 0, 1) + ByteArray(224)) is OffgridMessage.TxPart,
-        )
+        // A transaction part with its whole ten byte header and no data.
+        val partHeader = byteArrayOf(0x21, 0, 0, 0, 1, 0, 0, 0, 1, 1)
+        assertNull(OffgridCodec.decode(partHeader))
+        assertTrue(OffgridCodec.decode(partHeader + ByteArray(1)) is OffgridMessage.TxPart)
+        assertNull(OffgridCodec.decode(partHeader + ByteArray(224)))
+        assertTrue(OffgridCodec.decode(partHeader + ByteArray(223)) is OffgridMessage.TxPart)
     }
 
     @Test
