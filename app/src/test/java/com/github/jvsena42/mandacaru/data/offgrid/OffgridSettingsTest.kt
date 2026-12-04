@@ -114,6 +114,42 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `a stored sender only is not forgotten when exit mode is switched off before the first read`() = runTest {
+        prefs.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setExitMode(false)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(settings.senderOnly.value)
+        assertFalse(settings.exitMode.value)
+    }
+
+    @Test
+    fun `a stored exit mode is not forgotten when sender only is switched off before the first read`() = runTest {
+        prefs.booleans[PreferenceKeys.OFFGRID_EXIT_MODE] = true
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setSenderOnly(false)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(settings.exitMode.value)
+        assertFalse(settings.senderOnly.value)
+    }
+
+    @Test
+    fun `sender only chosen before the first read keeps a stored exit mode off`() = runTest {
+        prefs.booleans[PreferenceKeys.OFFGRID_EXIT_MODE] = true
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setSenderOnly(true)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(settings.senderOnly.value)
+        assertFalse(settings.exitMode.value)
+    }
+
+    @Test
     fun `quick switches are stored in the order they were made`() = runTest {
         val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
 

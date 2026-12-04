@@ -38,7 +38,8 @@ class OffgridSettings(
     val exitId: StateFlow<Long?> = _exitId.asStateFlow()
 
     private val lock = Any()
-    private var isRoleChosen = false
+    private var isExitModeChosen = false
+    private var isSenderOnlyChosen = false
     private var isExitIdChosen = false
     private val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
@@ -52,13 +53,12 @@ class OffgridSettings(
 
     private suspend fun load() {
         val senderOnly = isSenderOnly()
-        val exitMode = !senderOnly && preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
+        val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
         val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
         synchronized(lock) {
-            if (!isRoleChosen) {
-                _senderOnly.value = senderOnly
-                _exitMode.value = exitMode
-            }
+            // Each stored value is taken unless that same value was chosen meanwhile.
+            if (!isSenderOnlyChosen) _senderOnly.value = senderOnly
+            if (!isExitModeChosen) _exitMode.value = exitMode && !_senderOnly.value
             if (!isExitIdChosen) _exitId.value = exitId
         }
     }
@@ -67,9 +67,12 @@ class OffgridSettings(
 
     fun setExitMode(on: Boolean) {
         synchronized(lock) {
-            isRoleChosen = true
+            isExitModeChosen = true
             _exitMode.value = on
-            if (on) _senderOnly.value = false
+            if (on) {
+                isSenderOnlyChosen = true
+                _senderOnly.value = false
+            }
         }
         work.trySend {
             // The other role goes off first: stopped half way, the phone is stored as neither, never both.
@@ -80,9 +83,12 @@ class OffgridSettings(
 
     fun setSenderOnly(on: Boolean) {
         synchronized(lock) {
-            isRoleChosen = true
+            isSenderOnlyChosen = true
             _senderOnly.value = on
-            if (on) _exitMode.value = false
+            if (on) {
+                isExitModeChosen = true
+                _exitMode.value = false
+            }
         }
         work.trySend {
             if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
