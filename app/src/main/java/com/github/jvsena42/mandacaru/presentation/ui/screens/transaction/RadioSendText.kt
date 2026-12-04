@@ -62,10 +62,11 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
     }
-    // "Nothing was sent" is only said when no part of this try can have got to the exit radio.
+    // Only about this try: no part of it can have got to the exit radio. An earlier try may
+    // have been sent, so this never says the transaction was not.
     val outcome = when {
         report.isUncertain -> "No answer came. It may or may not have been sent. $SAFE_AGAIN"
-        report.reachedNothing -> "Nothing was sent."
+        report.reachedNothing -> "No part was sent on this try."
         // The exit may still hold the other parts from an earlier try, so what it did is not known.
         else -> "This try stopped there; whether the exit sent it is not known. $SAFE_AGAIN"
     }

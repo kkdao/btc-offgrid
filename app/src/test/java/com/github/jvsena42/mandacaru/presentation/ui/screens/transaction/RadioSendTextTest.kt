@@ -45,7 +45,7 @@ class RadioSendTextTest {
         for (reason in SendFailureReason.entries) {
             val text = notDelivered(index = COUNT - 1, reason = reason, mayHaveArrived = true)
 
-            assertFalse("$reason: $text", text.contains("Nothing was sent"))
+            assertFalse("$reason: $text", text.contains("No part was sent on this try"))
             assertTrue("$reason: $text", text.contains("It may or may not have been sent"))
         }
     }
@@ -54,7 +54,7 @@ class RadioSendTextTest {
     fun `a first part that never left the phone is worded as nothing sent`() {
         val text = notDelivered(index = 0, reason = SendFailureReason.NOT_CONNECTED, mayHaveArrived = false)
 
-        assertEquals("The radio is not connected. Nothing was sent.", text)
+        assertEquals("The radio is not connected. No part was sent on this try.", text)
     }
 
     @Test
@@ -63,8 +63,8 @@ class RadioSendTextTest {
             val unconfirmedFirst = notDelivered(index = 0, reason = reason, mayHaveArrived = true)
             val afterDeliveredParts = notDelivered(index = 1, reason = reason, mayHaveArrived = false)
 
-            assertFalse("$reason: $unconfirmedFirst", unconfirmedFirst.contains("Nothing was sent"))
-            assertFalse("$reason: $afterDeliveredParts", afterDeliveredParts.contains("Nothing was sent"))
+            assertFalse("$reason: $unconfirmedFirst", unconfirmedFirst.contains("No part was sent on this try"))
+            assertFalse("$reason: $afterDeliveredParts", afterDeliveredParts.contains("No part was sent on this try"))
         }
     }
 
