@@ -1,13 +1,16 @@
 package com.github.jvsena42.mandacaru.data.floresta
 
+import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.google.gson.Gson
+import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,8 +22,22 @@ import java.nio.file.Files
 /** A broadcast to a named node goes to that node's port with its cookie, whatever settings say. */
 class FlorestaRpcSendToNodeTest {
 
+    private class Seen(val method: String, val authorization: String?, val body: String)
+
     private val dir: File = Files.createTempDirectory("rpc-test").toFile()
     private val servers = mutableListOf<HttpServer>()
+
+    private val atSettingsPort = mutableListOf<Seen>()
+    private val atNode = mutableListOf<Seen>()
+    private val settingsServer = server(atSettingsPort)
+    private val nodeServer = server(atNode)
+
+    private val settingsCookie = cookie("settings", "settings:secret")
+    private val preferences = MapPreferences().apply {
+        strings[PreferenceKeys.CURRENT_RPC_PORT] = settingsServer.address.port.toString()
+    }
+    private val rpc = FlorestaRpcImpl(Gson(), preferences) { settingsCookie }
+    private val node = RunningNode("BITCOIN", nodeServer.address.port.toString(), cookie("node", "__cookie__:abc"))
 
     @After
     fun tearDown() {
@@ -28,38 +45,75 @@ class FlorestaRpcSendToNodeTest {
         dir.deleteRecursively()
     }
 
-    /** A local server that records each request's Authorization header and answers with a txid. */
-    private fun server(seen: MutableList<String?>): HttpServer =
+    /** A local server that records each request and answers with a txid, or as [answer] says. */
+    private fun server(
+        seen: MutableList<Seen>,
+        answer: (HttpExchange) -> Unit = { exchange -> reply(exchange, 200, """{"jsonrpc":"2.0","id":1,"result":"the-txid"}""") },
+    ): HttpServer =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { exchange ->
-                seen.add(exchange.requestHeaders.getFirst("Authorization"))
-                val body = """{"jsonrpc":"2.0","id":1,"result":"the-txid"}""".toByteArray()
-                exchange.sendResponseHeaders(200, body.size.toLong())
-                exchange.responseBody.use { it.write(body) }
+                val body = exchange.requestBody.use { String(it.readBytes()) }
+                seen.add(Seen(exchange.requestMethod, exchange.requestHeaders.getFirst("Authorization"), body))
+                answer(exchange)
             }
             start()
             servers.add(this)
         }
 
+    private fun reply(exchange: HttpExchange, code: Int, text: String) {
+        val body = text.toByteArray()
+        exchange.sendResponseHeaders(code, if (body.isEmpty()) -1 else body.size.toLong())
+        exchange.responseBody.use { if (body.isNotEmpty()) it.write(body) }
+    }
+
     private fun cookie(name: String, text: String) = File(dir, name).apply { writeText(text) }
 
     @Test
-    fun `a broadcast to a node uses its port and cookie, not the settings port`() = runBlocking {
-        val atSettingsPort = mutableListOf<String?>()
-        val atNode = mutableListOf<String?>()
-        val settingsServer = server(atSettingsPort)
-        val nodeServer = server(atNode)
-        val preferences = MapPreferences().apply {
-            strings[PreferenceKeys.CURRENT_RPC_PORT] = settingsServer.address.port.toString()
-        }
-        val otherCookie = cookie("other", "other:secret")
-        val rpc = FlorestaRpcImpl(Gson(), preferences) { otherCookie }
-        val node = RunningNode("BITCOIN", nodeServer.address.port.toString(), cookie("node", "__cookie__:abc"))
-
+    fun `a broadcast to a node posts the transaction to its port with its cookie`() = runBlocking {
         val result = rpc.sendRawTransactionTo(node, "deadbeef").first()
 
         assertEquals("the-txid", result.getOrThrow().result)
-        assertEquals(listOf(Credentials.basic("__cookie__", "abc")), atNode)
+        val request = atNode.single()
+        assertEquals("POST", request.method)
+        assertEquals(Credentials.basic("__cookie__", "abc"), request.authorization)
+        val json = JSONObject(request.body)
+        assertEquals("sendrawtransaction", json.getString("method"))
+        assertEquals("deadbeef", json.getJSONArray("params").getString(0))
         assertTrue("nothing went to the settings port", atSettingsPort.isEmpty())
+    }
+
+    @Test
+    fun `the phone's own broadcast still goes to the settings port with the usual cookie`() = runBlocking {
+        val result = rpc.sendRawTransaction("deadbeef").first()
+
+        assertEquals("the-txid", result.getOrThrow().result)
+        assertEquals(Credentials.basic("settings", "secret"), atSettingsPort.single().authorization)
+        assertTrue(atNode.isEmpty())
+    }
+
+    @Test
+    fun `nothing is posted to a node whose cookie is missing or unreadable`() = runBlocking {
+        for (cookieFile in listOf(File(dir, "missing"), cookie("broken", "no-colon"))) {
+            val result = rpc.sendRawTransactionTo(node.copy(cookieFile = cookieFile), "deadbeef").first()
+
+            assertTrue("got $result", result.exceptionOrNull() is NodeNotReadyException)
+        }
+        assertTrue(atNode.isEmpty())
+        assertTrue(atSettingsPort.isEmpty())
+    }
+
+    @Test
+    fun `a broadcast is never redirected`() = runBlocking {
+        val elsewhere = mutableListOf<Seen>()
+        val target = server(elsewhere)
+        val redirecting = server(mutableListOf()) { exchange ->
+            exchange.responseHeaders.add("Location", "http://127.0.0.1:${target.address.port}/")
+            reply(exchange, 307, "")
+        }
+
+        val result = rpc.sendRawTransactionTo(node.copy(rpcPort = redirecting.address.port.toString()), "deadbeef").first()
+
+        assertTrue("got $result", result.isFailure)
+        assertTrue("the redirect was not followed", elsewhere.isEmpty())
     }
 }

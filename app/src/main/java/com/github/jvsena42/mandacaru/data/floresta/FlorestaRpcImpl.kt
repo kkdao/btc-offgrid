@@ -60,9 +60,16 @@ class FlorestaRpcImpl(
     /**
      * For a broadcast, one try only. The client otherwise sends the request again on a fresh
      * connection after a lost one, and a failure to connect then would hide that the first
-     * try may already have reached the node.
+     * try may already have reached the node. Never redirected: the transaction goes to the
+     * node's port or nowhere.
      */
-    private val broadcastClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+    private val broadcastClient by lazy {
+        client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     private suspend fun getRpcHost(): String {
         val port = preferencesDataSource.getString(
@@ -148,7 +155,12 @@ class FlorestaRpcImpl(
         val result = withContext(Dispatchers.IO) {
             val endpoint = node?.let { "http://127.0.0.1:${it.rpcPort}" } ?: getRpcHost()
             val cookie = if (node != null) node.cookieFile else rpcCookieFile()
-            sendJsonRpcRequest(endpoint, method.method, params.toJsonArray(), cookie)
+            if (node != null && rpcAuthorization(cookie) == null) {
+                // A request to a named node goes out only with that node's cookie.
+                Result.failure(NodeNotReadyException("No usable cookie for the node"))
+            } else {
+                sendJsonRpcRequest(endpoint, method.method, params.toJsonArray(), cookie)
+            }
         }
 
         val emission = result.fold(
