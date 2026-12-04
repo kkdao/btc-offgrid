@@ -41,6 +41,13 @@ class RadioSendTextTest {
     }
 
     @Test
+    fun `a busy exit is worded as about this try only`() {
+        val text = radioReportText(Report.ExitRefused(RelayError.TOO_MANY_REQUESTS, "Try again in a minute."))
+
+        assertEquals("The exit is busy and did not take this try. Try again in a minute.", text)
+    }
+
+    @Test
     fun `a last part that may have arrived is never worded as nothing sent`() {
         for (reason in SendFailureReason.entries) {
             val text = notDelivered(index = COUNT - 1, reason = reason, mayHaveArrived = true)

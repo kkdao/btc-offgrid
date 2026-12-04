@@ -37,11 +37,12 @@ private fun refusedText(report: Report.ExitRefused): String {
         RelayError.OUTCOME_UNKNOWN ->
             return "The exit could not tell whether its node took the transaction. " +
                 "It may or may not have been sent. $SAFE_AGAIN"
+        // About this try only: an earlier try of the same transaction may have been sent.
+        RelayError.TOO_MANY_REQUESTS -> return "The exit is busy and did not take this try. Try again in a minute."
         RelayError.NOT_A_TRANSACTION -> "it could not read the transaction."
         RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
         RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
         RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
-        RelayError.TOO_MANY_REQUESTS -> "it is busy. Try again in a minute."
         RelayError.UNKNOWN -> "no reason given."
     }
     return "The exit did not send it: $why ${report.detail}".trim()
