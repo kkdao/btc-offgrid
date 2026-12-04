@@ -9,6 +9,7 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.net.ConnectException
+import java.io.File
 import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalStdlibApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -37,7 +39,8 @@ class ExitRelayTest {
     private val decoder = FakeDecoder()
     /** The network the exit's node runs; null while it is not running. */
     private var exitNetwork: OffgridNetwork? = OffgridNetwork.BITCOIN
-    private val relay = ExitRelay(decoder, rpc, { exitNetwork }) { now }
+    private val exitNode = { exitNetwork?.let { RunningNode(it.name, "8332", File("cookie")) } }
+    private val relay = ExitRelay(decoder, rpc, exitNode) { now }
 
     private val alice = 0xA11CEL
     private val rawTx = transaction(seed = 1)
@@ -399,7 +402,7 @@ class ExitRelayTest {
 
     @Test
     fun `a node call cut short leaves not known, not the older answer`() = runTest {
-        val hangingRelay = ExitRelay(decoder, NodeThatHangsAfter(rpc, answered = 1), { exitNetwork }) { now }
+        val hangingRelay = ExitRelay(decoder, NodeThatHangsAfter(rpc, answered = 1), exitNode) { now }
         rpc.sendRawTransactionResult = Result.failure(NodeRejectedException("bad-txns-inputs-missingorspent"))
         partsOf(rawTx, attempt = 1).forEach { hangingRelay.onMessage(alice, OffgridCodec.encode(it)) }
 
@@ -531,6 +534,20 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `the transaction goes to the node whose network was checked`() = runTest {
+        val checked = RunningNode("BITCOIN", "8332", File("bitcoin-cookie"))
+        val next = RunningNode("SIGNET", "38332", File("signet-cookie"))
+        var reads = 0
+        val changing = ExitRelay(decoder, rpc, { if (reads++ == 0) checked else next }) { now }
+
+        var reply: OffgridMessage? = null
+        partsOf(rawTx).forEach { reply = changing.onMessage(alice, OffgridCodec.encode(it))?.let(OffgridCodec::decode) }
+
+        assertSent(rawTx, reply)
+        assertEquals(listOf(checked), rpc.sentToNodes)
+    }
+
+    @Test
     fun `an exit whose node is not running hands nothing on`() = runTest {
         exitNetwork = null
 
@@ -569,7 +586,7 @@ class ExitRelayTest {
     @Test
     fun `a kept answer counts from when the transaction was taken, not from the node's answer`() = runTest {
         val small = transaction(seed = 5, size = 100)
-        val slowRelay = ExitRelay(decoder, SlowNode(rpc, delayMs = 20_000L) { now += it }, { exitNetwork }) { now }
+        val slowRelay = ExitRelay(decoder, SlowNode(rpc, delayMs = 20_000L) { now += it }, exitNode) { now }
         rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
         slowRelay.onMessage(alice, OffgridCodec.encode(partsOf(small).single()))
 
@@ -659,7 +676,7 @@ class ExitRelayTest {
             override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> =
                 flow { throw IOException("socket closed") }
         }
-        val relay = ExitRelay(decoder, throwing, { exitNetwork }) { now }
+        val relay = ExitRelay(decoder, throwing, exitNode) { now }
         var reply: ByteArray? = null
         for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
 
@@ -671,7 +688,7 @@ class ExitRelayTest {
         val silent = object : FakeFlorestaRpc() {
             override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow { }
         }
-        val relay = ExitRelay(decoder, silent, { exitNetwork }) { now }
+        val relay = ExitRelay(decoder, silent, exitNode) { now }
         var reply: ByteArray? = null
         for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
 

@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.Constants
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.RpcMethods
@@ -127,20 +128,27 @@ class FlorestaRpcImpl(
     override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> =
         executeRpcCall(RpcMethods.SEND_RAW_TRANSACTION, txHex)
 
+    override fun sendRawTransactionTo(node: RunningNode, txHex: String): Flow<Result<SendRawTransactionResponse>> =
+        executeRpcCall(RpcMethods.SEND_RAW_TRANSACTION, txHex, node = node)
+
     override fun disconnectNode(address: String): Flow<Result<JSONObject>> =
         executeRpcCall(RpcMethods.DISCONNECT_NODE, address)
 
     override fun ping(): Flow<Result<JSONObject>> =
         executeRpcCall(RpcMethods.PING)
 
+    /** To [node] when given, else to the port in settings with the running node's cookie. */
     private inline fun <reified T> executeRpcCall(
         method: RpcMethods,
-        vararg params: Any
+        vararg params: Any,
+        node: RunningNode? = null,
     ): Flow<Result<T>> = flow {
         Log.d(TAG, "${method.method}: ${loggableRpcText(method.method, params.joinToString())}")
 
         val result = withContext(Dispatchers.IO) {
-            sendJsonRpcRequest(getRpcHost(), method.method, params.toJsonArray())
+            val endpoint = node?.let { "http://127.0.0.1:${it.rpcPort}" } ?: getRpcHost()
+            val cookie = if (node != null) node.cookieFile else rpcCookieFile()
+            sendJsonRpcRequest(endpoint, method.method, params.toJsonArray(), cookie)
         }
 
         val emission = result.fold(
@@ -174,6 +182,7 @@ class FlorestaRpcImpl(
         endpoint: String,
         method: String,
         params: JSONArray,
+        cookie: File?,
     ): Result<JSONObject> = runCatching {
         val jsonRpcRequest = JSONObject().apply {
             put("jsonrpc", "2.0")
@@ -188,7 +197,7 @@ class FlorestaRpcImpl(
         val request = okhttp3.Request.Builder()
             .url(endpoint)
             .post(requestBody)
-            .apply { rpcAuthorization()?.let { header("Authorization", it) } }
+            .apply { rpcAuthorization(cookie)?.let { header("Authorization", it) } }
             .build()
 
         val caller = if (method == RpcMethods.SEND_RAW_TRANSACTION.method) broadcastClient else client
@@ -213,8 +222,8 @@ class FlorestaRpcImpl(
     }
 
     // The node writes a fresh cookie on every start, so it is read per request.
-    private fun rpcAuthorization(): String? {
-        val cookie = rpcCookieFile()?.takeIf { it.isFile } ?: return null
+    private fun rpcAuthorization(cookieFile: File?): String? {
+        val cookie = cookieFile?.takeIf { it.isFile } ?: return null
         val (user, password) = cookie.readText().trim().split(':', limit = 2)
             .takeIf { it.size == 2 } ?: return null
         return Credentials.basic(user, password)

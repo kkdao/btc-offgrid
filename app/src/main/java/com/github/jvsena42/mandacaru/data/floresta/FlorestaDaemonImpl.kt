@@ -10,6 +10,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.Constants
 import com.github.jvsena42.mandacaru.domain.settings.ELECTRUM_HOST
 import com.github.jvsena42.mandacaru.domain.settings.electrumPortFor
@@ -35,7 +36,7 @@ class FlorestaDaemonImpl(
     private var daemon: Florestad? = null
     @Volatile private var runningDataDir: String? = null
     @Volatile private var runningTorRoute: TorRoute? = null
-    @Volatile private var runningNetwork: String? = null
+    @Volatile private var runningNode: RunningNode? = null
 
     // The service can deliver two start commands back to back; without this both pass the
     // isRunning check and the second start aborts the process inside the node.
@@ -98,7 +99,7 @@ class FlorestaDaemonImpl(
             daemon = Florestad.fromConfig(config)
             // Published before the blocking start so requests authenticate as soon as the
             // node has written its cookie, not only once start() returns.
-            publishRunning(effectiveDataDir, torRoute, network)
+            publishRunning(effectiveDataDir, torRoute, RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE)))
             daemon?.start()
             Log.i(TAG, "start: Floresta running (snapshotSource=$snapshotSource)")
             isRunning = true
@@ -111,10 +112,10 @@ class FlorestaDaemonImpl(
         }
     }
 
-    private fun publishRunning(dataDir: String, torRoute: TorRoute?, network: FlorestaNetwork) {
+    private fun publishRunning(dataDir: String, torRoute: TorRoute?, node: RunningNode) {
         runningDataDir = dataDir
         runningTorRoute = torRoute
-        runningNetwork = network.name
+        runningNode = node
     }
 
     private suspend fun filtersStartHeightFor(network: FlorestaNetwork): Int? {
@@ -148,7 +149,7 @@ class FlorestaDaemonImpl(
             daemon = null
             runningDataDir = null
             runningTorRoute = null
-            runningNetwork = null
+            runningNode = null
         }
     }
 
@@ -156,7 +157,7 @@ class FlorestaDaemonImpl(
 
     override fun runningTorRoute(): TorRoute? = runningTorRoute
 
-    override fun runningNetwork(): String? = runningNetwork
+    override fun runningNode(): RunningNode? = runningNode
 
     override fun rpcCookieFile(): File? = runningDataDir?.let { File(it, RPC_COOKIE_FILE) }
 

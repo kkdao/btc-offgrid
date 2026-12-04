@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
@@ -24,8 +25,8 @@ import java.net.ConnectException
 class ExitRelay(
     private val decoder: TransactionDecoder,
     private val rpc: FlorestaRpc,
-    /** The network the exit's node is running, or null while it is not running. */
-    private val network: () -> OffgridNetwork?,
+    /** The exit's running node, or null while none runs. */
+    private val runningNode: () -> RunningNode?,
     private val nowMs: () -> Long,
 ) {
     /**
@@ -178,21 +179,20 @@ class ExitRelay(
         )
     }
 
-    @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage =
-        refusedForNetwork(complete) ?: handOn(complete)
-
     /**
-     * A refusal when the exit's node is not running or runs another network than the sender
-     * meant: a node with no UTXO set would return a txid for it all the same.
+     * Refused when no node runs or it runs another network than the sender meant: a node with
+     * no UTXO set would return a txid for it all the same. Otherwise handed to that same node.
      */
-    private fun refusedForNetwork(complete: TxReassembler.Outcome.Complete): OffgridMessage.Failed? {
-        val running = network() ?: return OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, "")
-        if (complete.network == running.code) return null
-        return OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, running.name.lowercase())
+    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage {
+        val node = runningNode() ?: return OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, "")
+        if (complete.network != OffgridNetwork.fromName(node.network)?.code) {
+            return OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, node.network.lowercase())
+        }
+        return handOn(complete, node)
     }
 
-    private suspend fun handOn(complete: TxReassembler.Outcome.Complete): OffgridMessage {
+    @OptIn(ExperimentalStdlibApi::class)
+    private suspend fun handOn(complete: TxReassembler.Outcome.Complete, node: RunningNode): OffgridMessage {
         val sessionId = complete.sessionId
         val rawHex = complete.rawTx.toHexString()
         if (isPsbt(complete.rawTx)) {
@@ -209,7 +209,7 @@ class ExitRelay(
         }
         val txid = txidBytes(decoded.txid)
             ?: return OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid.")
-        val response = runSuspendCatching { rpc.sendRawTransaction(rawHex).firstOrNull() }.getOrElse { Result.failure(it) }
+        val response = runSuspendCatching { rpc.sendRawTransactionTo(node, rawHex).firstOrNull() }.getOrElse { Result.failure(it) }
             ?: return outcomeUnknown(sessionId)
         return response.fold(
             onSuccess = {

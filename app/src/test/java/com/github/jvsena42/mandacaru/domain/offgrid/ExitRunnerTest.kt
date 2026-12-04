@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import kotlinx.coroutines.CompletableDeferred
@@ -39,7 +40,7 @@ class ExitRunnerTest {
             decodeFailure?.let { Result.failure(it) } ?: Result.success(decoded(payload.toHexString()))
     }
     private val log = RadioLog(nowMs = { 0L })
-    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { OffgridNetwork.BITCOIN }) { 0L }, log)
+    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { 0L }, log)
     private val sender = OffgridSender(senderRadio, OffgridNetwork.BITCOIN)
 
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
@@ -225,7 +226,7 @@ class ExitRunnerTest {
     @Test
     fun `one press reaches the node once when the acknowledgement and the answer are both lost`() = runTest {
         // The exit's clock is the test's, so the sender's waits pass on it too.
-        val clockedRunner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { OffgridNetwork.BITCOIN }) { testScheduler.currentTime }, log)
+        val clockedRunner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { testScheduler.currentTime }, log)
         senderRadio.onSend = { to, bytes ->
             if (to == exitId) exitRadio.receive(senderId, bytes)
             // The exit radio got it, but no acknowledgement comes back within the wait.

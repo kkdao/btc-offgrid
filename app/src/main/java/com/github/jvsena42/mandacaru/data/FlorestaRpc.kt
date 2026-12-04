@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data
 
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.AddNodeResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockCountResponse
@@ -130,6 +131,12 @@ interface FlorestaRpc {
      * @return A `Result` containing `SendRawTransactionResponse` with the transaction ID
      */
     fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>>
+
+    /**
+     * As [sendRawTransaction], to [node]'s own port with its own cookie rather than the port in
+     * settings: a caller that checked the node's network posts to that same node.
+     */
+    fun sendRawTransactionTo(node: RunningNode, txHex: String): Flow<Result<SendRawTransactionResponse>>
 
     /**
      * Immediately disconnects from a specified peer.

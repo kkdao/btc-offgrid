@@ -200,6 +200,8 @@ private class FakeFlorestaRpc(
     override fun getBestBlockHash(): Flow<Result<GetBlockHashResponse>> = TODO("not used")
     override fun getBlockCount(): Flow<Result<GetBlockCountResponse>> = TODO("not used")
     override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = TODO("not used")
+    override fun sendRawTransactionTo(node: RunningNode, txHex: String): Flow<Result<SendRawTransactionResponse>> =
+        TODO("not used")
     override fun disconnectNode(address: String): Flow<Result<JSONObject>> = TODO("not used")
     override fun ping(): Flow<Result<JSONObject>> = TODO("not used")
 }

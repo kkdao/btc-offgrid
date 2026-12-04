@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.fakes
 
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.AddNodeResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockCountResponse
@@ -53,6 +54,14 @@ open class FakeFlorestaRpc : FlorestaRpc {
     override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow {
         sentRawTransactions.add(txHex)
         emit(sendRawTransactionResult)
+    }
+
+    /** The node each [sendRawTransactionTo] call named, in order. */
+    val sentToNodes = mutableListOf<RunningNode>()
+
+    override fun sendRawTransactionTo(node: RunningNode, txHex: String): Flow<Result<SendRawTransactionResponse>> {
+        sentToNodes.add(node)
+        return sendRawTransaction(txHex)
     }
 
     override fun rescan(): Flow<Result<JSONObject>> = emptyFlow()
