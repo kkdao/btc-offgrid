@@ -34,6 +34,13 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+/**
+ * What of a request may go to the Android log. A signed transaction is left out: until it is
+ * broadcast it is the user's alone, and a broadcast that failed would leave it lying there.
+ */
+internal fun loggableRpcText(method: String, text: String): String =
+    if (method == RpcMethods.SEND_RAW_TRANSACTION.method) "${text.length} characters, not logged" else text
+
 class FlorestaRpcImpl(
     private val gson: Gson,
     private val preferencesDataSource: PreferencesDataSource,
@@ -122,7 +129,7 @@ class FlorestaRpcImpl(
         method: RpcMethods,
         vararg params: Any
     ): Flow<Result<T>> = flow {
-        Log.d(TAG, "${method.method}: ${params.joinToString()}")
+        Log.d(TAG, "${method.method}: ${loggableRpcText(method.method, params.joinToString())}")
 
         val result = withContext(Dispatchers.IO) {
             sendJsonRpcRequest(getRpcHost(), method.method, params.toJsonArray())
@@ -167,7 +174,7 @@ class FlorestaRpcImpl(
             put("id", 1)
         }.toString()
 
-        Log.d(TAG, "Request: $jsonRpcRequest")
+        Log.d(TAG, "Request: ${loggableRpcText(method, jsonRpcRequest)}")
 
         val requestBody = jsonRpcRequest.toRequestBody("application/json".toMediaTypeOrNull())
         val request = okhttp3.Request.Builder()
