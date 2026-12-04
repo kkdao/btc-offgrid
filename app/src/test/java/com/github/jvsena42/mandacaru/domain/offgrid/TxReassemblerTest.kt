@@ -106,9 +106,9 @@ class TxReassemblerTest {
 
     @Test
     fun `more than 4096 bytes drops the transaction`() {
-        // 19 parts of 226 bytes are 4294 bytes: the 19th crosses the limit.
+        // 19 parts of 224 bytes are 4256 bytes: the 19th crosses the limit.
         val outcomes = (0 until 19).map { index ->
-            reassembler.accept(alice, part(sessionId = 7, index = index, count = 32, data = ByteArray(226) { index.toByte() }))
+            reassembler.accept(alice, part(sessionId = 7, index = index, count = 32, data = ByteArray(224) { index.toByte() }))
         }
 
         assertEquals(Outcome.Waiting(18, 32), outcomes[17])

@@ -214,7 +214,7 @@ class TransactionViewModelTest {
     fun `send by radio goes to the picked exit and shows what the exit says`() {
         openConfirmation()
         settings.setExitId(EXIT)
-        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID)) }
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes))) }
 
         viewModel.onAction(TransactionAction.OnSendByRadio)
         dispatcher.scheduler.advanceUntilIdle()
@@ -234,7 +234,7 @@ class TransactionViewModelTest {
     fun `what the exit said about one transaction is not shown beside the next`() {
         openConfirmation()
         settings.setExitId(EXIT)
-        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID)) }
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes))) }
         viewModel.onAction(TransactionAction.OnSendByRadio)
         dispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isRadioResultGood)
@@ -258,9 +258,9 @@ class TransactionViewModelTest {
         openConfirmation()
         settings.setExitId(EXIT)
         val exitAnswers = kotlinx.coroutines.CompletableDeferred<Unit>()
-        radio.onSend = { _, _ ->
+        radio.onSend = { _, bytes ->
             exitAnswers.await()
-            answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID))
+            answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes)))
         }
         viewModel.onAction(TransactionAction.OnSendByRadio)
         dispatcher.scheduler.advanceUntilIdle()
@@ -282,7 +282,7 @@ class TransactionViewModelTest {
     fun `an exit answering with another transaction id is not shown as sent`() {
         openConfirmation()
         settings.setExitId(EXIT)
-        radio.onSend = { _, _ -> answerFromExit(OffgridMessage.Sent(SESSION, ByteArray(TXID_BYTES) { 9 })) }
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, ByteArray(TXID_BYTES) { 9 }, attemptIn(bytes))) }
 
         viewModel.onAction(TransactionAction.OnSendByRadio)
         dispatcher.scheduler.advanceUntilIdle()
@@ -376,6 +376,9 @@ class TransactionViewModelTest {
         viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
         dispatcher.scheduler.advanceUntilIdle()
     }
+
+    /** The press a message the sender sent belongs to, so the fake exit answers that press. */
+    private fun attemptIn(bytes: ByteArray): Int = requireNotNull(OffgridCodec.decode(bytes)).attempt
 
     private suspend fun answerFromExit(answer: OffgridMessage): SendResult {
         radio.receive(EXIT, OffgridCodec.encode(answer))

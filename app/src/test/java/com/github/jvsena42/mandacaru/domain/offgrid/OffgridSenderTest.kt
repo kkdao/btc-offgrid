@@ -19,19 +19,20 @@ import org.junit.Test
 class OffgridSenderTest {
 
     private val link = FakeRadioLink()
-    private val sender = OffgridSender(link, resultTimeoutMs = TIMEOUT_MS)
+    private val sender = OffgridSender(link, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
 
     private val exit = 0xE817L
     private val stranger = 0x5712A46E2L and 0xFFFFFFFFL
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
     private val txid = ByteArray(OffgridCodec.TXID_BYTES) { it.toByte() }
     private val sessionId = TxChunker.sessionIdOf(rawTx)
-    private val parts = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES)
+    private val parts = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, ATTEMPT)
 
-    private fun sent(session: Int = sessionId, id: ByteArray = txid) = OffgridCodec.encode(OffgridMessage.Sent(session, id))
+    private fun sent(session: Int = sessionId, id: ByteArray = txid, attempt: Int = ATTEMPT) =
+        OffgridCodec.encode(OffgridMessage.Sent(session, id, attempt))
 
     private fun failed(error: RelayError, detail: String = "") =
-        OffgridCodec.encode(OffgridMessage.Failed(sessionId, error, detail))
+        OffgridCodec.encode(OffgridMessage.Failed(sessionId, error, detail, ATTEMPT))
 
     /** Starts a send and runs it until it waits for the exit's answer. */
     private fun TestScope.startSend(steps: MutableList<Step> = mutableListOf()) =
@@ -201,7 +202,6 @@ class OffgridSenderTest {
 
     @Test
     fun `an answer that is already in counts when an earlier part of this try fails`() = runTest {
-        // The exit held the other parts from an earlier try and finishes on this first part.
         link.onSend = { _, _ ->
             link.receive(exit, sent())
             SendResult.Failed(SendFailureReason.NO_ACK)
@@ -370,7 +370,30 @@ class OffgridSenderTest {
         assertEquals(parts.size, link.sent.size)
     }
 
+    @Test
+    fun `an answer to another press of the same transaction is not this press's answer`() = runTest {
+        val report = startSend()
+
+        link.receive(exit, sent(attempt = ATTEMPT + 1))
+        runCurrent()
+        assertFalse(report.isCompleted)
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `every message of one press carries its attempt`() = runTest {
+        val report = startSend()
+        advanceTimeBy(TIMEOUT_MS + 1)
+
+        val attempts = link.sent.map { OffgridCodec.decode(it.second)?.attempt }
+        assertEquals(List(parts.size + 1) { ATTEMPT }, attempts)
+        report.cancel()
+    }
+
     private companion object {
         const val TIMEOUT_MS = 1_000L
+        const val ATTEMPT = 0x1234
     }
 }

@@ -27,7 +27,7 @@ object TxChunker {
      * @throws IllegalArgumentException when the transaction is empty, larger than
      * [MAX_TX_BYTES] or would need more than [OffgridCodec.MAX_PARTS] parts.
      */
-    fun split(rawTx: ByteArray, maxMessageBytes: Int): List<OffgridMessage.TxPart> {
+    fun split(rawTx: ByteArray, maxMessageBytes: Int, attempt: Int = 0): List<OffgridMessage.TxPart> {
         require(rawTx.isNotEmpty()) { "Empty transaction" }
         require(rawTx.size <= MAX_TX_BYTES) { "Transaction larger than $MAX_TX_BYTES bytes" }
         require(maxMessageBytes in (OffgridCodec.TX_PART_HEADER_BYTES + 1)..OffgridCodec.MAX_MESSAGE_BYTES) {
@@ -44,6 +44,7 @@ object TxChunker {
                 index = index,
                 count = count,
                 data = rawTx.copyOfRange(start, minOf(start + partBytes, rawTx.size)),
+                attempt = attempt,
             )
         }
     }

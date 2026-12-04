@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import kotlin.random.Random
 
 /**
  * The sender side of the radio link: cuts a signed transaction into parts, sends them to one
@@ -21,6 +22,7 @@ class OffgridSender(
     private val link: RadioLink,
     private val maxMessageBytes: Int = TxChunker.MESH_MESSAGE_BYTES,
     private val resultTimeoutMs: Long = RESULT_TIMEOUT_MS,
+    private val newAttempt: () -> Int = { Random.nextInt(OffgridCodec.ATTEMPTS) },
 ) {
     sealed interface Step {
         data class SendingPart(val index: Int, val count: Int, val attempt: Int) : Step
@@ -72,7 +74,8 @@ class OffgridSender(
      * @param txid the 32 byte transaction id this phone computed from [rawTx].
      */
     suspend fun send(exit: Long, rawTx: ByteArray, txid: ByteArray, onStep: (Step) -> Unit = {}): Report {
-        val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes) }.getOrElse { return Report.TooLarge }
+        val attempt = newAttempt()
+        val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes, attempt) }.getOrElse { return Report.TooLarge }
         val sessionId = parts.first().sessionId
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.
@@ -83,14 +86,14 @@ class OffgridSender(
                         toldIgnored = true
                         onStep(Step.IgnoredUnencrypted)
                     }
-                    answerIn(message, exit, sessionId)
+                    answerIn(message, exit, sessionId, attempt)
                 }.first()
             }
             val failure = deliverAll(exit, parts, onStep)
             val reply = when {
-                failure == null -> awaitAnswer(exit, sessionId, onStep) { answer.await() }
+                failure == null -> awaitAnswer(exit, OffgridMessage.Ask(sessionId, attempt), onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
-                failure.isUncertain -> awaitAnswer(exit, sessionId, onStep) { answer.await() }
+                failure.isUncertain -> awaitAnswer(exit, OffgridMessage.Ask(sessionId, attempt), onStep) { answer.await() }
                 // Parts left over from an earlier try can let the exit finish the transaction
                 // on a part of this one, so an answer that is already in counts.
                 else -> {
@@ -109,12 +112,15 @@ class OffgridSender(
         is OffgridMessage.TxPart, is OffgridMessage.Ask -> Report.NoAnswer
     }
 
-    /** The exit's answer for this transaction, or null for anything else heard on the radio. */
-    private fun answerIn(message: RadioMessage, exit: Long, sessionId: Int): OffgridMessage? {
+    /**
+     * The exit's answer to this press, or null for anything else heard on the radio: a late
+     * answer to an earlier press of the same transaction is not this press's answer.
+     */
+    private fun answerIn(message: RadioMessage, exit: Long, sessionId: Int, attempt: Int): OffgridMessage? {
         if (message.from != exit || !message.encrypted) return null
         val decoded = OffgridCodec.decode(message.bytes) ?: return null
         val isAnswer = decoded is OffgridMessage.Sent || decoded is OffgridMessage.Failed
-        return decoded.takeIf { isAnswer && it.sessionId == sessionId }
+        return decoded.takeIf { isAnswer && it.sessionId == sessionId && it.attempt == attempt }
     }
 
     /** Returns the failure report, or null when every part was acknowledged. */
@@ -168,14 +174,14 @@ class OffgridSender(
      */
     private suspend fun awaitAnswer(
         exit: Long,
-        sessionId: Int,
+        ask: OffgridMessage.Ask,
         onStep: (Step) -> Unit,
         answer: suspend () -> OffgridMessage,
     ): OffgridMessage? {
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)
-        link.send(exit, OffgridCodec.encode(OffgridMessage.Ask(sessionId)))
+        link.send(exit, OffgridCodec.encode(ask))
         return withTimeoutOrNull(resultTimeoutMs) { answer() }
     }
 

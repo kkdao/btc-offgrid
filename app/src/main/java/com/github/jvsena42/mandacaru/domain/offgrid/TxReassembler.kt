@@ -17,7 +17,7 @@ class TxReassembler(private val nowMs: () -> Long) {
         data class Waiting(val received: Int, val count: Int) : Outcome
 
         /** Every part arrived and the bytes match the session id. */
-        class Complete(val sessionId: Int, val rawTx: ByteArray) : Outcome
+        class Complete(val sessionId: Int, val rawTx: ByteArray, val attempt: Int = 0) : Outcome
 
         /** The part was refused. Unless the reason is [DropReason.BAD_PART], so was its session. */
         data class Dropped(val reason: DropReason) : Outcome
@@ -25,7 +25,8 @@ class TxReassembler(private val nowMs: () -> Long) {
 
     enum class DropReason { BAD_PART, MISMATCH, TOO_LARGE, DAMAGED }
 
-    private class Session(val id: Int, val count: Int, val startedMs: Long) {
+    /** One press's parts: parts of different presses are never joined. */
+    private class Session(val id: Int, val attempt: Int, val count: Int, val startedMs: Long) {
         val parts = HashMap<Int, ByteArray>()
         var bytes = 0
     }
@@ -48,7 +49,7 @@ class TxReassembler(private val nowMs: () -> Long) {
         sessions.remove(sender)
         val rawTx = join(session)
         return if (TxChunker.sessionIdOf(rawTx) == session.id) {
-            Outcome.Complete(session.id, rawTx)
+            Outcome.Complete(session.id, rawTx, session.attempt)
         } else {
             Outcome.Dropped(DropReason.DAMAGED)
         }
@@ -67,10 +68,10 @@ class TxReassembler(private val nowMs: () -> Long) {
 
     /** The sender's session for this transaction; a part of another transaction starts over. */
     private fun sessionFor(sender: Long, part: OffgridMessage.TxPart): Session {
-        sessions[sender]?.takeIf { it.id == part.sessionId }?.let { return it }
+        sessions[sender]?.takeIf { it.id == part.sessionId && it.attempt == part.attempt }?.let { return it }
         sessions.remove(sender)
         if (sessions.size >= MAX_SENDERS) sessions.remove(sessions.keys.first())
-        return Session(part.sessionId, part.count, nowMs()).also { sessions[sender] = it }
+        return Session(part.sessionId, part.attempt, part.count, nowMs()).also { sessions[sender] = it }
     }
 
     /** Returns why the session must be dropped, or null when the part is stored or a repeat. */

@@ -37,10 +37,11 @@ class ExitRelay(
 
     private class Attempt(val atMs: Long, val sender: Long)
 
-    /** The answer to a transaction the exit took, kept apart from [senders] so no crowd pushes it out. */
-    private class Kept(val sender: Long, val sessionId: Int, var bytes: ByteArray, val takenMs: Long) {
-        val isSent: Boolean get() = OffgridCodec.decode(bytes) is OffgridMessage.Sent
-    }
+    /**
+     * The answer to one press the exit took, kept apart from [senders] so no crowd pushes it
+     * out. [attempt] names the press.
+     */
+    private class Kept(val sender: Long, val sessionId: Int, val attempt: Int, var answer: OffgridMessage, val takenMs: Long)
 
     private val reassembler = TxReassembler(nowMs)
 
@@ -70,53 +71,59 @@ class ExitRelay(
 
     /** As [onMessage], and says which kind of answer it is. */
     suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
-        val part = when (val message = OffgridCodec.decode(bytes)) {
-            is OffgridMessage.Ask -> return keptAnswer(sender, message.sessionId)?.let(::repeated)
-            is OffgridMessage.TxPart -> message
-            else -> return null
-        }
+        val message = OffgridCodec.decode(bytes)
+        if (message !is OffgridMessage.Ask && message !is OffgridMessage.TxPart) return null
+        val answered = keptAnswer(sender, message.sessionId, message.attempt)
+        if (message is OffgridMessage.Ask) return answered?.let { repeated(it, message.attempt) }
+        val part = message as OffgridMessage.TxPart
+        // A part of a press already answered, or of a transaction already sent, never goes near
+        // the joining: a retry or late copy must not start it again or end another one.
+        if (answered != null) return if (part.index == part.count - 1) repeated(answered, part.attempt) else null
         val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
-        // Already sent: say so again rather than hand it to the node twice.
-        keptAnswer(sender, complete.sessionId)?.takeIf { it.isSent }?.let { return repeated(it) }
         val state = stateFor(sender)
-        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)?.let { Answer(it, false) }
+        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId, complete.attempt)?.let { Answer(it, false) }
         val takenMs = nowMs()
         noteAttempt(sender, state, takenMs)
         // "Not known" until the node answers, so a call cut short never leaves an older answer
-        // standing for this transaction.
-        val entry = keep(sender, complete.sessionId, OffgridCodec.encode(outcomeUnknown(complete.sessionId)), takenMs)
-        entry.bytes = OffgridCodec.encode(broadcast(complete))
-        return Answer(entry.bytes, true)
-    }
-
-    /** The newest answer kept for [sender]'s transaction [sessionId], if any. */
-    private fun keptAnswer(sender: Long, sessionId: Int): Kept? {
-        val now = nowMs()
-        kept.removeAll { now - it.takenMs >= KEEP_ANSWER_MS }
-        return kept.lastOrNull { it.sender == sender && it.sessionId == sessionId }
+        // standing for this press.
+        val entry = Kept(sender, complete.sessionId, complete.attempt, outcomeUnknown(complete.sessionId), takenMs)
+        kept.addLast(entry)
+        entry.answer = broadcast(complete)
+        return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true)
     }
 
     /**
-     * Kept from the moment the transaction was taken, the same moment the sender's limit counts
-     * from. Only an ask or the same transaction once "sent" hears it again; any other answer
-     * never stops the transaction from going to the node again after the sender's window.
+     * The newest answer kept for [sender]'s press [attempt] of transaction [sessionId], or else
+     * "sent" from any of its presses: that one is true for every press.
      */
-    private fun keep(sender: Long, sessionId: Int, answer: ByteArray, takenMs: Long): Kept =
-        Kept(sender, sessionId, answer, takenMs).also { kept.addLast(it) }
+    private fun keptAnswer(sender: Long, sessionId: Int, attempt: Int): Kept? {
+        val now = nowMs()
+        kept.removeAll { now - it.takenMs >= KEEP_ANSWER_MS }
+        val ofTransaction = kept.filter { it.sender == sender && it.sessionId == sessionId }
+        return ofTransaction.lastOrNull { it.attempt == attempt }
+            ?: ofTransaction.lastOrNull { it.answer is OffgridMessage.Sent }
+    }
 
-    private fun repeated(answer: Kept): Answer? = repeatedAnswer(stateFor(answer.sender), answer)?.let { Answer(it, false) }
+    private fun repeated(kept: Kept, attempt: Int): Answer? =
+        repeatedAnswer(stateFor(kept.sender), kept.answer.forAttempt(attempt))?.let { Answer(it, false) }
+
+    private fun OffgridMessage.forAttempt(attempt: Int): OffgridMessage = when (this) {
+        is OffgridMessage.Sent -> OffgridMessage.Sent(sessionId, txid, attempt)
+        is OffgridMessage.Failed -> OffgridMessage.Failed(sessionId, error, detail, attempt)
+        else -> this
+    }
 
     /**
      * An answer lost on the way back is asked for, or an already sent transaction arrives
      * again: repeat the answer, do not broadcast twice. Only a few times a window, so the exit
      * cannot be made to transmit without end.
      */
-    private fun repeatedAnswer(state: SenderState, answer: Kept): ByteArray? {
+    private fun repeatedAnswer(state: SenderState, answer: OffgridMessage): ByteArray? {
         val now = nowMs()
         while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
         if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
         state.repeatsMs.addLast(now)
-        return answer.bytes
+        return OffgridCodec.encode(answer)
     }
 
     private fun stateFor(sender: Long): SenderState =
@@ -152,11 +159,11 @@ class ExitRelay(
     }
 
     /** One "too many requests" per sender and window, so the exit cannot be made to chatter. */
-    private fun busyAnswer(state: SenderState, sessionId: Int): ByteArray? {
+    private fun busyAnswer(state: SenderState, sessionId: Int, attempt: Int): ByteArray? {
         if (state.toldBusy || !withinExtraAnswers()) return null
         state.toldBusy = true
         return OffgridCodec.encode(
-            OffgridMessage.Failed(sessionId, RelayError.TOO_MANY_REQUESTS, "Try again in a minute."),
+            OffgridMessage.Failed(sessionId, RelayError.TOO_MANY_REQUESTS, "Try again in a minute.", attempt),
         )
     }
 

@@ -13,28 +13,37 @@ sealed interface OffgridMessage {
      */
     val sessionId: Int
 
+    /**
+     * Names one press of Send: the sender picks it at random and every part, ask and answer of
+     * that press carries it. Parts of different presses are never joined, and an answer is
+     * matched to the press it answers, not only to the transaction.
+     */
+    val attempt: Int
+
     /** One piece of a signed transaction, sender to exit. */
     class TxPart(
         override val sessionId: Int,
         val index: Int,
         val count: Int,
         val data: ByteArray,
+        override val attempt: Int = 0,
     ) : OffgridMessage
 
     /**
      * Sender to exit, when no answer came: "what did you answer for this transaction?". Never
      * a new submission, so an exit that has forgotten its answer says nothing.
      */
-    class Ask(override val sessionId: Int) : OffgridMessage
+    class Ask(override val sessionId: Int, override val attempt: Int = 0) : OffgridMessage
 
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
-    class Sent(override val sessionId: Int, val txid: ByteArray) : OffgridMessage
+    class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 
     /** The exit's answer: the transaction was not broadcast. */
     class Failed(
         override val sessionId: Int,
         val error: RelayError,
         val detail: String,
+        override val attempt: Int = 0,
     ) : OffgridMessage
 }
 

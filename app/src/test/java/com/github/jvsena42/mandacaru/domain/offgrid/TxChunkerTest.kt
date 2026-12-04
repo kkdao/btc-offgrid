@@ -36,23 +36,24 @@ class TxChunkerTest {
     }
 
     @Test
-    fun `part counts follow 212 bytes per mesh message`() {
+    fun `part counts follow 210 bytes per mesh message`() {
         fun count(size: Int) = TxChunker.split(tx(size), TxChunker.MESH_MESSAGE_BYTES).size
 
         assertEquals(1, count(1))
-        assertEquals(1, count(212))
-        assertEquals(2, count(213))
+        assertEquals(1, count(210))
+        assertEquals(2, count(211))
         assertEquals(5, count(1000))
         assertEquals(20, count(4096))
     }
 
     @Test
     fun `a simple payment fits one message on a private channel`() {
-        val parts = TxChunker.split(tx(224), TxChunker.DIRECT_MESSAGE_BYTES)
+        // One input and two outputs, all native segwit, is 222 bytes.
+        val parts = TxChunker.split(tx(222), TxChunker.DIRECT_MESSAGE_BYTES)
 
         assertEquals(1, parts.size)
         assertEquals(231, OffgridCodec.encode(parts.single()).size)
-        assertEquals(2, TxChunker.split(tx(225), TxChunker.DIRECT_MESSAGE_BYTES).size)
+        assertEquals(2, TxChunker.split(tx(223), TxChunker.DIRECT_MESSAGE_BYTES).size)
     }
 
     @Test
@@ -76,10 +77,10 @@ class TxChunkerTest {
 
     @Test
     fun `a message size that cannot work is refused`() {
-        assertThrows(IllegalArgumentException::class.java) { TxChunker.split(tx(10), 7) }
+        assertThrows(IllegalArgumentException::class.java) { TxChunker.split(tx(10), 9) }
         assertThrows(IllegalArgumentException::class.java) { TxChunker.split(tx(10), 234) }
         // 33 parts of one byte each.
-        assertThrows(IllegalArgumentException::class.java) { TxChunker.split(tx(33), 8) }
-        assertEquals(32, TxChunker.split(tx(32), 8).size)
+        assertThrows(IllegalArgumentException::class.java) { TxChunker.split(tx(33), 10) }
+        assertEquals(32, TxChunker.split(tx(32), 10).size)
     }
 }
