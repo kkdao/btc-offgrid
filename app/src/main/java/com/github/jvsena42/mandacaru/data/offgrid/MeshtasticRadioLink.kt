@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -150,6 +149,8 @@ class MeshtasticRadioLink(
      * Sends one private message and waits for the other radio's own acknowledgement. The library
      * also counts "a relay radio repeated it" as acknowledged; that alone is not delivery, so
      * the wait goes on until the other radio itself confirms or the time is up.
+     *
+     * Reports are kept from before the message leaves, so a fast acknowledgement is not missed.
      */
     private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
         coroutineScope {
@@ -171,21 +172,19 @@ class MeshtasticRadioLink(
             result
         }
 
-    /** Delivered, unless the acknowledgement seen so far only shows that a relay repeated the message. */
+    /** Delivered only once the other radio itself acknowledged this message; no report means not confirmed. */
     private suspend fun confirmByTarget(
         reports: Channel<MeshEvent.RoutingReport>,
         id: MessageId,
         target: NodeId,
     ): SendResult {
-        val acks = reports.receiveAsFlow().filter { it.requestId == id && it.isAck }
-        val first = withTimeoutOrNull(REPORT_WAIT) { acks.first() }
-        // No report to judge by: keep the library's verdict.
-        if (first == null || !first.isImplicitAckFor(target)) return SendResult.Delivered
-        val confirmed = withTimeoutOrNull(ACK_TIMEOUT) { acks.first { !it.isImplicitAckFor(target) } }
-        return if (confirmed != null) {
+        val proof = withTimeoutOrNull(ACK_TIMEOUT) {
+            reports.receiveAsFlow().first { isDeliveryProof(it, id, target) }
+        }
+        return if (proof != null) {
             SendResult.Delivered
         } else {
-            SendResult.Failed(SendFailureReason.NO_ACK, "A relay radio passed it on, but the other radio did not confirm it")
+            SendResult.Failed(SendFailureReason.NO_ACK, "The other radio did not confirm it; a relay radio may have passed it on")
         }
     }
 
@@ -292,7 +291,6 @@ class MeshtasticRadioLink(
         private const val PUBLIC_KEY_BYTES = 32
         private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
-        private val REPORT_WAIT = 2.seconds
 
         /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
         private val ACK_TIMEOUT = 60.seconds
@@ -304,6 +302,14 @@ class MeshtasticRadioLink(
         )
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /**
+         * Whether [report] shows that the radio [target] itself got the message [id]. An
+         * acknowledgement our own radio made up after overhearing a relay, or one from any
+         * third radio, is not that.
+         */
+        fun isDeliveryProof(report: MeshEvent.RoutingReport, id: MessageId, target: NodeId): Boolean =
+            report.requestId == id && report.isAck && report.from == target
 
         /**
          * The btc-offgrid message in [packet], or null when the packet is anything else. Only

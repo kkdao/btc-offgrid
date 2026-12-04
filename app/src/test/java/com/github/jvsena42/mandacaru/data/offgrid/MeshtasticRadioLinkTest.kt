@@ -11,6 +11,10 @@ import org.junit.Test
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
+import org.meshtastic.proto.Routing
+import org.meshtastic.sdk.MeshEvent
+import org.meshtastic.sdk.MessageId
+import org.meshtastic.sdk.NodeId
 
 /** Which radio packets are handed to the app. The Bluetooth side needs a real radio to test. */
 class MeshtasticRadioLinkTest {
@@ -76,6 +80,56 @@ class MeshtasticRadioLinkTest {
     @Test
     fun `this radio's own packets are ignored`() {
         assertNull(MeshtasticRadioLink.toRadioMessage(packet(from = own), own))
+    }
+
+    // --- which acknowledgement counts as delivered ---
+
+    private val messageId = MessageId(4242)
+    private val target = NodeId(other)
+
+    private fun report(
+        id: MessageId = messageId,
+        from: Int = other,
+        error: Routing.Error = Routing.Error.NONE,
+        fromLocalRadio: Boolean = false,
+    ) = MeshEvent.RoutingReport(
+        requestId = id,
+        from = NodeId(from),
+        error = error,
+        fromLocalRadio = fromLocalRadio,
+        relayNode = null,
+        ackProof = MeshPacket.AckProofStatus.ACK_PROOF_ABSENT,
+    )
+
+    @Test
+    fun `the other radio's own acknowledgement of this message is delivery`() {
+        assertTrue(MeshtasticRadioLink.isDeliveryProof(report(), messageId, target))
+    }
+
+    @Test
+    fun `this radio overhearing a relay is not delivery`() {
+        val implicit = report(from = own, fromLocalRadio = true)
+
+        assertTrue("the library calls this one implicit", implicit.isImplicitAckFor(target))
+        assertFalse(MeshtasticRadioLink.isDeliveryProof(implicit, messageId, target))
+    }
+
+    @Test
+    fun `an acknowledgement from a third radio is not delivery`() {
+        val third = report(from = 0x12345678)
+
+        assertFalse("the library does not call this one implicit", third.isImplicitAckFor(target))
+        assertFalse(MeshtasticRadioLink.isDeliveryProof(third, messageId, target))
+    }
+
+    @Test
+    fun `an acknowledgement of another message is not delivery`() {
+        assertFalse(MeshtasticRadioLink.isDeliveryProof(report(id = MessageId(4243)), messageId, target))
+    }
+
+    @Test
+    fun `a refusal from the other radio is not delivery`() {
+        assertFalse(MeshtasticRadioLink.isDeliveryProof(report(error = Routing.Error.NO_CHANNEL), messageId, target))
     }
 
     @Test
