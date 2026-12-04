@@ -56,6 +56,13 @@ class FlorestaRpcImpl(
             .build()
     }
 
+    /**
+     * For a broadcast, one try only. The client otherwise sends the request again on a fresh
+     * connection after a lost one, and a failure to connect then would hide that the first
+     * try may already have reached the node.
+     */
+    private val broadcastClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+
     private suspend fun getRpcHost(): String {
         val port = preferencesDataSource.getString(
             key = PreferenceKeys.CURRENT_RPC_PORT,
@@ -184,7 +191,8 @@ class FlorestaRpcImpl(
             .apply { rpcAuthorization()?.let { header("Authorization", it) } }
             .build()
 
-        client.newCall(request).execute().use { response ->
+        val caller = if (method == RpcMethods.SEND_RAW_TRANSACTION.method) broadcastClient else client
+        caller.newCall(request).execute().use { response ->
             if (response.code == HTTP_UNAUTHORIZED) {
                 throw NodeNotReadyException("Node RPC rejected the credentials (is the node still starting?)")
             }
