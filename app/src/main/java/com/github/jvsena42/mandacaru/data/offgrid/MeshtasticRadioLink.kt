@@ -150,11 +150,12 @@ class MeshtasticRadioLink(
      * also counts "a relay radio repeated it" as acknowledged; that alone is not delivery, so
      * the wait goes on until the other radio itself confirms or the time is up.
      *
-     * Reports are kept from before the message leaves, so a fast acknowledgement is not missed.
+     * Reports are kept from before the message leaves, so a fast acknowledgement is not missed,
+     * and only the newest [REPORT_BUFFER]: if more than that arrive, delivery stays unconfirmed.
      */
     private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
         coroutineScope {
-            val reports = Channel<MeshEvent.RoutingReport>(Channel.UNLIMITED)
+            val reports = Channel<MeshEvent.RoutingReport>(REPORT_BUFFER, BufferOverflow.DROP_OLDEST)
             val listener = launch(start = CoroutineStart.UNDISPATCHED) {
                 current.events.filterIsInstance<MeshEvent.RoutingReport>().collect { reports.trySend(it) }
             }
@@ -291,6 +292,7 @@ class MeshtasticRadioLink(
         private const val PUBLIC_KEY_BYTES = 32
         private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
+        private const val REPORT_BUFFER = 64
 
         /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
         private val ACK_TIMEOUT = 60.seconds
