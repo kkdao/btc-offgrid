@@ -34,17 +34,20 @@ class RadioSendTextTest {
     }
 
     @Test
-    fun `a refusal is worded as not sent this time, with the exit's reason`() {
+    fun `a refusal is worded as about a submission, with the exit's reason`() {
         val text = radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, "missing inputs"))
 
-        assertEquals("The exit did not send it this time: its node refused the transaction. missing inputs", text)
+        assertEquals(
+            "The exit reports that a submission of this transaction was not sent: its node refused the transaction. missing inputs",
+            text,
+        )
     }
 
     @Test
     fun `a busy exit is worded as a request turned down, not as the transaction's fate`() {
         val text = radioReportText(Report.ExitRefused(RelayError.TOO_MANY_REQUESTS, "Try again in a minute."))
 
-        assertEquals("The exit turned down a request for this transaction: it is busy. Try again in a minute.", text)
+        assertEquals("The exit reported it was busy and turned down a request for this transaction. Try again in a minute.", text)
     }
 
     @Test
@@ -96,7 +99,7 @@ class RadioSendTextTest {
         val own = Report.PartNotDelivered(0, COUNT, SendResult.Failed(SendFailureReason.KEY_UNKNOWN, mayHaveLeft = false))
         val fromMesh = Report.PartNotDelivered(0, COUNT, SendResult.Failed(SendFailureReason.KEY_UNKNOWN, mayHaveLeft = true), true)
 
-        assertTrue(radioReportText(own).startsWith("This radio has no usable key for the exit radio yet."))
+        assertTrue(radioReportText(own).startsWith("A usable key for the exit radio was unavailable for this send."))
         val text = radioReportText(fromMesh)
         assertFalse(text, text.contains("This radio"))
         assertTrue(text, text.startsWith("The mesh reported a private encryption error for Part 1 of 3."))

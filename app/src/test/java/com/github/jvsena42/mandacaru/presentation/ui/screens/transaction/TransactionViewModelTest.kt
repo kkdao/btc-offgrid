@@ -303,7 +303,7 @@ class TransactionViewModelTest {
 
         val state = viewModel.uiState.value
         assertFalse(state.isRadioResultGood)
-        assertTrue(state.radioResult.startsWith("This radio has no usable key for the exit radio yet"))
+        assertTrue(state.radioResult.startsWith("A usable key for the exit radio was unavailable for this send"))
         assertFalse(state.isSendingByRadio)
     }
 

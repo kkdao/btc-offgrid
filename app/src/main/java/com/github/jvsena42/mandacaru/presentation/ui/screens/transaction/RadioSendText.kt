@@ -39,15 +39,16 @@ private fun refusedText(report: Report.ExitRefused): String {
                 "It may or may not have been sent. $SAFE_AGAIN"
         // A late busy answer to an earlier press reads the same, and an earlier try may have been sent.
         RelayError.TOO_MANY_REQUESTS ->
-            return "The exit turned down a request for this transaction: it is busy. Try again in a minute."
+            return "The exit reported it was busy and turned down a request for this transaction. Try again in a minute."
         RelayError.NOT_A_TRANSACTION -> "it could not read the transaction."
         RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
         RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
         RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
         RelayError.UNKNOWN -> "no reason given."
     }
-    // An earlier try of the same transaction may have been sent; this answer is about this one.
-    return "The exit did not send it this time: $why ${report.detail}".trim()
+    // The answer names the transaction, not the press: it can be a late one to an earlier try,
+    // and another try may have been sent.
+    return "The exit reports that a submission of this transaction was not sent: $why ${report.detail}".trim()
 }
 
 private fun notDeliveredText(report: Report.PartNotDelivered): String {
@@ -60,7 +61,7 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
             if (report.failure.mayHaveLeft) {
                 "The mesh reported a private encryption error for $part. $KEY_ADVICE"
             } else {
-                "This radio has no usable key for the exit radio yet. $KEY_ADVICE"
+                "A usable key for the exit radio was unavailable for this send. $KEY_ADVICE"
             }
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
