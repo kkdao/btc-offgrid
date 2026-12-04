@@ -155,8 +155,9 @@ class MeshtasticRadioLink(
      * the wait goes on until the other radio itself confirms or the time is up.
      *
      * The message id is picked first and only that message's own acknowledgement is waited for,
-     * from before the message leaves: a fast one is not missed, and no amount of other traffic
-     * can push it aside.
+     * from before the message leaves, so a fast one is not missed and other traffic is passed
+     * over. The library's own event stream keeps the newest 64 events only, so a flood of them
+     * can still lose it; the message then counts as not confirmed and is tried again.
      */
     private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
         coroutineScope {
@@ -178,7 +179,7 @@ class MeshtasticRadioLink(
                 onSuccess = { outcome -> (outcome as? SendOutcome.Failure)?.let { failureOf(it.reason) } },
                 onFailure = { SendResult.Failed(SendFailureReason.OTHER, it.message.orEmpty(), mayHaveLeft = true) },
             )
-            val result = verdict(failure, proof, ACK_TIMEOUT)
+            val result = verdict(failure, proof, ACK_TIMEOUT, LATE_ACK_WAIT)
             listener.cancel()
             result
         }
@@ -288,6 +289,9 @@ class MeshtasticRadioLink(
 
         /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
         private val ACK_TIMEOUT = 60.seconds
+
+        /** How long an acknowledgement may still come after the library gave up on its message. */
+        private val LATE_ACK_WAIT = 10.seconds
         private val RESILIENCE = BleResilience(bondFirst = true, autoConnectFallback = true, refreshStaleGattCache = true)
         private val KEY_ERRORS = setOf(
             Routing.Error.PKI_UNKNOWN_PUBKEY,
@@ -344,13 +348,27 @@ class MeshtasticRadioLink(
         /**
          * How a send ended. The other radio's own acknowledgement decides: with it the message is
          * delivered even if the library gave up meanwhile, and without it inside [wait] the
-         * message is not confirmed even if the library was content.
+         * message is not confirmed even if the library was content. When the library gives up on
+         * a message that may have left, its acknowledgement can still be on the way over another
+         * path, so it gets [lateWait] more.
          */
-        suspend fun verdict(libraryFailure: SendResult.Failed?, proof: Deferred<Unit>, wait: Duration): SendResult = when {
-            proof.isCompleted -> SendResult.Delivered
-            libraryFailure != null -> libraryFailure
-            withTimeoutOrNull(wait) { proof.await() } != null -> SendResult.Delivered
-            else -> SendResult.Failed(SendFailureReason.NO_ACK, NOT_CONFIRMED)
+        suspend fun verdict(
+            libraryFailure: SendResult.Failed?,
+            proof: Deferred<Unit>,
+            wait: Duration,
+            lateWait: Duration,
+        ): SendResult {
+            val extra = when {
+                libraryFailure == null -> wait
+                libraryFailure.mayHaveLeft -> lateWait
+                else -> Duration.ZERO
+            }
+            val proven = proof.isCompleted || withTimeoutOrNull(extra) { proof.await() } != null
+            return when {
+                proven -> SendResult.Delivered
+                libraryFailure != null -> libraryFailure
+                else -> SendResult.Failed(SendFailureReason.NO_ACK, NOT_CONFIRMED)
+            }
         }
 
         /**

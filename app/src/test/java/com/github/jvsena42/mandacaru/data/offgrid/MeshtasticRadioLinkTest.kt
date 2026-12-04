@@ -243,7 +243,7 @@ class MeshtasticRadioLinkTest {
 
     @Test
     fun `without the other radio's acknowledgement a send is not delivered, whatever the library says`() = runTest {
-        val result = MeshtasticRadioLink.verdict(libraryFailure = null, proof = CompletableDeferred(), wait = 60.seconds)
+        val result = MeshtasticRadioLink.verdict(libraryFailure = null, proof = CompletableDeferred(), wait = 60.seconds, lateWait = 10.seconds)
 
         assertEquals(SendFailureReason.NO_ACK, (result as SendResult.Failed).reason)
         assertTrue(result.mayHaveLeft)
@@ -258,21 +258,41 @@ class MeshtasticRadioLinkTest {
             proof.complete(Unit)
         }
 
-        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(null, proof, 60.seconds))
+        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(null, proof, 60.seconds, 10.seconds))
     }
 
     @Test
     fun `an acknowledgement already in wins over a failure from the library`() = runTest {
         val failure = MeshtasticRadioLink.failureOf(SendFailure.Disconnected)
 
-        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(failure, CompletableDeferred(Unit), 60.seconds))
+        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(failure, CompletableDeferred(Unit), 60.seconds, 10.seconds))
     }
 
     @Test
-    fun `a failure from the library stands when no acknowledgement is in, without waiting`() = runTest {
+    fun `a failure for a message that never left stands at once`() = runTest {
+        val failure = MeshtasticRadioLink.failureOf(SendFailure.QueueFull)
+
+        assertEquals(failure, MeshtasticRadioLink.verdict(failure, CompletableDeferred(), 60.seconds, 10.seconds))
+        assertEquals(0L, currentTime)
+    }
+
+    @Test
+    fun `an acknowledgement that comes shortly after the library gave up still counts`() = runTest {
+        val failure = MeshtasticRadioLink.failureOf(SendFailure.MaxRetransmit)
+        val proof = CompletableDeferred<Unit>()
+        launch {
+            delay(9.seconds)
+            proof.complete(Unit)
+        }
+
+        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(failure, proof, 60.seconds, 10.seconds))
+    }
+
+    @Test
+    fun `a failure for a message that may have left stands after the short wait`() = runTest {
         val failure = MeshtasticRadioLink.failureOf(SendFailure.Disconnected)
 
-        assertEquals(failure, MeshtasticRadioLink.verdict(failure, CompletableDeferred(), 60.seconds))
-        assertEquals(0L, currentTime)
+        assertEquals(failure, MeshtasticRadioLink.verdict(failure, CompletableDeferred(), 60.seconds, 10.seconds))
+        assertEquals(10_000L, currentTime)
     }
 }
