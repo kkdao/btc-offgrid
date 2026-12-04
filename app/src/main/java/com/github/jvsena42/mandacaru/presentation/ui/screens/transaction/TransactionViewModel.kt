@@ -278,6 +278,8 @@ class TransactionViewModel(
     }
 
     private fun broadcastTransaction(rawHex: String, clearInput: Boolean) {
+        // A second tap while the node call runs would send it again.
+        if (_uiState.value.isBroadcasting) return
         val hex = rawHex.trim()
         if (hex.isEmpty()) return
 

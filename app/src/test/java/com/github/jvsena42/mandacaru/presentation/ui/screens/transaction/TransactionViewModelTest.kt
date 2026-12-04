@@ -125,6 +125,23 @@ class TransactionViewModelTest {
 
     @OptIn(ExperimentalStdlibApi::class)
     @Test
+    fun `a second tap while a broadcast runs sends nothing more`() {
+        decoder.result = Result.success(decodedTransaction())
+        viewModel.onAction(TransactionAction.OnRawTxChanged("deadbeef"))
+
+        viewModel.onAction(TransactionAction.OnClickBroadcast)
+        viewModel.onAction(TransactionAction.OnClickBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("deadbeef"), rpc.sentRawTransactions)
+
+        openConfirmation()
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
     fun `hex wrapped across lines is decoded without the line breaks`() {
         decoder.result = Result.success(decodedTransaction())
 
