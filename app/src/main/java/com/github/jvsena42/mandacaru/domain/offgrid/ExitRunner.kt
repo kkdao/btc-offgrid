@@ -10,7 +10,9 @@ import kotlinx.coroutines.sync.Semaphore
  * radio's own key is dropped: without that, the radio id it claims to come from proves nothing.
  *
  * Answers are sent on the side so a sender that never acknowledges cannot hold up the next
- * transaction, and only [MAX_ANSWERS_IN_FLIGHT] at once so strangers cannot queue up work.
+ * transaction. Answers that only cost airtime ("too many requests", repeats) get at most
+ * [MAX_ANSWERS_IN_FLIGHT] places, so strangers cannot queue up work; the first answer to a
+ * transaction handed to the node always goes out.
  */
 class ExitRunner(
     private val link: RadioLink,
@@ -19,7 +21,7 @@ class ExitRunner(
 ) {
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
-        val answers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
+        val extraAnswers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
         link.incoming.collect { message ->
             val from = radioIdText(message.from)
             if (!message.encrypted) {
@@ -27,9 +29,13 @@ class ExitRunner(
                 return@collect
             }
             log.add(describe(message, from))
-            val reply = relay.onMessage(message.from, message.bytes) ?: return@collect
+            val answer = relay.answer(message.from, message.bytes) ?: return@collect
+            val reply = answer.bytes
             log.add("Exit: answer for $from: ${describe(reply)}")
-            if (!answers.tryAcquire()) {
+            // A first answer is never dropped: the relay already limits how many transactions
+            // reach the node. Only the other answers share the few places.
+            val hasPlace = answer.isFirst || extraAnswers.tryAcquire()
+            if (!hasPlace) {
                 log.add("Exit: too many answers waiting, this one was dropped")
                 return@collect
             }
@@ -40,7 +46,7 @@ class ExitRunner(
                         is SendResult.Failed -> log.add("Exit: answer did not reach $from (${result.reason})")
                     }
                 } finally {
-                    answers.release()
+                    if (!answer.isFirst) extraAnswers.release()
                 }
             }
         }

@@ -11,6 +11,7 @@ import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -131,6 +132,31 @@ class ExitRunnerTest {
     }
 
     @Test
+    fun `answers nobody acknowledges do not keep the first answer to a new transaction from going out`() = runTest {
+        startExit()
+        exitRadio.onSend = { _, bytes ->
+            val answer = OffgridCodec.decode(bytes) as? OffgridMessage.Failed
+            if (answer?.error == RelayError.TOO_MANY_REQUESTS) awaitCancellation() else SendResult.Delivered
+        }
+        // Each stranger sends twice in a minute; every second one gets a "too many requests" nobody acknowledges.
+        for (stranger in 0 until ExitRunner.MAX_ANSWERS_IN_FLIGHT) {
+            for (seed in 0..1) exitRadio.receive(STRANGERS + stranger, oneMessageTransaction(seed = 10 * stranger + seed))
+        }
+        runCurrent()
+        val busy = exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS }
+        assertEquals("every place is taken", ExitRunner.MAX_ANSWERS_IN_FLIGHT, busy)
+
+        exitRadio.receive(senderId, oneMessageTransaction(seed = 99))
+        runCurrent()
+
+        val toSender = exitRadio.sent.filter { it.first == senderId }.map { OffgridCodec.decode(it.second) }
+        assertTrue("got $toSender", toSender.single() is OffgridMessage.Sent)
+    }
+
+    private fun oneMessageTransaction(seed: Int): ByteArray =
+        OffgridCodec.encode(TxChunker.split(ByteArray(60) { (it + seed).toByte() }, TxChunker.MESH_MESSAGE_BYTES).single())
+
+    @Test
     fun `the log says what the exit did`() = runTest {
         startExit()
 
@@ -145,6 +171,7 @@ class ExitRunnerTest {
 
     private companion object {
         val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)
+        const val STRANGERS = 0x1000L
 
         fun decoded(rawHex: String) = DecodedTransaction(
             rawHex = rawHex,

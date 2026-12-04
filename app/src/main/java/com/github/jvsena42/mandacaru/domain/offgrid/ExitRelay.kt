@@ -46,22 +46,31 @@ class ExitRelay(
     private val extraAnswersMs = ArrayDeque<Long>()
 
     /**
+     * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
+     * every other answer ("too many requests", a repeat) only costs airtime.
+     */
+    class Answer(val bytes: ByteArray, val isFirst: Boolean)
+
+    /**
      * @param sender the radio id the message came from.
      * @return the bytes to send back to [sender], or null when there is nothing to say.
      */
-    suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? {
+    suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? = answer(sender, bytes)?.bytes
+
+    /** As [onMessage], and says which kind of answer it is. */
+    suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
         val part = OffgridCodec.decode(bytes) as? OffgridMessage.TxPart ?: return null
-        senders[sender]?.takeIf { it.isRepeatOf(part) }?.let { return repeatedAnswer(it) }
+        senders[sender]?.takeIf { it.isRepeatOf(part) }?.let { state -> return repeatedAnswer(state)?.let { Answer(it, false) } }
         val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
         val state = stateFor(sender)
-        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)
+        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)?.let { Answer(it, false) }
         noteAttempt(sender, state)
         val answer = broadcast(complete)
         if (answer is OffgridMessage.Sent) {
             state.sentSessionId = complete.sessionId
             state.sentReply = OffgridCodec.encode(answer)
         }
-        return OffgridCodec.encode(answer)
+        return Answer(OffgridCodec.encode(answer), true)
     }
 
     private fun SenderState.isRepeatOf(part: OffgridMessage.TxPart): Boolean =
