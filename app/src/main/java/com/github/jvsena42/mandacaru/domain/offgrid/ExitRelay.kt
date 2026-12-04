@@ -37,7 +37,9 @@ class ExitRelay(
     private class Attempt(val atMs: Long, val sender: Long)
 
     /** The answer to a transaction the exit took, kept apart from [senders] so no crowd pushes it out. */
-    private class Kept(val sender: Long, val sessionId: Int, val bytes: ByteArray, val isSent: Boolean, val takenMs: Long)
+    private class Kept(val sender: Long, val sessionId: Int, var bytes: ByteArray, val takenMs: Long) {
+        val isSent: Boolean get() = OffgridCodec.decode(bytes) is OffgridMessage.Sent
+    }
 
     private val reassembler = TxReassembler(nowMs)
 
@@ -79,9 +81,11 @@ class ExitRelay(
         if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)?.let { Answer(it, false) }
         val takenMs = nowMs()
         noteAttempt(sender, state, takenMs)
-        val answer = OffgridCodec.encode(broadcast(complete))
-        keep(sender, complete.sessionId, answer, takenMs)
-        return Answer(answer, true)
+        // "Not known" until the node answers, so a call cut short never leaves an older answer
+        // standing for this transaction.
+        val entry = keep(sender, complete.sessionId, OffgridCodec.encode(outcomeUnknown(complete.sessionId)), takenMs)
+        entry.bytes = OffgridCodec.encode(broadcast(complete))
+        return Answer(entry.bytes, true)
     }
 
     /** The newest answer kept for [sender]'s transaction [sessionId], if any. */
@@ -96,9 +100,8 @@ class ExitRelay(
      * from. Only an ask or the same transaction once "sent" hears it again; any other answer
      * never stops the transaction from going to the node again after the sender's window.
      */
-    private fun keep(sender: Long, sessionId: Int, answer: ByteArray, takenMs: Long) {
-        kept.addLast(Kept(sender, sessionId, answer, OffgridCodec.decode(answer) is OffgridMessage.Sent, takenMs))
-    }
+    private fun keep(sender: Long, sessionId: Int, answer: ByteArray, takenMs: Long): Kept =
+        Kept(sender, sessionId, answer, takenMs).also { kept.addLast(it) }
 
     private fun repeated(answer: Kept): Answer? = repeatedAnswer(stateFor(answer.sender), answer)?.let { Answer(it, false) }
 

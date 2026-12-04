@@ -9,9 +9,12 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -24,7 +27,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 
-@OptIn(ExperimentalStdlibApi::class)
+@OptIn(ExperimentalStdlibApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class ExitRelayTest {
 
     private var now = 0L
@@ -372,6 +375,22 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `a node call cut short leaves not known, not the older answer`() = runTest {
+        val hangingRelay = ExitRelay(decoder, NodeThatHangsAfter(rpc, answered = 1)) { now }
+        val parts = partsOf(rawTx).map(OffgridCodec::encode)
+        rpc.sendRawTransactionResult = Result.failure(NodeRejectedException("bad-txns-inputs-missingorspent"))
+        parts.forEach { hangingRelay.onMessage(alice, it) }
+
+        // Sent again after the sender's minute; exit mode is switched off while its node call runs.
+        now = ExitRelay.WINDOW_MS
+        val call = launch { parts.forEach { hangingRelay.onMessage(alice, it) } }
+        runCurrent()
+        call.cancel()
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, hangingRelay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode))
+    }
+
+    @Test
     fun `a first part arriving again does not erase the kept answer`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
@@ -510,6 +529,14 @@ class ExitRelayTest {
     ) : FakeFlorestaRpc() {
         override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow {
             advance(delayMs)
+            emit(node.sendRawTransaction(txHex).first())
+        }
+    }
+
+    /** A node that answers its first [answered] broadcasts and never answers after that. */
+    private class NodeThatHangsAfter(private val node: FakeFlorestaRpc, private var answered: Int) : FakeFlorestaRpc() {
+        override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow {
+            if (answered-- <= 0) awaitCancellation()
             emit(node.sendRawTransaction(txHex).first())
         }
     }
