@@ -144,8 +144,8 @@ class OffgridSender(
                 is SendResult.Failed -> {
                     onStep(Step.PartFailed(part.index, part.count, result))
                     failure = result
+                    if (result.mayHaveLeft) mayHaveArrived = true
                     if (result.reason in NO_RETRY) return Undelivered(result, mayHaveArrived)
-                    mayHaveArrived = true
                 }
             }
         }
@@ -173,7 +173,7 @@ class OffgridSender(
         const val MAX_TRIES_PER_PART = 3
         const val RESULT_TIMEOUT_MS = 120 * 1000L
 
-        /** Trying again cannot help these, and the message never left the phone. */
+        /** Trying again cannot help these. */
         private val NO_RETRY = setOf(
             SendFailureReason.NOT_CONNECTED,
             SendFailureReason.KEY_UNKNOWN,

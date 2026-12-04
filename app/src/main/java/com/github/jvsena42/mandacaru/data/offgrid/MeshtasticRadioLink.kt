@@ -177,7 +177,7 @@ class MeshtasticRadioLink(
                 data(PortNum.PRIVATE_APP, bytes)
             }
             val result = when (val outcome = handle.await()) {
-                is SendOutcome.Failure -> toSendResult(outcome)
+                is SendOutcome.Failure -> failureOf(outcome.reason)
                 is SendOutcome.Success -> confirmByTarget(reports, handle.id, target)
             }
             listener.cancel()
@@ -282,23 +282,10 @@ class MeshtasticRadioLink(
     private fun nameOf(node: NodeInfo): String =
         node.user?.long_name?.takeIf { it.isNotBlank() } ?: radioIdText(unsigned(node.num))
 
-    private fun toSendResult(outcome: SendOutcome.Failure): SendResult =
-        SendResult.Failed(reasonOf(outcome.reason), outcome.reason.toString())
-
     private fun toSendResult(error: Throwable): SendResult.Failed = when (error) {
         is MeshtasticException.NotConnected -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         is MeshtasticException.PayloadTooLarge -> SendResult.Failed(SendFailureReason.TOO_LARGE)
         else -> SendResult.Failed(SendFailureReason.OTHER, error.message.orEmpty())
-    }
-
-    private fun reasonOf(failure: SendFailure): SendFailureReason = when (failure) {
-        SendFailure.NoRoute -> SendFailureReason.NO_ROUTE
-        SendFailure.MaxRetransmit, SendFailure.AckTimeout, SendFailure.Timeout -> SendFailureReason.NO_ACK
-        SendFailure.Disconnected, SendFailure.HandshakeFailed -> SendFailureReason.NOT_CONNECTED
-        is SendFailure.Other -> if (failure.routingError in KEY_ERRORS) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
-        is SendFailure.QueueRejected ->
-            if (failure.res == Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY.value) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
-        else -> SendFailureReason.OTHER
     }
 
     companion object {
@@ -318,6 +305,34 @@ class MeshtasticRadioLink(
         )
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /**
+         * A failure the library reports for a message it had already taken. The radio going away
+         * while the message waits for its acknowledgement ends here too, so "not connected" from
+         * this side does not mean the message stayed on the phone.
+         */
+        fun failureOf(failure: SendFailure): SendResult.Failed =
+            SendResult.Failed(reasonOf(failure), failure.toString(), mayHaveLeft = !neverLeft(failure))
+
+        private fun reasonOf(failure: SendFailure): SendFailureReason = when (failure) {
+            SendFailure.NoRoute -> SendFailureReason.NO_ROUTE
+            SendFailure.MaxRetransmit, SendFailure.AckTimeout, SendFailure.Timeout -> SendFailureReason.NO_ACK
+            SendFailure.Disconnected, SendFailure.HandshakeFailed -> SendFailureReason.NOT_CONNECTED
+            is SendFailure.Other -> if (failure.routingError in KEY_ERRORS) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
+            is SendFailure.QueueRejected ->
+                if (failure.res == Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY.value) SendFailureReason.KEY_UNKNOWN else SendFailureReason.OTHER
+            else -> SendFailureReason.OTHER
+        }
+
+        /** The kinds the library or the radio gives before anything is transmitted. */
+        private fun neverLeft(failure: SendFailure): Boolean = when (failure) {
+            SendFailure.HandshakeFailed, SendFailure.Cancelled, SendFailure.IdCollision, SendFailure.QueueFull,
+            SendFailure.RateLimited, SendFailure.DutyCycleLimit,
+            -> true
+            is SendFailure.QueueRejected -> true
+            is SendFailure.Other -> failure.routingError in KEY_ERRORS
+            else -> false
+        }
 
         /**
          * Whether [report] shows that the radio [target] itself got the message [id]. An

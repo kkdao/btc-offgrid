@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -15,6 +16,7 @@ import org.meshtastic.proto.Routing
 import org.meshtastic.sdk.MeshEvent
 import org.meshtastic.sdk.MessageId
 import org.meshtastic.sdk.NodeId
+import org.meshtastic.sdk.SendFailure
 
 /** Which radio packets are handed to the app. The Bluetooth side needs a real radio to test. */
 class MeshtasticRadioLinkTest {
@@ -80,6 +82,35 @@ class MeshtasticRadioLinkTest {
     @Test
     fun `this radio's own packets are ignored`() {
         assertNull(MeshtasticRadioLink.toRadioMessage(packet(from = own), own))
+    }
+
+    // --- what a failed send says about the message ---
+
+    @Test
+    fun `a radio lost while a message waits for its acknowledgement may have sent it`() {
+        val failure = MeshtasticRadioLink.failureOf(SendFailure.Disconnected)
+
+        assertEquals(SendFailureReason.NOT_CONNECTED, failure.reason)
+        assertTrue(failure.mayHaveLeft)
+    }
+
+    @Test
+    fun `a message with no acknowledgement may have left the phone`() {
+        for (failure in listOf(SendFailure.AckTimeout, SendFailure.MaxRetransmit, SendFailure.Timeout, SendFailure.NoRoute)) {
+            assertTrue("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
+        }
+    }
+
+    @Test
+    fun `a message the radio never transmitted did not leave the phone`() {
+        val kinds = listOf(
+            SendFailure.HandshakeFailed,
+            SendFailure.RateLimited,
+            SendFailure.DutyCycleLimit,
+            SendFailure.QueueFull,
+            SendFailure.Cancelled,
+        )
+        for (failure in kinds) assertFalse("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
     }
 
     // --- which acknowledgement counts as delivered ---

@@ -163,6 +163,32 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `a radio lost while the last part waits for its acknowledgement is not surely not sent`() = runTest {
+        val last = OffgridCodec.encode(parts.last())
+        val lostOnTheWay = SendResult.Failed(SendFailureReason.NOT_CONNECTED, mayHaveLeft = true)
+        link.onSend = { _, bytes -> if (bytes.contentEquals(last)) lostOnTheWay else SendResult.Delivered }
+        val report = startSend()
+
+        assertFalse("waits for the exit's answer", report.isCompleted)
+        assertEquals("not tried again", parts.size, link.sent.size)
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
+    fun `a last part that never left the phone is not uncertain`() = runTest {
+        val last = OffgridCodec.encode(parts.last())
+        val neverLeft = SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+        link.onSend = { _, bytes -> if (bytes.contentEquals(last)) neverLeft else SendResult.Delivered }
+
+        val result = startSend().await() as Report.PartNotDelivered
+
+        assertFalse(result.mayHaveArrived)
+        assertFalse(result.isUncertain)
+    }
+
+    @Test
     fun `an earlier part that left the phone unconfirmed is not uncertain`() = runTest {
         link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NO_ACK) }
 

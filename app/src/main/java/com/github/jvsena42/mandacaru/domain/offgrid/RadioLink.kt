@@ -53,18 +53,28 @@ class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean)
 
 sealed interface SendResult {
     data object Delivered : SendResult
-    data class Failed(val reason: SendFailureReason, val detail: String = "") : SendResult
+
+    /**
+     * [mayHaveLeft] is false only when the message surely never went out on the radio. One that
+     * may have left may also have arrived, with only its acknowledgement missing.
+     */
+    data class Failed(
+        val reason: SendFailureReason,
+        val detail: String = "",
+        val mayHaveLeft: Boolean = reason.isAfterSending,
+    ) : SendResult
 }
 
-enum class SendFailureReason {
-    NOT_CONNECTED,
+/** [isAfterSending] says whether the failure usually shows only once the message is on its way. */
+enum class SendFailureReason(val isAfterSending: Boolean) {
+    NOT_CONNECTED(false),
 
     /** The other radio's public key is not known yet, so nothing private can be sent to it. */
-    KEY_UNKNOWN,
-    NO_ACK,
-    NO_ROUTE,
-    TOO_LARGE,
-    OTHER,
+    KEY_UNKNOWN(false),
+    NO_ACK(true),
+    NO_ROUTE(true),
+    TOO_LARGE(false),
+    OTHER(true),
 }
 
 /** A radio id the way Meshtastic shows it, for example !a1b2c3d4. */
