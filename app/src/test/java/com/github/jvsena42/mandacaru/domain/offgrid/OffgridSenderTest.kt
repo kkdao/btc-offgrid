@@ -178,6 +178,24 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `a last part that surely never left is tried again and the send goes on`() = runTest {
+        val last = OffgridCodec.encode(parts.last())
+        var lastTries = 0
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(last) && ++lastTries == 1) {
+                SendResult.Failed(SendFailureReason.OTHER, mayHaveLeft = false)
+            } else {
+                SendResult.Delivered
+            }
+        }
+        val report = startSend()
+
+        assertEquals(2, lastTries)
+        link.receive(exit, sent())
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
     fun `a last part that never left the phone is not uncertain`() = runTest {
         val last = OffgridCodec.encode(parts.last())
         val neverLeft = SendResult.Failed(SendFailureReason.NOT_CONNECTED)

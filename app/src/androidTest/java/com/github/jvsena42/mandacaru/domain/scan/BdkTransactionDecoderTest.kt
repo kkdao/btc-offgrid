@@ -31,7 +31,7 @@ class BdkTransactionDecoderTest {
 
         assertTrue("Unsigned tx must be rejected", result.isFailure)
         val error = result.exceptionOrNull()
-        assertTrue(error is TransactionDecodeException)
+        assertTrue("the exit maps this type to not fully signed", error is UnsignedTransactionException)
         assertTrue(
             "Error should explain the tx isn't fully signed",
             error!!.message!!.contains("isn't fully signed"),

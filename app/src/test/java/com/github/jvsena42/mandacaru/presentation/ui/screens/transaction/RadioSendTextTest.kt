@@ -29,8 +29,11 @@ class RadioSendTextTest {
     fun `an exit that does not know what its node did is not worded as a refusal`() {
         val text = radioReportText(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""))
 
-        assertFalse(text, text.contains("did not send"))
-        assertTrue(text, text.contains("It may or may not have been sent"))
+        assertEquals(
+            "The exit could not tell whether its node took the transaction. " +
+                "It may or may not have been sent. Sending the same transaction again is safe.",
+            text,
+        )
     }
 
     @Test
