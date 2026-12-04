@@ -106,8 +106,7 @@ class MeshtasticRadioLink(
     private val found = ConcurrentHashMap<String, DiscoveredRadio>()
     private val requests = LatestRequest(scope)
 
-    /** Codes this app sent, by radio id, so a later read of the radio can say whether it took them. Never logged. */
-    private val sentCodes = ConcurrentHashMap<Long, Int>()
+    private val pairingCheck = PairingCheck()
 
     @Volatile
     private var client: RadioClient? = null
@@ -174,10 +173,11 @@ class MeshtasticRadioLink(
         val result = runSuspendCatching {
             current.admin.setBluetoothConfig {
                 built = true
+                // Before the code leaves: a read already running cannot judge it.
+                pairingCheck.recordAttempt(radioId, code)
                 withOwnCode(this, code)
             }
         }.getOrNull()
-        if (built) sentCodes[radioId] = code
         return pairingResultOf(built, result)
     }
 
@@ -238,6 +238,7 @@ class MeshtasticRadioLink(
         old?.let { runSuspendCatching { withTimeoutOrNull(CLOSE_TIMEOUT) { it.disconnect() } } }
         watcher?.cancelAndJoin()
         watcher = null
+        pairingCheck.clearRead()
         _ownRadio.value = null
         _nodes.value = emptyList()
     }
@@ -265,15 +266,19 @@ class MeshtasticRadioLink(
         }
         // The radio's Bluetooth settings, read from the radio itself at each connection. The
         // library's own copy also takes in local writes the radio never confirmed.
-        val bluetooth = MutableStateFlow<BluetoothConfig?>(null)
         launch {
             current.connection.collectLatest { state ->
-                bluetooth.value = null
-                if (state is ConnectionState.Connected) bluetooth.value = readBluetooth(current)
+                pairingCheck.clearRead()
+                if (state is ConnectionState.Connected) {
+                    val number = pairingCheck.startRead()
+                    val fresh = readBluetooth(current)
+                    pairingCheck.finishRead(number, current.ownNode.value?.num?.let(::unsigned), fresh)
+                }
             }
         }
         launch {
-            combine(current.ownNode, current.configBundle, bluetooth, ::toOwnRadio).distinctUntilChanged().collect { own ->
+            combine(current.ownNode, current.configBundle, pairingCheck.changes) { node, config, _ -> toOwnRadio(node, config) }
+                .distinctUntilChanged().collect { own ->
                 _ownRadio.value = own
                 own?.let { log.add("Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}") }
             }
@@ -306,8 +311,8 @@ class MeshtasticRadioLink(
         return fresh
     }
 
-    /** [bluetooth] is the radio's own answer from this connection, null until it came. */
-    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?): OwnRadio? {
+    /** Pairing comes from the radio's own answer on this connection, never from the library's copy. */
+    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?): OwnRadio? {
         node ?: return null
         val id = unsigned(node.num)
         val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
@@ -315,8 +320,8 @@ class MeshtasticRadioLink(
             id = id,
             name = nameOf(node),
             region = region?.name,
-            pairing = pairingOf(bluetooth),
-            newCode = newCodeOf(bluetooth, sentCodes[id]),
+            pairing = pairingOf(pairingCheck.bluetoothOf(id)),
+            newCode = pairingCheck.newCodeOf(id),
         )
     }
 
