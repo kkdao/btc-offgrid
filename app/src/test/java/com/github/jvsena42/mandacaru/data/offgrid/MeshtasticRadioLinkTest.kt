@@ -1,6 +1,16 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -17,8 +27,10 @@ import org.meshtastic.sdk.MeshEvent
 import org.meshtastic.sdk.MessageId
 import org.meshtastic.sdk.NodeId
 import org.meshtastic.sdk.SendFailure
+import kotlin.time.Duration.Companion.seconds
 
 /** Which radio packets are handed to the app. The Bluetooth side needs a real radio to test. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class MeshtasticRadioLinkTest {
 
     private val own = 0xA1B2C3D4.toInt()
@@ -186,5 +198,54 @@ class MeshtasticRadioLinkTest {
         }.build()
 
         assertNull(MeshtasticRadioLink.toRadioMessage(empty, own))
+    }
+
+    // --- waiting for that acknowledgement ---
+
+    @Test
+    fun `the wanted acknowledgement is found behind any number of others`() = runTest {
+        val events = flow<MeshEvent> {
+            repeat(1_000) { emit(report(id = MessageId(it + 1))) }
+            emit(report(from = own, fromLocalRadio = true))
+            emit(report())
+            awaitCancellation()
+        }
+
+        withTimeout(1.seconds) { MeshtasticRadioLink.awaitDeliveryProof(events, messageId, target) }
+    }
+
+    @Test
+    fun `without the other radio's acknowledgement a send is not delivered, whatever the library says`() = runTest {
+        val result = MeshtasticRadioLink.verdict(libraryFailure = null, proof = CompletableDeferred(), wait = 60.seconds)
+
+        assertEquals(SendFailureReason.NO_ACK, (result as SendResult.Failed).reason)
+        assertTrue(result.mayHaveLeft)
+        assertEquals(60_000L, currentTime)
+    }
+
+    @Test
+    fun `an acknowledgement that comes inside the wait makes the send delivered`() = runTest {
+        val proof = CompletableDeferred<Unit>()
+        launch {
+            delay(59.seconds)
+            proof.complete(Unit)
+        }
+
+        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(null, proof, 60.seconds))
+    }
+
+    @Test
+    fun `an acknowledgement already in wins over a failure from the library`() = runTest {
+        val failure = MeshtasticRadioLink.failureOf(SendFailure.Disconnected)
+
+        assertEquals(SendResult.Delivered, MeshtasticRadioLink.verdict(failure, CompletableDeferred(Unit), 60.seconds))
+    }
+
+    @Test
+    fun `a failure from the library stands when no acknowledgement is in, without waiting`() = runTest {
+        val failure = MeshtasticRadioLink.failureOf(SendFailure.Disconnected)
+
+        assertEquals(failure, MeshtasticRadioLink.verdict(failure, CompletableDeferred(), 60.seconds))
+        assertEquals(0L, currentTime)
     }
 }

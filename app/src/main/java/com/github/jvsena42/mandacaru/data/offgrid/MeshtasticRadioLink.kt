@@ -11,15 +11,16 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,7 +34,6 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -61,6 +61,7 @@ import org.meshtastic.sdk.transport.ble.BleScanner
 import org.meshtastic.sdk.transport.ble.BleTransport
 import org.meshtastic.sdk.transport.ble.DiscoveredRadio
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -161,44 +162,34 @@ class MeshtasticRadioLink(
      * also counts "a relay radio repeated it" as acknowledged; that alone is not delivery, so
      * the wait goes on until the other radio itself confirms or the time is up.
      *
-     * Reports are kept from before the message leaves, so a fast acknowledgement is not missed,
-     * and only the newest [REPORT_BUFFER]: if more than that arrive, delivery stays unconfirmed.
+     * The message id is picked first and only that message's own acknowledgement is waited for,
+     * from before the message leaves: a fast one is not missed, and no amount of other traffic
+     * can push it aside.
      */
     private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
         coroutineScope {
-            val reports = Channel<MeshEvent.RoutingReport>(REPORT_BUFFER, BufferOverflow.DROP_OLDEST)
+            val messageId = current.nextPacketId()
+            val proof = CompletableDeferred<Unit>()
             val listener = launch(start = CoroutineStart.UNDISPATCHED) {
-                current.events.filterIsInstance<MeshEvent.RoutingReport>().collect { reports.trySend(it) }
+                awaitDeliveryProof(current.events, messageId, target)
+                proof.complete(Unit)
             }
             val handle = current.send {
+                id(messageId)
                 to(target)
                 wantAck()
                 pkiEncrypted(key)
                 data(PortNum.PRIVATE_APP, bytes)
             }
-            val result = when (val outcome = handle.await()) {
-                is SendOutcome.Failure -> failureOf(outcome.reason)
-                is SendOutcome.Success -> confirmByTarget(reports, handle.id, target)
-            }
+            // From here on the message may be on the air, whatever goes wrong.
+            val failure = runSuspendCatching { handle.await() }.fold(
+                onSuccess = { outcome -> (outcome as? SendOutcome.Failure)?.let { failureOf(it.reason) } },
+                onFailure = { SendResult.Failed(SendFailureReason.OTHER, it.message.orEmpty(), mayHaveLeft = true) },
+            )
+            val result = verdict(failure, proof, ACK_TIMEOUT)
             listener.cancel()
             result
         }
-
-    /** Delivered only once the other radio itself acknowledged this message; no report means not confirmed. */
-    private suspend fun confirmByTarget(
-        reports: Channel<MeshEvent.RoutingReport>,
-        id: MessageId,
-        target: NodeId,
-    ): SendResult {
-        val proof = withTimeoutOrNull(ACK_TIMEOUT) {
-            reports.receiveAsFlow().first { isDeliveryProof(it, id, target) }
-        }
-        return if (proof != null) {
-            SendResult.Delivered
-        } else {
-            SendResult.Failed(SendFailureReason.NO_ACK, "The other radio did not confirm it; a relay radio may have passed it on")
-        }
-    }
 
     private fun buildClient(radio: FoundRadio): RadioClient {
         val transport = found[radio.address]?.let { BleTransport(it, resilience = RESILIENCE) }
@@ -293,7 +284,7 @@ class MeshtasticRadioLink(
         private const val PUBLIC_KEY_BYTES = 32
         private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
-        private const val REPORT_BUFFER = 64
+        private const val NOT_CONFIRMED = "The other radio did not confirm it; a relay radio may have passed it on"
 
         /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
         private val ACK_TIMEOUT = 60.seconds
@@ -342,6 +333,23 @@ class MeshtasticRadioLink(
         fun isDeliveryProof(report: MeshEvent.RoutingReport, id: MessageId, target: NodeId): Boolean =
             report.requestId == id && report.isAck && report.from == target &&
                 report.ackProof != MeshPacket.AckProofStatus.ACK_PROOF_INVALID
+
+        /** Returns once [events] shows that the radio [target] itself got the message [id]. */
+        suspend fun awaitDeliveryProof(events: Flow<MeshEvent>, id: MessageId, target: NodeId) {
+            events.filterIsInstance<MeshEvent.RoutingReport>().first { isDeliveryProof(it, id, target) }
+        }
+
+        /**
+         * How a send ended. The other radio's own acknowledgement decides: with it the message is
+         * delivered even if the library gave up meanwhile, and without it inside [wait] the
+         * message is not confirmed even if the library was content.
+         */
+        suspend fun verdict(libraryFailure: SendResult.Failed?, proof: Deferred<Unit>, wait: Duration): SendResult = when {
+            proof.isCompleted -> SendResult.Delivered
+            libraryFailure != null -> libraryFailure
+            withTimeoutOrNull(wait) { proof.await() } != null -> SendResult.Delivered
+            else -> SendResult.Failed(SendFailureReason.NO_ACK, NOT_CONFIRMED)
+        }
 
         /**
          * The btc-offgrid message in [packet], or null when the packet is anything else. Only
