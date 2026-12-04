@@ -218,6 +218,8 @@ class ExitRunnerTest {
 
         assertEquals(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""), report)
         assertEquals(1, rpc.sentRawTransactions.size)
+        val lines = log.lines.value
+        assertTrue(lines.toString(), lines.any { it.endsWith("could not confirm whether the node took the transaction") })
     }
 
     @Test

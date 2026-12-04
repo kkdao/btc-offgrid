@@ -69,7 +69,7 @@ class ExitRunner(
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Failed ->
             when (decoded.error) {
-                RelayError.OUTCOME_UNKNOWN -> "the node's answer was lost or unreadable, sent or not is not known"
+                RelayError.OUTCOME_UNKNOWN -> "could not confirm whether the node took the transaction"
                 RelayError.TOO_MANY_REQUESTS -> "request turned down, too many requests"
                 else -> "not sent, ${decoded.error} ${decoded.detail}"
             }
