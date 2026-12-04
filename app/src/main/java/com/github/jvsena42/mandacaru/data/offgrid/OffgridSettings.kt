@@ -73,11 +73,11 @@ class OffgridSettings(
                 isSenderOnlyChosen = true
                 _senderOnly.value = false
             }
-        }
-        work.trySend {
-            // The other role goes off first: stopped half way, the phone is stored as neither, never both.
-            if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
-            preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, on)
+            store {
+                // The other role goes off first: stopped half way, the phone is stored as neither, never both.
+                if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
+                preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, on)
+            }
         }
     }
 
@@ -89,10 +89,10 @@ class OffgridSettings(
                 isExitModeChosen = true
                 _exitMode.value = false
             }
-        }
-        work.trySend {
-            if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
-            preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, on)
+            store {
+                if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
+                preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, on)
+            }
         }
     }
 
@@ -100,7 +100,15 @@ class OffgridSettings(
         synchronized(lock) {
             isExitIdChosen = true
             _exitId.value = id
+            store { preferences.setString(PreferenceKeys.OFFGRID_EXIT_ID, id?.toString().orEmpty()) }
         }
-        work.trySend { preferences.setString(PreferenceKeys.OFFGRID_EXIT_ID, id?.toString().orEmpty()) }
+    }
+
+    /**
+     * Queues a write. Always called while [lock] is held, together with the change in memory,
+     * so two callers on different threads are stored in the order their changes were made.
+     */
+    private fun store(write: suspend () -> Unit) {
+        work.trySend(write)
     }
 }

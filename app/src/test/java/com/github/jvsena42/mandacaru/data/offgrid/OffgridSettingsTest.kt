@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -164,6 +165,19 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `a slow write is not overtaken by the ones made after it`() = runTest {
+        val slowFirst = SlowFirstWritePreferences()
+        val settings = OffgridSettings(slowFirst, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setExitId(1)
+        settings.setExitId(2)
+        settings.setExitId(3)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf("1", "2", "3"), slowFirst.written)
+    }
+
+    @Test
     fun `a failed write does not stop the next one`() = runTest {
         val failing = FailingOncePreferences()
         val settings = OffgridSettings(failing, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
@@ -171,12 +185,29 @@ class OffgridSettingsTest {
         settings.setExitId(EXIT)
         settings.setExitMode(true)
 
+        assertEquals("the failing write was tried", 1, failing.failedWrites)
         assertEquals(true, failing.booleans[PreferenceKeys.OFFGRID_EXIT_MODE])
+    }
+
+    /** The first write takes a second; with one job per write the later ones would finish before it. */
+    private class SlowFirstWritePreferences : PreferencesDataSource {
+        val written = mutableListOf<String>()
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (written.isEmpty() && value == "1") delay(1_000)
+            written += value
+        }
+        override suspend fun getString(key: PreferenceKeys, defaultValue: String) = defaultValue
+        override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) = Unit
+        override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean) = defaultValue
     }
 
     private class FailingOncePreferences : PreferencesDataSource {
         val booleans = mutableMapOf<PreferenceKeys, Boolean>()
-        override suspend fun setString(key: PreferenceKeys, value: String): Unit = error("disk full")
+        var failedWrites = 0
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            failedWrites++
+            error("disk full")
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String) = defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
         override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean) = booleans[key] ?: defaultValue
