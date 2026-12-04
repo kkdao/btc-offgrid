@@ -200,6 +200,17 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `an answer that is already in counts when an earlier part of this try fails`() = runTest {
+        // The exit held the other parts from an earlier try and finishes on this first part.
+        link.onSend = { _, _ ->
+            link.receive(exit, sent())
+            SendResult.Failed(SendFailureReason.NO_ACK)
+        }
+
+        assertEquals(Report.ExitSaysSent, startSend().await())
+    }
+
+    @Test
     fun `an unacknowledged first part does not wait for an answer`() = runTest {
         link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NO_ACK) }
 

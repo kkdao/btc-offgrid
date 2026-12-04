@@ -6,6 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /**
  * The sender side of the radio link: cuts a signed transaction into parts, sends them to one
@@ -43,9 +44,9 @@ class OffgridSender(
         data object WrongAnswer : Report
 
         /**
-         * A part never got the exit radio's acknowledgement and no answer came. The exit can
-         * only have broadcast the transaction when this was the last part and a try of it
-         * [mayHaveArrived]: it left the phone and only its acknowledgement is missing.
+         * A part never got the exit radio's acknowledgement and no answer came. A try of it
+         * [mayHaveArrived] when it left the phone and only its acknowledgement is missing. From
+         * this try alone the exit can only have broadcast when that part was the last one.
          */
         data class PartNotDelivered(
             val index: Int,
@@ -54,6 +55,9 @@ class OffgridSender(
             val mayHaveArrived: Boolean = false,
         ) : Report {
             val isUncertain: Boolean get() = mayHaveArrived && index == count - 1
+
+            /** True when no part of this try can have got to the exit radio. */
+            val reachedNothing: Boolean get() = index == 0 && !mayHaveArrived
         }
 
         /** Every part was acknowledged but no answer came back in time. It may or may not have been sent. */
@@ -90,7 +94,12 @@ class OffgridSender(
                     onStep(Step.WaitingForExit)
                     withTimeoutOrNull(resultTimeoutMs) { answer.await() }
                 }
-                else -> null
+                // Parts left over from an earlier try can let the exit finish the transaction
+                // on a part of this one, so an answer that is already in counts.
+                else -> {
+                    yield()
+                    if (answer.isCompleted) answer.await() else null
+                }
             }
             answer.cancel()
             reply?.toReport(txid) ?: failure ?: Report.NoAnswer
