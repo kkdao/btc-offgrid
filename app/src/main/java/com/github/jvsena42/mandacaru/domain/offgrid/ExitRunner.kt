@@ -67,10 +67,10 @@ class ExitRunner(
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Failed ->
-            if (decoded.error == RelayError.OUTCOME_UNKNOWN) {
-                "the node's answer was lost or unreadable, sent or not is not known"
-            } else {
-                "not sent, ${decoded.error} ${decoded.detail}"
+            when (decoded.error) {
+                RelayError.OUTCOME_UNKNOWN -> "the node's answer was lost or unreadable, sent or not is not known"
+                RelayError.TOO_MANY_REQUESTS -> "request turned down, too many requests"
+                else -> "not sent, ${decoded.error} ${decoded.detail}"
             }
         else -> "unreadable"
     }

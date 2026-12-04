@@ -145,6 +145,7 @@ class ExitRunnerTest {
         runCurrent()
         val busy = exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS }
         assertEquals("every place is taken", ExitRunner.MAX_ANSWERS_IN_FLIGHT, busy)
+        assertTrue(log.lines.value.toString(), log.lines.value.any { it.endsWith("request turned down, too many requests") })
 
         exitRadio.receive(senderId, oneMessageTransaction(seed = 99))
         runCurrent()
