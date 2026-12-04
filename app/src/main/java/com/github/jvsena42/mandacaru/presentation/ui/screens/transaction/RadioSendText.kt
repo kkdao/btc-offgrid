@@ -44,7 +44,8 @@ private fun refusedText(report: Report.ExitRefused): String {
         RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
         RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
         RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
-        RelayError.WRONG_NETWORK -> "its node runs another bitcoin network than this phone's setting:"
+        // About that submission only: the exit or this phone may have changed network since.
+        RelayError.WRONG_NETWORK -> "its node was running another bitcoin network:"
         RelayError.UNKNOWN -> "no reason given."
     }
     // The answer names the transaction, not the press: it can be a late one to an earlier try,

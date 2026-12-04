@@ -42,7 +42,7 @@ class RadioSendTextTest {
 
         assertEquals(
             "The exit reports that a submission of this transaction was not sent: " +
-                "its node runs another bitcoin network than this phone's setting: signet",
+                "its node was running another bitcoin network: signet",
             text,
         )
     }
