@@ -34,6 +34,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -154,8 +155,10 @@ class FlorestaRpcImpl(
 
         val result = withContext(Dispatchers.IO) {
             val endpoint = node?.let { "http://127.0.0.1:${it.rpcPort}" } ?: getRpcHost()
-            // Read once: the header sent is the one checked.
-            val authorization = rpcAuthorization(if (node != null) node.cookieFile else rpcCookieFile())
+            // Read once: the header sent is the one checked. A cookie that is there but cannot
+            // be read stops the request on every route.
+            val authorization = runCatching { rpcAuthorization(if (node != null) node.cookieFile else rpcCookieFile()) }
+                .getOrElse { return@withContext Result.failure(it) }
             if (node != null && authorization == null) {
                 // A request to a named node goes out only with that node's cookie.
                 Result.failure(NodeNotReadyException("No usable cookie for the node"))
@@ -236,10 +239,16 @@ class FlorestaRpcImpl(
 
     /**
      * The node writes a fresh cookie on every start, so it is read per request. Null when the
-     * file is missing, cannot be read, or is not "user:password" with both parts.
+     * file is missing or is not "user:password" with both parts.
+     * @throws NodeNotReadyException when the file is there but cannot be read.
      */
     private fun rpcAuthorization(cookieFile: File?): String? {
-        val text = runCatching { cookieFile?.takeIf { it.isFile }?.readText() }.getOrNull() ?: return null
+        val file = cookieFile?.takeIf { it.isFile } ?: return null
+        val text = try {
+            file.readText()
+        } catch (e: IOException) {
+            throw NodeNotReadyException("Could not read the node's cookie", e)
+        }
         val (user, password) = text.trim().split(':', limit = 2)
             .takeIf { it.size == 2 && it.all(String::isNotEmpty) } ?: return null
         return Credentials.basic(user, password)

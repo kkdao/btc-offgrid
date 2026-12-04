@@ -19,7 +19,7 @@ import org.json.JSONObject
 class NodeRejectedException(message: String) : Exception(message)
 
 /** The node turned the request away before reading it, for example while it is still starting. */
-class NodeNotReadyException(message: String) : Exception(message)
+class NodeNotReadyException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 interface FlorestaRpc {
     /**

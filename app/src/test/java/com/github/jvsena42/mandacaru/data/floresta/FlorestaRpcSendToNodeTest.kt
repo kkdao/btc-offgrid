@@ -97,6 +97,11 @@ class FlorestaRpcSendToNodeTest {
         override fun isFile(): Boolean = ++looks == 1 && super.isFile()
     }
 
+    /** A cookie the node's folder lists but that cannot be opened. */
+    private class Unopenable(path: String) : File(path) {
+        override fun isFile(): Boolean = true
+    }
+
     @Test
     fun `the cookie checked is the cookie sent`() = runBlocking {
         val once = GoneAfterFirstLook(cookie("once", "__cookie__:abc").path)
@@ -109,13 +114,12 @@ class FlorestaRpcSendToNodeTest {
 
     @Test
     fun `nothing is posted to a node whose cookie is missing or unreadable`() = runBlocking {
-        val locked = cookie("locked", "__cookie__:abc").apply { setReadable(false) }
         val cookies = listOf(
             File(dir, "missing"),
             cookie("broken", "no-colon"),
             cookie("no-password", "__cookie__:"),
             cookie("no-user", ":abc"),
-            locked,
+            Unopenable(File(dir, "unopenable").path),
         )
         for (cookieFile in cookies) {
             val result = rpc.sendRawTransactionTo(node.copy(cookieFile = cookieFile), "deadbeef").first()
@@ -124,6 +128,29 @@ class FlorestaRpcSendToNodeTest {
         }
         assertTrue(atNode.isEmpty())
         assertTrue(atSettingsPort.isEmpty())
+    }
+
+    @Test
+    fun `the phone's own broadcast with a cookie that cannot be opened sends nothing`() = runBlocking {
+        val unopenable = Unopenable(File(dir, "unopenable").path)
+        val phone = FlorestaRpcImpl(Gson(), preferences) { unopenable }
+
+        val result = phone.sendRawTransaction("deadbeef").first()
+
+        assertTrue("got $result", result.exceptionOrNull() is NodeNotReadyException)
+        assertTrue(atSettingsPort.isEmpty())
+    }
+
+    @Test
+    fun `each request carries the cookie of that moment`() = runBlocking {
+        rpc.sendRawTransaction("deadbeef").first()
+        settingsCookie.writeText("settings:rotated")
+        rpc.sendRawTransaction("deadbeef").first()
+
+        assertEquals(
+            listOf(Credentials.basic("settings", "secret"), Credentials.basic("settings", "rotated")),
+            atSettingsPort.map { it.authorization },
+        )
     }
 
     @Test
