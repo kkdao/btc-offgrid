@@ -43,7 +43,12 @@ class ExitRunner(
                 try {
                     when (val result = link.send(message.from, reply)) {
                         SendResult.Delivered -> log.add("Exit: answer reached $from")
-                        is SendResult.Failed -> log.add("Exit: answer did not reach $from (${result.reason})")
+                        is SendResult.Failed ->
+                            if (result.mayHaveLeft) {
+                                log.add("Exit: answer to $from was not confirmed (${result.reason})")
+                            } else {
+                                log.add("Exit: answer did not reach $from (${result.reason})")
+                            }
                     }
                 } finally {
                     if (!answer.isFirst) extraAnswers.release()
