@@ -144,7 +144,7 @@ class RadioViewModel(
     }
 
     private fun resultText(result: PairingCodeResult): String = when (result) {
-        PairingCodeResult.SENT -> "sent, not confirmed until the radio reports it"
+        PairingCodeResult.SENT -> "sent"
         PairingCodeResult.NOT_SENT -> "not sent, the radio was not connected or its settings could not be read"
         PairingCodeResult.NOT_CONFIRMED -> "not confirmed by the radio"
     }

@@ -197,6 +197,7 @@ class RadioViewModelTest {
         val message = state.pairingMessage
         assertTrue(message, message.contains("$CODE") && message.contains("!a1b2c3d4"))
         assertTrue(message, message.contains("was sent") && message.contains("Keep the code"))
+        assertTrue(message, message.contains("\"custom fixed code\" and no red warning mean it no longer pairs with 123456"))
         assertFalse(message, message.contains("from now on") || message.contains("Done"))
     }
 
