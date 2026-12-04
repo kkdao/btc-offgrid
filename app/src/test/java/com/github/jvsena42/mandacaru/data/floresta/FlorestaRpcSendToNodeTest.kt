@@ -91,9 +91,33 @@ class FlorestaRpcSendToNodeTest {
         assertTrue(atNode.isEmpty())
     }
 
+    /** A cookie that is there when first looked at and gone after, as if the node restarted. */
+    private class GoneAfterFirstLook(path: String) : File(path) {
+        private var looks = 0
+        override fun isFile(): Boolean = ++looks == 1 && super.isFile()
+    }
+
+    @Test
+    fun `the cookie checked is the cookie sent`() = runBlocking {
+        val once = GoneAfterFirstLook(cookie("once", "__cookie__:abc").path)
+
+        val result = rpc.sendRawTransactionTo(node.copy(cookieFile = once), "deadbeef").first()
+
+        assertEquals("the-txid", result.getOrThrow().result)
+        assertEquals(Credentials.basic("__cookie__", "abc"), atNode.single().authorization)
+    }
+
     @Test
     fun `nothing is posted to a node whose cookie is missing or unreadable`() = runBlocking {
-        for (cookieFile in listOf(File(dir, "missing"), cookie("broken", "no-colon"))) {
+        val locked = cookie("locked", "__cookie__:abc").apply { setReadable(false) }
+        val cookies = listOf(
+            File(dir, "missing"),
+            cookie("broken", "no-colon"),
+            cookie("no-password", "__cookie__:"),
+            cookie("no-user", ":abc"),
+            locked,
+        )
+        for (cookieFile in cookies) {
             val result = rpc.sendRawTransactionTo(node.copy(cookieFile = cookieFile), "deadbeef").first()
 
             assertTrue("got $result", result.exceptionOrNull() is NodeNotReadyException)
@@ -106,7 +130,8 @@ class FlorestaRpcSendToNodeTest {
     fun `a broadcast is never redirected`() = runBlocking {
         val elsewhere = mutableListOf<Seen>()
         val target = server(elsewhere)
-        val redirecting = server(mutableListOf()) { exchange ->
+        val atOrigin = mutableListOf<Seen>()
+        val redirecting = server(atOrigin) { exchange ->
             exchange.responseHeaders.add("Location", "http://127.0.0.1:${target.address.port}/")
             reply(exchange, 307, "")
         }
@@ -114,6 +139,7 @@ class FlorestaRpcSendToNodeTest {
         val result = rpc.sendRawTransactionTo(node.copy(rpcPort = redirecting.address.port.toString()), "deadbeef").first()
 
         assertTrue("got $result", result.isFailure)
+        assertEquals("POST", atOrigin.single().method)
         assertTrue("the redirect was not followed", elsewhere.isEmpty())
     }
 }

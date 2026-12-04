@@ -154,12 +154,13 @@ class FlorestaRpcImpl(
 
         val result = withContext(Dispatchers.IO) {
             val endpoint = node?.let { "http://127.0.0.1:${it.rpcPort}" } ?: getRpcHost()
-            val cookie = if (node != null) node.cookieFile else rpcCookieFile()
-            if (node != null && rpcAuthorization(cookie) == null) {
+            // Read once: the header sent is the one checked.
+            val authorization = rpcAuthorization(if (node != null) node.cookieFile else rpcCookieFile())
+            if (node != null && authorization == null) {
                 // A request to a named node goes out only with that node's cookie.
                 Result.failure(NodeNotReadyException("No usable cookie for the node"))
             } else {
-                sendJsonRpcRequest(endpoint, method.method, params.toJsonArray(), cookie)
+                sendJsonRpcRequest(endpoint, method.method, params.toJsonArray(), authorization)
             }
         }
 
@@ -194,7 +195,7 @@ class FlorestaRpcImpl(
         endpoint: String,
         method: String,
         params: JSONArray,
-        cookie: File?,
+        authorization: String?,
     ): Result<JSONObject> = runCatching {
         val jsonRpcRequest = JSONObject().apply {
             put("jsonrpc", "2.0")
@@ -209,7 +210,7 @@ class FlorestaRpcImpl(
         val request = okhttp3.Request.Builder()
             .url(endpoint)
             .post(requestBody)
-            .apply { rpcAuthorization(cookie)?.let { header("Authorization", it) } }
+            .apply { authorization?.let { header("Authorization", it) } }
             .build()
 
         val caller = if (method == RpcMethods.SEND_RAW_TRANSACTION.method) broadcastClient else client
@@ -233,11 +234,14 @@ class FlorestaRpcImpl(
         Log.e(TAG, "RPC request error:", e)
     }
 
-    // The node writes a fresh cookie on every start, so it is read per request.
+    /**
+     * The node writes a fresh cookie on every start, so it is read per request. Null when the
+     * file is missing, cannot be read, or is not "user:password" with both parts.
+     */
     private fun rpcAuthorization(cookieFile: File?): String? {
-        val cookie = cookieFile?.takeIf { it.isFile } ?: return null
-        val (user, password) = cookie.readText().trim().split(':', limit = 2)
-            .takeIf { it.size == 2 } ?: return null
+        val text = runCatching { cookieFile?.takeIf { it.isFile }?.readText() }.getOrNull() ?: return null
+        val (user, password) = text.trim().split(':', limit = 2)
+            .takeIf { it.size == 2 && it.all(String::isNotEmpty) } ?: return null
         return Credentials.basic(user, password)
     }
 
