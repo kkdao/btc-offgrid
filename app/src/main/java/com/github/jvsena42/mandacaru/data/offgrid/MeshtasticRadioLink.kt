@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
@@ -201,11 +203,18 @@ class MeshtasticRadioLink(
             .build()
     }
 
-    private suspend fun close() {
+    /**
+     * Ends the current connection. The client is retired first, so no new send starts on it and
+     * a send still waiting ends as "the radio was lost". The listener stops last, so an answer
+     * that comes in until then is still handed on. Never cut short: half a close would leave a
+     * connected client that nothing holds.
+     */
+    private suspend fun close() = withContext(NonCancellable) {
+        val old = client
+        client = null
+        old?.let { runSuspendCatching { withTimeoutOrNull(CLOSE_TIMEOUT) { it.disconnect() } } }
         watcher?.cancelAndJoin()
         watcher = null
-        client?.let { old -> runSuspendCatching { old.disconnect() } }
-        client = null
         _ownRadio.value = null
         _nodes.value = emptyList()
     }
@@ -284,6 +293,7 @@ class MeshtasticRadioLink(
         private const val PUBLIC_KEY_BYTES = 32
         private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
+        private val CLOSE_TIMEOUT = 10.seconds
         private const val NOT_CONFIRMED = "The other radio did not confirm it; a relay radio may have passed it on"
 
         /** A relayed message and its acknowledgement can take a while on a slow radio setting. */
