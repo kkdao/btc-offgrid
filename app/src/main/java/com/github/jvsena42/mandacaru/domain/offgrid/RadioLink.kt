@@ -34,19 +34,39 @@ interface RadioLink {
     /** Sends one message to one radio and waits for that radio's acknowledgement. */
     suspend fun send(to: Long, bytes: ByteArray): SendResult
 
-    /** Asks the connected radio to pair over Bluetooth with [code] from now on. */
-    suspend fun setPairingCode(code: Int): PairingCodeResult
+    /**
+     * Asks the radio [radioId] to pair over Bluetooth with [code] from now on. Nothing is sent
+     * unless that radio is the one connected.
+     */
+    suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult
 }
 
 enum class PairingCodeResult {
-    /** The radio took the code; it restarts to use it. */
-    SET,
+    /**
+     * Sent, and the library reported no failure. That is not proof: it also reports success
+     * when the link drops right after the write. Only a later read of the radio's own settings
+     * ([OwnRadio.pairing]) shows the code was taken.
+     */
+    SENT,
 
-    /** No radio was connected, so nothing was asked. */
+    /** That radio was not the one connected, so nothing was asked. */
     NOT_SENT,
 
-    /** The radio did not confirm: it may pair with the old code or the new one. */
+    /** The radio did not confirm: it may pair with the old setting or the new code. */
     NOT_CONFIRMED,
+}
+
+/** How a radio pairs over Bluetooth, as it last reported. */
+enum class Pairing {
+    NOT_REPORTED,
+    NO_CODE,
+    DEFAULT_CODE,
+    OWN_CODE,
+    RANDOM_CODE,
+    ;
+
+    /** Anyone near can pair with it while its phone is not connected. */
+    val isEasy: Boolean get() = this == NO_CODE || this == DEFAULT_CODE
 }
 
 /** The code a Meshtastic radio with no screen pairs with until it is changed. */
@@ -68,8 +88,7 @@ sealed interface RadioState {
 
 data class FoundRadio(val name: String?, val address: String, val rssi: Int?)
 
-/** [easyPairing] is true when the radio pairs over Bluetooth with no code or with [DEFAULT_PAIRING_CODE]. */
-data class OwnRadio(val id: Long, val name: String, val region: String?, val easyPairing: Boolean = false)
+data class OwnRadio(val id: Long, val name: String, val region: String?, val pairing: Pairing = Pairing.NOT_REPORTED)
 
 /** [hasKey] is false until this radio has learned the other radio's public key. */
 data class RadioNode(val id: Long, val name: String, val hasKey: Boolean)

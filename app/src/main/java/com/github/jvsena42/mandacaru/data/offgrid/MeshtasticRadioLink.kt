@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -155,18 +156,14 @@ class MeshtasticRadioLink(
     }
 
     /**
-     * Sets a fixed pairing code on the connected radio. Bluetooth is kept on whatever the radio
-     * reported before, so the change cannot leave the radio unreachable.
+     * Sets a fixed pairing code on the connected radio, when it is [radioId]. Bluetooth is kept
+     * on whatever the radio reported before, so the change cannot leave the radio unreachable.
      */
-    override suspend fun setPairingCode(code: Int): PairingCodeResult {
-        val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
+    override suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult {
+        val current = client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
             ?: return PairingCodeResult.NOT_SENT
-        val result = runSuspendCatching {
-            current.admin.setBluetoothConfig {
-                newBuilder().enabled(true).mode(BluetoothConfig.PairingMode.FIXED_PIN).fixed_pin(code).build()
-            }
-        }.getOrNull()
-        return if (result is AdminResult.Success) PairingCodeResult.SET else PairingCodeResult.NOT_CONFIRMED
+        val result = runSuspendCatching { current.admin.setBluetoothConfig { withOwnCode(this, code) } }.getOrNull()
+        return if (result is AdminResult.Success) PairingCodeResult.SENT else PairingCodeResult.NOT_CONFIRMED
     }
 
     /**
@@ -282,7 +279,7 @@ class MeshtasticRadioLink(
         node ?: return null
         val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
         val bluetooth = config?.configs?.firstNotNullOfOrNull { it.bluetooth }
-        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name, easyPairing = isEasyPairing(bluetooth))
+        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name, pairing = pairingOf(bluetooth))
     }
 
     private fun toRadioNode(node: NodeInfo) = RadioNode(
@@ -322,12 +319,18 @@ class MeshtasticRadioLink(
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
 
-        /** Whether anyone near can pair with a radio set up like [bluetooth]: no code, or the default one. */
-        fun isEasyPairing(bluetooth: BluetoothConfig?): Boolean = when (bluetooth?.mode) {
-            BluetoothConfig.PairingMode.NO_PIN -> true
-            BluetoothConfig.PairingMode.FIXED_PIN -> bluetooth.fixed_pin == DEFAULT_PAIRING_CODE
-            else -> false
+        /** How a radio set up like [bluetooth] pairs; [Pairing.NOT_REPORTED] while it has not said. */
+        fun pairingOf(bluetooth: BluetoothConfig?): Pairing = when (bluetooth?.mode) {
+            null -> Pairing.NOT_REPORTED
+            BluetoothConfig.PairingMode.NO_PIN -> Pairing.NO_CODE
+            BluetoothConfig.PairingMode.RANDOM_PIN -> Pairing.RANDOM_CODE
+            BluetoothConfig.PairingMode.FIXED_PIN ->
+                if (bluetooth.fixed_pin == DEFAULT_PAIRING_CODE) Pairing.DEFAULT_CODE else Pairing.OWN_CODE
         }
+
+        /** [current] with Bluetooth on and [code] as its fixed pairing code; the rest kept. */
+        fun withOwnCode(current: BluetoothConfig, code: Int): BluetoothConfig =
+            current.newBuilder().enabled(true).mode(BluetoothConfig.PairingMode.FIXED_PIN).fixed_pin(code).build()
 
         /**
          * A failure the library reports for a message it had already taken. The radio going away

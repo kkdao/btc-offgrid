@@ -41,6 +41,7 @@ import androidx.core.content.ContextCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
@@ -161,7 +162,7 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             )
         }
         uiState.ownRadio?.let { OwnRadioDetails(it) }
-        if (uiState.ownRadio?.easyPairing == true) PairingCodePanel(uiState, onAction)
+        if (uiState.ownRadio?.pairing?.isEasy == true) PairingCodePanel(uiState, onAction)
         if (uiState.pairingMessage.isNotEmpty()) {
             TerminalHint(uiState.pairingMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_pairing_message"))
         }
@@ -218,7 +219,22 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 modifier = Modifier.testTag("radio_own_region"),
             )
         }
+        pairingText(own.pairing)?.let {
+            TerminalField(
+                label = stringResource(R.string.radio_field_pairing),
+                value = stringResource(it),
+                modifier = Modifier.testTag("radio_own_pairing"),
+            )
+        }
     }
+}
+
+/** The pairing line for a radio that is not easy to pair with; the easy ones get the warning instead. */
+private fun pairingText(pairing: Pairing): Int? = when (pairing) {
+    Pairing.OWN_CODE -> R.string.radio_pairing_own
+    Pairing.RANDOM_CODE -> R.string.radio_pairing_random
+    Pairing.NOT_REPORTED -> R.string.radio_pairing_not_reported
+    Pairing.NO_CODE, Pairing.DEFAULT_CODE -> null
 }
 
 /** The warning for a radio anyone near can pair with, and the steps to give it its own code. */

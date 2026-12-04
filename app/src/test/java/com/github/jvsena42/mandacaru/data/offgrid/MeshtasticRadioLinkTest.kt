@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
+import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -57,27 +58,53 @@ class MeshtasticRadioLinkTest {
         }.build()
     }.build()
 
-    private fun bluetooth(mode: BluetoothConfig.PairingMode, pin: Int) =
-        BluetoothConfig.Builder().enabled(true).mode(mode).fixed_pin(pin).build()
+    private fun bluetooth(mode: BluetoothConfig.PairingMode, pin: Int, enabled: Boolean = true) =
+        BluetoothConfig.Builder().enabled(enabled).mode(mode).fixed_pin(pin).build()
 
     @Test
     fun `a radio with no pairing code or the default one is easy to pair with`() {
-        assertTrue(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.NO_PIN, 0)))
-        assertTrue(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, DEFAULT_PAIRING_CODE)))
+        assertEquals(Pairing.NO_CODE, MeshtasticRadioLink.pairingOf(bluetooth(BluetoothConfig.PairingMode.NO_PIN, 0)))
+        assertEquals(
+            Pairing.DEFAULT_CODE,
+            MeshtasticRadioLink.pairingOf(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, DEFAULT_PAIRING_CODE)),
+        )
+        assertTrue(Pairing.NO_CODE.isEasy)
+        assertTrue(Pairing.DEFAULT_CODE.isEasy)
     }
 
     @Test
     fun `a radio with its own or a random pairing code is not easy to pair with`() {
-        assertFalse(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, 482_913)))
-        assertFalse(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.RANDOM_PIN, DEFAULT_PAIRING_CODE)))
-        assertFalse("not reported yet", MeshtasticRadioLink.isEasyPairing(null))
+        assertEquals(Pairing.OWN_CODE, MeshtasticRadioLink.pairingOf(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, 482_913)))
+        assertEquals(
+            Pairing.RANDOM_CODE,
+            MeshtasticRadioLink.pairingOf(bluetooth(BluetoothConfig.PairingMode.RANDOM_PIN, DEFAULT_PAIRING_CODE)),
+        )
+        assertFalse(Pairing.OWN_CODE.isEasy)
+        assertFalse(Pairing.RANDOM_CODE.isEasy)
+    }
+
+    @Test
+    fun `a radio that has not reported its Bluetooth setting is neither easy nor safe`() {
+        assertEquals(Pairing.NOT_REPORTED, MeshtasticRadioLink.pairingOf(null))
+        assertFalse(Pairing.NOT_REPORTED.isEasy)
+    }
+
+    @Test
+    fun `the new setting keeps Bluetooth on with exactly the code given`() {
+        val before = bluetooth(BluetoothConfig.PairingMode.NO_PIN, DEFAULT_PAIRING_CODE, enabled = false)
+
+        val after = MeshtasticRadioLink.withOwnCode(before, 482_913)
+
+        assertTrue(after.enabled)
+        assertEquals(BluetoothConfig.PairingMode.FIXED_PIN, after.mode)
+        assertEquals(482_913, after.fixed_pin)
     }
 
     @Test
     fun `a pairing code is not sent with no radio connected`() = runTest {
         val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
 
-        assertEquals(PairingCodeResult.NOT_SENT, link.setPairingCode(482_913))
+        assertEquals(PairingCodeResult.NOT_SENT, link.setPairingCode(0xA1B2C3D4L, 482_913))
     }
 
     @Test

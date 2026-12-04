@@ -247,7 +247,7 @@
     <string name="radio_connect">connect &gt;</string>
     <string name="radio_unnamed">Radio with no name</string>
     <string name="radio_found_signal">%1$s, signal %2$d dBm</string>
-    <string name="radio_pin_note">When Android asks for a pairing code, type the code on the radio\'s screen. A radio with no screen uses 123456.</string>
+    <string name="radio_pin_note">When Android asks for a pairing code, type the code on the radio\'s screen, or the code you set for it here. A radio with no screen starts with 123456.</string>
     <string name="radio_state_disconnected">Not connected</string>
     <string name="radio_state_connecting">Connecting…</string>
     <string name="radio_state_connected">Connected</string>
@@ -255,6 +255,10 @@
     <string name="radio_field_name">name</string>
     <string name="radio_field_region">region</string>
     <string name="radio_region_unset">Region not set. Set it in the Meshtastic app first, or the radio will not transmit.</string>
+    <string name="radio_field_pairing">pairing</string>
+    <string name="radio_pairing_own">own code</string>
+    <string name="radio_pairing_random">a new code on the radio\'s screen each time</string>
+    <string name="radio_pairing_not_reported">not reported yet</string>
     <string name="radio_pairing_easy">This radio pairs over Bluetooth with no code or with 123456, so anyone near it can connect to it while this phone is not connected.</string>
     <string name="radio_pairing_new">set a new pairing code</string>
     <string name="radio_pairing_offer">New pairing code: %1$s. Write it down first: pairing any phone with this radio again needs it.</string>

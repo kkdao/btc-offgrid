@@ -30,8 +30,8 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     val connectedTo = mutableListOf<FoundRadio>()
     val sent = mutableListOf<Pair<Long, ByteArray>>()
     var onSend: suspend (to: Long, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
-    val pairingCodes = mutableListOf<Int>()
-    var onSetPairingCode: suspend (code: Int) -> PairingCodeResult = { PairingCodeResult.SET }
+    val pairingCodes = mutableListOf<Pair<Long, Int>>()
+    var onSetPairingCode: suspend (code: Int) -> PairingCodeResult = { PairingCodeResult.SENT }
 
     suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true) {
         messages.emit(RadioMessage(from, bytes, encrypted))
@@ -53,8 +53,8 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
         return onSend(to, bytes)
     }
 
-    override suspend fun setPairingCode(code: Int): PairingCodeResult {
-        pairingCodes.add(code)
+    override suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult {
+        pairingCodes.add(radioId to code)
         return onSetPairingCode(code)
     }
 }

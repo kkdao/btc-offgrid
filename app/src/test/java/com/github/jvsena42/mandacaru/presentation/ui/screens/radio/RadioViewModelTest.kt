@@ -2,6 +2,8 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -36,6 +38,10 @@ class RadioViewModelTest {
     private lateinit var log: RadioLog
     private lateinit var viewModel: RadioViewModel
 
+    /** The codes the view model is handed, in turn; a second one would show a code made again. */
+    private val codes = listOf(CODE, 111_111)
+    private var codesMade = 0
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -43,7 +49,8 @@ class RadioViewModelTest {
         link.state.value = RadioState.Disconnected
         settings = OffgridSettings(MapPreferences(), scope)
         log = RadioLog()
-        viewModel = RadioViewModel(link, settings, log, newPairingCode = { CODE })
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE)
+        viewModel = RadioViewModel(link, settings, log, newPairingCode = { codes[codesMade++] })
         // The screen state is only kept up to date while something reads it.
         scope.launch { viewModel.uiState.collect {} }
         idle()
@@ -161,8 +168,14 @@ class RadioViewModelTest {
         assertTrue(state.scanMessage.contains("Bluetooth permission"))
     }
 
+    private fun offerAndConfirm() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        viewModel.onAction(RadioAction.OnConfirmPairingCode)
+        idle()
+    }
+
     @Test
-    fun `a new pairing code is shown first and set only once confirmed`() {
+    fun `a new pairing code is shown first and the shown one is set once confirmed`() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         idle()
 
@@ -172,17 +185,43 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnConfirmPairingCode)
         idle()
 
-        assertEquals(listOf(CODE), link.pairingCodes)
+        assertEquals(listOf(RADIO to CODE), link.pairingCodes)
+        assertEquals("one code made, not another at confirm", 1, codesMade)
         assertNull(state.pairingCodeOffer)
-        assertEquals(RadioViewModel.pairingMessage(PairingCodeResult.SET, CODE), state.pairingMessage)
-        assertTrue(state.pairingMessage.contains("$CODE"))
+    }
+
+    @Test
+    fun `a sent code is called sent, never set`() {
+        offerAndConfirm()
+
+        val message = state.pairingMessage
+        assertTrue(message, message.contains("$CODE") && message.contains("!a1b2c3d4"))
+        assertTrue(message, message.contains("was sent") && message.contains("Keep the code"))
+        assertFalse(message, message.contains("from now on") || message.contains("Done"))
+    }
+
+    @Test
+    fun `an unconfirmed pairing code says either setting may be in use`() {
+        link.onSetPairingCode = { PairingCodeResult.NOT_CONFIRMED }
+        offerAndConfirm()
+
+        val message = state.pairingMessage
+        assertTrue(message, message.contains("$CODE") && message.contains("did not confirm"))
+        assertTrue(message, message.contains("Keep the code") && message.contains("earlier setting"))
+    }
+
+    @Test
+    fun `a failed pairing code call counts as not confirmed`() {
+        link.onSetPairingCode = { error("the radio went away") }
+        offerAndConfirm()
+
+        assertTrue(state.pairingMessage, state.pairingMessage.contains("did not confirm"))
+        assertFalse(state.isSettingPairingCode)
     }
 
     @Test
     fun `the pairing code never goes to the log`() {
-        viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode)
-        idle()
+        offerAndConfirm()
 
         assertTrue(state.logLines.any { it.contains("pairing code") })
         assertTrue(state.logLines.none { it.contains("$CODE") })
@@ -200,46 +239,69 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a code offered for one radio is never set on another`() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        link.ownRadio.value = OwnRadio(OTHER_RADIO, "Other radio", "JP", Pairing.DEFAULT_CODE)
+        idle()
+
+        assertNull("the offer is not shown beside the other radio", state.pairingCodeOffer)
+
+        viewModel.onAction(RadioAction.OnConfirmPairingCode)
+        idle()
+
+        assertEquals("asked only for the radio it was offered for", listOf(RADIO to CODE), link.pairingCodes)
+    }
+
+    @Test
+    fun `connecting to a radio drops a code not yet set`() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:03", -60)))
+        viewModel.onAction(RadioAction.OnConfirmPairingCode)
+        idle()
+
+        assertTrue(link.pairingCodes.isEmpty())
+        assertNull(state.pairingCodeOffer)
+    }
+
+    @Test
+    fun `disconnecting drops a code not yet set`() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        viewModel.onAction(RadioAction.OnClickDisconnect)
+        viewModel.onAction(RadioAction.OnConfirmPairingCode)
+        idle()
+
+        assertTrue(link.pairingCodes.isEmpty())
+    }
+
+    @Test
+    fun `no code is offered with no radio connected`() {
+        link.ownRadio.value = null
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        idle()
+
+        assertNull(state.pairingCodeOffer)
+        assertEquals(0, codesMade)
+    }
+
+    @Test
     fun `a second tap while the code is being set sends it once`() {
         val answer = CompletableDeferred<PairingCodeResult>()
         link.onSetPairingCode = { answer.await() }
-        viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode)
-        idle()
+        offerAndConfirm()
         assertTrue(state.isSettingPairingCode)
 
         viewModel.onAction(RadioAction.OnConfirmPairingCode)
-        answer.complete(PairingCodeResult.SET)
+        answer.complete(PairingCodeResult.SENT)
         idle()
 
-        assertEquals(listOf(CODE), link.pairingCodes)
-        assertFalse(state.isSettingPairingCode)
-    }
-
-    @Test
-    fun `an unconfirmed pairing code keeps the code on screen`() {
-        link.onSetPairingCode = { PairingCodeResult.NOT_CONFIRMED }
-        viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode)
-        idle()
-
-        assertEquals(RadioViewModel.pairingMessage(PairingCodeResult.NOT_CONFIRMED, CODE), state.pairingMessage)
-        assertTrue(state.pairingMessage.contains("$CODE"))
-    }
-
-    @Test
-    fun `a failed pairing code call counts as not confirmed`() {
-        link.onSetPairingCode = { error("the radio went away") }
-        viewModel.onAction(RadioAction.OnClickNewPairingCode)
-        viewModel.onAction(RadioAction.OnConfirmPairingCode)
-        idle()
-
-        assertEquals(RadioViewModel.pairingMessage(PairingCodeResult.NOT_CONFIRMED, CODE), state.pairingMessage)
+        assertEquals(listOf(RADIO to CODE), link.pairingCodes)
         assertFalse(state.isSettingPairingCode)
     }
 
     private companion object {
         const val EXIT = 0x0000_00E1L
         const val CODE = 482_913
+        const val RADIO = 0xA1B2C3D4L
+        const val OTHER_RADIO = 0x0BADF00DL
     }
 }
