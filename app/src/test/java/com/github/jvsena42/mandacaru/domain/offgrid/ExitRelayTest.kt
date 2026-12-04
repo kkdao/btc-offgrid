@@ -403,6 +403,27 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `a refusal is kept for the whole hour, for its own sender only`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(NodeRejectedException("bad-txns-inputs-missingorspent"))
+        deliver(alice, rawTx)
+
+        now = ExitRelay.KEEP_ANSWER_MS - 1
+        assertNull("another radio asking", relay.onMessage(STRANGERS, askFor(rawTx)))
+        assertFailed(RelayError.REJECTED_BY_NODE, relay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode))
+    }
+
+    @Test
+    fun `an ask hears the newest answer`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
+        deliver(alice, rawTx)
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+        now = ExitRelay.WINDOW_MS
+        deliver(alice, rawTx)
+
+        assertSent(rawTx, relay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode))
+    }
+
+    @Test
     fun `a first part arriving again does not erase the kept answer`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
