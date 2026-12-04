@@ -6,7 +6,8 @@ import kotlinx.coroutines.sync.Semaphore
 
 /**
  * Runs an exit: feeds every message the radio receives to [ExitRelay], one at a time, and
- * sends each answer back to the radio it came from.
+ * sends each answer back to the radio it came from. A message that was not encrypted to this
+ * radio's own key is dropped: without that, the radio id it claims to come from proves nothing.
  *
  * Answers are sent on the side so a sender that never acknowledges cannot hold up the next
  * transaction, and only [MAX_ANSWERS_IN_FLIGHT] at once so strangers cannot queue up work.
@@ -21,6 +22,10 @@ class ExitRunner(
         val answers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
         link.incoming.collect { message ->
             val from = radioIdText(message.from)
+            if (!message.encrypted) {
+                log.add("Exit: ignored a message under $from, it was not encrypted to this radio")
+                return@collect
+            }
             log.add(describe(message, from))
             val reply = relay.onMessage(message.from, message.bytes) ?: return@collect
             log.add("Exit: answer for $from: ${describe(reply)}")
@@ -41,13 +46,11 @@ class ExitRunner(
         }
     }
 
-    private fun describe(message: RadioMessage, from: String): String {
-        val lock = if (message.encrypted) "" else ", not encrypted to this radio"
-        return when (val decoded = OffgridCodec.decode(message.bytes)) {
-            is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from$lock"
-            else -> "Exit: ignored ${message.bytes.size} bytes from $from$lock"
+    private fun describe(message: RadioMessage, from: String): String =
+        when (val decoded = OffgridCodec.decode(message.bytes)) {
+            is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from"
+            else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
-    }
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {

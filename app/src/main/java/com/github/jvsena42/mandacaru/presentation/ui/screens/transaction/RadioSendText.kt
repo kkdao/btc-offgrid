@@ -16,6 +16,7 @@ fun radioStepText(step: Step): String = when (step) {
     is Step.PartFailed -> "Part ${step.index + 1} of ${step.count} was not confirmed (${step.failure.reason})"
     Step.WaitingForExit -> "Waiting for the exit's answer"
     Step.AskingAgain -> "No answer yet, asking the exit again"
+    Step.IgnoredUnencrypted -> "Ignored a message under the exit's radio id: it was not encrypted to this radio"
 }
 
 /** How a radio send ended. "Sent" is only ever worded as what the exit says. */

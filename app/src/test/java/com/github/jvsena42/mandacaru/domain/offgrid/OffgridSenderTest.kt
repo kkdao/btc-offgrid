@@ -160,6 +160,22 @@ class OffgridSenderTest {
     // --- the exit's answer ---
 
     @Test
+    fun `an answer under the exit's id that was not encrypted to this radio is not believed`() = runTest {
+        val steps = mutableListOf<Step>()
+        val report = startSend(steps)
+
+        link.receive(exit, sent(), encrypted = false)
+        link.receive(exit, sent(), encrypted = false)
+        runCurrent()
+
+        assertFalse(report.isCompleted)
+        assertEquals("said once", 1, steps.count { it == Step.IgnoredUnencrypted })
+
+        link.receive(exit, sent())
+        assertEquals(Report.ExitSaysSent, report.await())
+    }
+
+    @Test
     fun `the exit's answer with the phone's own txid is reported as sent`() = runTest {
         val report = startSend()
 

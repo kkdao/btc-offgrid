@@ -12,8 +12,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * exit one at a time, and waits for that exit's answer.
  *
  * The answer comes over the radio, so it is untrusted. "The exit says it sent it" is reported
- * only when the answer comes from the exit the transaction went to, names this transaction's
- * session id, and carries the transaction id this phone computed itself.
+ * only when the answer was encrypted to this radio's own key, comes from the exit the
+ * transaction went to, names this transaction's session id, and carries the transaction id
+ * this phone computed itself. A radio id alone proves nothing: anyone can write one.
  */
 class OffgridSender(
     private val link: RadioLink,
@@ -26,6 +27,9 @@ class OffgridSender(
         data class PartFailed(val index: Int, val count: Int, val failure: SendResult.Failed) : Step
         data object WaitingForExit : Step
         data object AskingAgain : Step
+
+        /** A message under the exit's radio id was dropped: it was not encrypted to this radio's key. */
+        data object IgnoredUnencrypted : Step
     }
 
     sealed interface Report {
@@ -60,8 +64,15 @@ class OffgridSender(
         val sessionId = parts.first().sessionId
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.
+            var toldIgnored = false
             val answer = async(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.mapNotNull { answerIn(it, exit, sessionId) }.first()
+                link.incoming.mapNotNull { message ->
+                    if (message.from == exit && !message.encrypted && !toldIgnored) {
+                        toldIgnored = true
+                        onStep(Step.IgnoredUnencrypted)
+                    }
+                    answerIn(message, exit, sessionId)
+                }.first()
             }
             val failure = deliverAll(exit, parts, onStep)
             val reply = when {
@@ -89,7 +100,7 @@ class OffgridSender(
 
     /** The exit's answer for this transaction, or null for anything else heard on the radio. */
     private fun answerIn(message: RadioMessage, exit: Long, sessionId: Int): OffgridMessage? {
-        if (message.from != exit) return null
+        if (message.from != exit || !message.encrypted) return null
         val decoded = OffgridCodec.decode(message.bytes) ?: return null
         val isAnswer = decoded is OffgridMessage.Sent || decoded is OffgridMessage.Failed
         return decoded.takeIf { isAnswer && it.sessionId == sessionId }

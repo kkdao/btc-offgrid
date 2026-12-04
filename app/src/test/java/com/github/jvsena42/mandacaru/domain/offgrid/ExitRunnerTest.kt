@@ -89,6 +89,20 @@ class ExitRunnerTest {
     }
 
     @Test
+    fun `a transaction that was not encrypted to the exit's radio reaches no node`() = runTest {
+        startExit()
+
+        for (part in TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES)) {
+            exitRadio.receive(senderId, OffgridCodec.encode(part), encrypted = false)
+        }
+        runCurrent()
+
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        assertTrue(exitRadio.sent.isEmpty())
+        assertTrue(log.lines.value.last().endsWith("it was not encrypted to this radio"))
+    }
+
+    @Test
     fun `junk from a stranger gets no answer and reaches no node`() = runTest {
         startExit()
 
