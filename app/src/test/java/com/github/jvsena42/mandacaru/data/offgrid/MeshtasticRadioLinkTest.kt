@@ -115,6 +115,20 @@ class MeshtasticRadioLinkTest {
 
     // --- which acknowledgement counts as delivered ---
 
+    @Test
+    fun `an acknowledgement whose proof the radio found wrong is not delivery`() {
+        val invalid = report(ackProof = MeshPacket.AckProofStatus.ACK_PROOF_INVALID)
+
+        assertFalse(MeshtasticRadioLink.isDeliveryProof(invalid, messageId, target))
+    }
+
+    @Test
+    fun `an acknowledgement with a valid proof, or one the radio could not check, is delivery`() {
+        for (proof in MeshPacket.AckProofStatus.entries - MeshPacket.AckProofStatus.ACK_PROOF_INVALID) {
+            assertTrue("$proof", MeshtasticRadioLink.isDeliveryProof(report(ackProof = proof), messageId, target))
+        }
+    }
+
     private val messageId = MessageId(4242)
     private val target = NodeId(other)
 
@@ -123,13 +137,14 @@ class MeshtasticRadioLinkTest {
         from: Int = other,
         error: Routing.Error = Routing.Error.NONE,
         fromLocalRadio: Boolean = false,
+        ackProof: MeshPacket.AckProofStatus = MeshPacket.AckProofStatus.ACK_PROOF_ABSENT,
     ) = MeshEvent.RoutingReport(
         requestId = id,
         from = NodeId(from),
         error = error,
         fromLocalRadio = fromLocalRadio,
         relayNode = null,
-        ackProof = MeshPacket.AckProofStatus.ACK_PROOF_ABSENT,
+        ackProof = ackProof,
     )
 
     @Test

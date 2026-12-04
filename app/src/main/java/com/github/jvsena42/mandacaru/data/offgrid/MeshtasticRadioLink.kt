@@ -336,11 +336,12 @@ class MeshtasticRadioLink(
 
         /**
          * Whether [report] shows that the radio [target] itself got the message [id]. An
-         * acknowledgement our own radio made up after overhearing a relay, or one from any
-         * third radio, is not that.
+         * acknowledgement our own radio made up after overhearing a relay, one from any third
+         * radio, or one whose proof the radio checked and found wrong, is not that.
          */
         fun isDeliveryProof(report: MeshEvent.RoutingReport, id: MessageId, target: NodeId): Boolean =
-            report.requestId == id && report.isAck && report.from == target
+            report.requestId == id && report.isAck && report.from == target &&
+                report.ackProof != MeshPacket.AckProofStatus.ACK_PROOF_INVALID
 
         /**
          * The btc-offgrid message in [packet], or null when the packet is anything else. Only
