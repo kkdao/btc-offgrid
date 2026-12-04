@@ -134,11 +134,12 @@ class RadioViewModel(
 
     /**
      * Offers a code for the radio connected now; a connect, disconnect or cancel drops it. An
-     * offer still open, or a code being set, is never replaced.
+     * offer shown beside that radio, or a code being set, is never replaced; an offer left from
+     * another radio is.
      */
     private fun offerPairingCode() {
         val radioId = link.ownRadio.value?.id ?: return
-        if (local.value.pairingOffer != null || local.value.isSettingPairingCode) return
+        if (local.value.pairingOffer?.radioId == radioId || local.value.isSettingPairingCode) return
         local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode(), it.connectedAddress), pairingResult = null) }
     }
 

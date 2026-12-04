@@ -376,6 +376,21 @@ class RadioViewModelTest {
         assertEquals("", state.pairingMessage)
     }
 
+    @Test
+    fun `an offer left from another radio does not block one for the radio connected now`() {
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        link.ownRadio.value = OwnRadio(OTHER_RADIO, "Other radio", "JP", Pairing.DEFAULT_CODE)
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        idle()
+
+        assertEquals(111_111, state.pairingCodeOffer)
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(OTHER_RADIO, 111_111))
+        idle()
+        assertEquals(listOf(OTHER_RADIO to 111_111), link.pairingCodes)
+    }
+
     private companion object {
         const val EXIT = 0x0000_00E1L
         const val CODE = 482_913
