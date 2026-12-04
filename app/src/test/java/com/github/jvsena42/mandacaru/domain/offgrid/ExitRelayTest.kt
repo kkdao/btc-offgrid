@@ -10,6 +10,7 @@ import com.github.jvsena42.mandacaru.domain.scan.TransactionDecodeException
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -295,7 +296,7 @@ class ExitRelayTest {
     }
 
     @Test
-    fun `an answer other than sent is not repeated after the sender's window`() = runTest {
+    fun `a new try from the first part hands a refused transaction to the node again`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
         assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
         rpc.sendRawTransactionResult = nodeAnswers(TXID)
@@ -305,6 +306,73 @@ class ExitRelayTest {
 
         assertSent(rawTx, later)
         assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `sent is kept far longer than other answers`() = runTest {
+        deliver(alice, rawTx)
+
+        now = ExitRelay.KEEP_SENT_MS - 1
+        assertSent(rawTx, deliver(alice, rawTx))
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a lost answer is still there when the sender asks again`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+
+        // The sender asks with the last part alone, a full wait after its last part.
+        now = OffgridSender.RESULT_TIMEOUT_MS + 5_000L
+        val again = relay.onMessage(alice, OffgridCodec.encode(partsOf(rawTx).last()))?.let(OffgridCodec::decode)
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, again)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a one part transaction is not handed to the node again when the sender asks`() = runTest {
+        val small = transaction(seed = 5, size = 100)
+        assertEquals(1, partsOf(small).size)
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        deliver(alice, small)
+
+        now = OffgridSender.RESULT_TIMEOUT_MS + 5_000L
+        val again = deliver(alice, small)
+
+        assertEquals(RelayError.OUTCOME_UNKNOWN, (again as? OffgridMessage.Failed)?.error)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a kept answer counts from when the transaction was taken, not from the node's answer`() = runTest {
+        val small = transaction(seed = 5, size = 100)
+        val slowRelay = ExitRelay(decoder, SlowNode(rpc, delayMs = 20_000L) { now += it }) { now }
+        rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
+        slowRelay.onMessage(alice, OffgridCodec.encode(partsOf(small).single()))
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+
+        now = ExitRelay.KEEP_ANSWER_MS
+        val later = slowRelay.onMessage(alice, OffgridCodec.encode(partsOf(small).single()))?.let(OffgridCodec::decode)
+
+        assertTrue("expected Sent, got $later", later is OffgridMessage.Sent)
+        assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a crowd of new radio ids does not push out a kept answer`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+        repeat(ExitRelay.MAX_TRACKED_SENDERS + 1) { deliver(CROWD + it, transaction(seed = 100 + it)) }
+        val sentBefore = rpc.sentRawTransactions.size
+
+        // Past the crowd's own limits, inside the time the answer is kept.
+        now = ExitRelay.WINDOW_MS + 1_000L
+        val again = relay.onMessage(alice, OffgridCodec.encode(partsOf(rawTx).last()))?.let(OffgridCodec::decode)
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, again)
+        assertEquals(sentBefore, rpc.sentRawTransactions.size)
     }
 
     @Test
@@ -397,6 +465,18 @@ class ExitRelayTest {
         rpc.sendRawTransactionResult = nodeAnswers("cd".repeat(OffgridCodec.TXID_BYTES))
 
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+    }
+
+    /** A node whose every broadcast takes [delayMs] on the test clock. */
+    private class SlowNode(
+        private val node: FakeFlorestaRpc,
+        private val delayMs: Long,
+        private val advance: (Long) -> Unit,
+    ) : FakeFlorestaRpc() {
+        override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow {
+            advance(delayMs)
+            emit(node.sendRawTransaction(txHex).first())
+        }
     }
 
     private class FakeDecoder : TransactionDecoder {

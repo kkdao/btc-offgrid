@@ -25,18 +25,19 @@ class ExitRelay(
     private val rpc: FlorestaRpc,
     private val nowMs: () -> Long,
 ) {
-    /** What is remembered to answer a sender; never what limits it, so losing it frees nobody. */
+    /**
+     * How often a sender was answered without anything going to the node. Never what limits
+     * it, so losing this record frees nobody.
+     */
     private class SenderState {
         var toldBusy = false
-        var answeredSessionId: Int? = null
-        var lastAnswer: ByteArray? = null
-
-        /** Null once the answer was "sent": that one is repeated for as long as it is kept. */
-        var answerExpiresMs: Long? = null
         val repeatsMs = ArrayDeque<Long>()
     }
 
     private class Attempt(val atMs: Long, val sender: Long)
+
+    /** The answer to a transaction the exit took, kept apart from [senders] so no crowd pushes it out. */
+    private class Kept(val sender: Long, val sessionId: Int, val bytes: ByteArray, val isSent: Boolean, val expiresMs: Long)
 
     private val reassembler = TxReassembler(nowMs)
 
@@ -48,6 +49,9 @@ class ExitRelay(
 
     /** When the exit last answered without handing anything to the node, all senders together. */
     private val extraAnswersMs = ArrayDeque<Long>()
+
+    /** At most one per transaction taken, so bounded by [MAX_ATTEMPTS_PER_WINDOW] and [KEEP_SENT_MS]. */
+    private val kept = ArrayDeque<Kept>()
 
     /**
      * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
@@ -64,42 +68,53 @@ class ExitRelay(
     /** As [onMessage], and says which kind of answer it is. */
     suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
         val part = OffgridCodec.decode(bytes) as? OffgridMessage.TxPart ?: return null
-        senders[sender]?.takeIf { it.isRepeatOf(part) }?.let { state -> return repeatedAnswer(state)?.let { Answer(it, false) } }
+        keptAnswerTo(sender, part)?.let { return repeatedAnswer(stateFor(sender), it)?.let { bytes -> Answer(bytes, false) } }
         val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
         val state = stateFor(sender)
         if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)?.let { Answer(it, false) }
-        noteAttempt(sender, state)
-        val answer = broadcast(complete)
-        remember(state, complete.sessionId, answer)
-        return Answer(OffgridCodec.encode(answer), true)
+        val takenMs = nowMs()
+        noteAttempt(sender, state, takenMs)
+        val answer = OffgridCodec.encode(broadcast(complete))
+        keep(sender, complete.sessionId, answer, takenMs)
+        return Answer(answer, true)
     }
 
     /**
-     * The answer is kept so a sender asking again hears it, not a "too many requests" that
-     * would read as a refusal. Any answer but "sent" only for the sender's own window: after
-     * it the transaction is handed to the node again, which is how sending again helps.
+     * The kept answer when [part] asks for it again: the sender, after no answer came, sends
+     * the last part once more. A try that starts again from the first part wants the node
+     * asked again, so a kept answer other than "sent" is dropped for it.
      */
-    private fun remember(state: SenderState, sessionId: Int, answer: OffgridMessage) {
-        state.answeredSessionId = sessionId
-        state.lastAnswer = OffgridCodec.encode(answer)
-        state.answerExpiresMs = if (answer is OffgridMessage.Sent) null else nowMs() + WINDOW_MS
+    private fun keptAnswerTo(sender: Long, part: OffgridMessage.TxPart): Kept? {
+        val now = nowMs()
+        kept.removeAll { now >= it.expiresMs }
+        val answer = kept.lastOrNull { it.sender == sender && it.sessionId == part.sessionId } ?: return null
+        if (part.index == part.count - 1) return answer
+        if (part.index == 0 && !answer.isSent) kept.remove(answer)
+        return null
     }
 
-    private fun SenderState.isRepeatOf(part: OffgridMessage.TxPart): Boolean =
-        part.sessionId == answeredSessionId && part.index == part.count - 1 &&
-            answerExpiresMs.let { it == null || nowMs() < it }
+    /**
+     * Kept from the moment the transaction was taken, the same moment the sender's limit counts
+     * from. Any answer but "sent" until the sender has asked again; after that the transaction
+     * goes to the node again, which is how sending again helps.
+     */
+    private fun keep(sender: Long, sessionId: Int, answer: ByteArray, takenMs: Long) {
+        val isSent = OffgridCodec.decode(answer) is OffgridMessage.Sent
+        val expiresMs = takenMs + if (isSent) KEEP_SENT_MS else KEEP_ANSWER_MS
+        kept.addLast(Kept(sender, sessionId, answer, isSent, expiresMs))
+    }
 
     /**
-     * The last part of a transaction this exit already sent arrives again when the answer
+     * The last part of a transaction this exit already answered arrives again when the answer
      * was lost on the way back: repeat the answer, do not broadcast twice. Only a few times
      * a window, so the exit cannot be made to transmit without end.
      */
-    private fun repeatedAnswer(state: SenderState): ByteArray? {
+    private fun repeatedAnswer(state: SenderState, answer: Kept): ByteArray? {
         val now = nowMs()
         while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
         if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
         state.repeatsMs.addLast(now)
-        return state.lastAnswer
+        return answer.bytes
     }
 
     private fun stateFor(sender: Long): SenderState =
@@ -117,9 +132,9 @@ class ExitRelay(
         return senderIsFree && recentAttempts.size < MAX_ATTEMPTS_PER_WINDOW
     }
 
-    private fun noteAttempt(sender: Long, state: SenderState) {
+    private fun noteAttempt(sender: Long, state: SenderState, takenMs: Long) {
         state.toldBusy = false
-        recentAttempts.addLast(Attempt(nowMs(), sender))
+        recentAttempts.addLast(Attempt(takenMs, sender))
     }
 
     /**
@@ -198,7 +213,16 @@ class ExitRelay(
         const val MAX_ATTEMPTS_PER_WINDOW = 10
         const val MAX_TRACKED_SENDERS = 64
 
-        /** How often a window the answer to an already sent transaction is repeated to its sender. */
+        /**
+         * How long an answer other than "sent" is kept: past the moment the sender asks again
+         * ([OffgridSender.RESULT_TIMEOUT_MS] after its last part), with a window to spare.
+         */
+        const val KEEP_ANSWER_MS = OffgridSender.RESULT_TIMEOUT_MS + WINDOW_MS
+
+        /** How long "sent" is kept, so the same transaction sent again is not broadcast twice. */
+        const val KEEP_SENT_MS = 60 * 60 * 1000L
+
+        /** How often a window a kept answer is repeated to its sender. */
         const val MAX_REPEATED_ANSWERS_PER_WINDOW = 3
 
         /** "Too many requests" and repeated answers together, for all senders, per window. */
