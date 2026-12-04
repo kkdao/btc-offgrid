@@ -99,10 +99,12 @@ class FlorestaDaemonImpl(
             daemon = Florestad.fromConfig(config)
             // Published before the blocking start so requests authenticate as soon as the
             // node has written its cookie, not only once start() returns.
-            publishRunning(effectiveDataDir, torRoute, RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE)))
+            publishForRequests(effectiveDataDir, torRoute)
             daemon?.start()
             Log.i(TAG, "start: Floresta running (snapshotSource=$snapshotSource)")
             isRunning = true
+            // Only a started node gets broadcasts: after a failed start another may own its port.
+            runningNode = RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE))
         }.onFailure { e ->
             Log.e(TAG, "start error: ", e)
             // runningDataDir stays: a start can fail after the node's RPC server is already
@@ -112,10 +114,9 @@ class FlorestaDaemonImpl(
         }
     }
 
-    private fun publishRunning(dataDir: String, torRoute: TorRoute?, node: RunningNode) {
+    private fun publishForRequests(dataDir: String, torRoute: TorRoute?) {
         runningDataDir = dataDir
         runningTorRoute = torRoute
-        runningNode = node
     }
 
     private suspend fun filtersStartHeightFor(network: FlorestaNetwork): Int? {
@@ -140,6 +141,8 @@ class FlorestaDaemonImpl(
 
     private fun stopLocked() {
         if (!isRunning) return
+        // Retired first, so no broadcast goes to the port while the node lets go of it.
+        runningNode = null
         try {
             daemon?.stop()
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -149,7 +152,6 @@ class FlorestaDaemonImpl(
             daemon = null
             runningDataDir = null
             runningTorRoute = null
-            runningNode = null
         }
     }
 
