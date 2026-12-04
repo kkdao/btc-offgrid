@@ -259,9 +259,6 @@
     <string name="radio_pairing_own">custom fixed code</string>
     <string name="radio_pairing_random">random code for each new pairing</string>
     <string name="radio_pairing_not_reported">not read from the radio yet</string>
-    <string name="radio_new_code_taken">The radio\'s own settings show the new code you wrote down.</string>
-    <string name="radio_new_code_not_taken">The radio\'s own settings do not show the new code you were given. Its pairing is below.</string>
-    <string name="radio_new_code_not_read">The new code is not verified yet: the radio\'s settings have not been read since it was sent.</string>
     <string name="radio_pairing_easy">This radio pairs over Bluetooth with no code or with 123456, so anyone near it can connect to it while this phone is not connected.</string>
     <string name="radio_pairing_new">set a new pairing code</string>
     <string name="radio_pairing_offer">New pairing code: %1$s. Write it down first: pairing any phone with this radio again needs it.</string>

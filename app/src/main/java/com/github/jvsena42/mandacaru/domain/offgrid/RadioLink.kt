@@ -44,8 +44,8 @@ interface RadioLink {
 enum class PairingCodeResult {
     /**
      * Sent, and the library reported no failure. That is not proof: it also reports success
-     * when the link drops right after the write. Only a later read of the radio's own settings
-     * ([OwnRadio.newCode]) shows the code was taken.
+     * when the link drops right after the write. Only the radio's own settings, read again on
+     * its next connection ([OwnRadio.pairing]), show what it pairs with.
      */
     SENT,
 
@@ -88,32 +88,13 @@ sealed interface RadioState {
 
 data class FoundRadio(val name: String?, val address: String, val rssi: Int?)
 
-/**
- * [pairing] and [newCode] come from the radio's own answer on this connection, never from what
- * the app wrote.
- */
+/** [pairing] comes from the radio's own answer on this connection, never from what the app wrote. */
 data class OwnRadio(
     val id: Long,
     val name: String,
     val region: String?,
     val pairing: Pairing = Pairing.NOT_REPORTED,
-    val newCode: NewCode = NewCode.NONE,
 )
-
-/** Whether the radio took the pairing code this app sent it. */
-enum class NewCode {
-    /** No code was sent to this radio. */
-    NONE,
-
-    /** A code was sent, and the radio's settings have not been read on this connection. */
-    NOT_READ,
-
-    /** The radio's own settings show exactly the code sent. */
-    TAKEN,
-
-    /** The radio's own settings show something else. */
-    NOT_TAKEN,
-}
 
 /** [hasKey] is false until this radio has learned the other radio's public key. */
 data class RadioNode(val id: Long, val name: String, val hasKey: Boolean)

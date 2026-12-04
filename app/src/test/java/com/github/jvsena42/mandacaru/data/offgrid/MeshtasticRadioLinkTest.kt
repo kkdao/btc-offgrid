@@ -1,7 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
-import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -100,20 +99,6 @@ class MeshtasticRadioLinkTest {
         assertTrue(after.enabled)
         assertEquals(BluetoothConfig.PairingMode.FIXED_PIN, after.mode)
         assertEquals(482_913, after.fixed_pin)
-    }
-
-    @Test
-    fun `only the radio's own settings with exactly the code sent count as taken`() {
-        val sent = 482_913
-        val fixed = BluetoothConfig.PairingMode.FIXED_PIN
-
-        assertEquals(NewCode.TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent), sent))
-        assertEquals("another code of its own", NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, 111_111), sent))
-        assertEquals(NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, DEFAULT_PAIRING_CODE), sent))
-        assertEquals(NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(BluetoothConfig.PairingMode.RANDOM_PIN, sent), sent))
-        assertEquals("Bluetooth off", NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent, enabled = false), sent))
-        assertEquals("not read yet", NewCode.NOT_READ, MeshtasticRadioLink.newCodeOf(null, sent))
-        assertEquals("nothing sent", NewCode.NONE, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent), null))
     }
 
     @Test

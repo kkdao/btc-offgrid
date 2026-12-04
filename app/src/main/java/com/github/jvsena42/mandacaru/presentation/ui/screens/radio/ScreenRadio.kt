@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -220,9 +219,6 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 modifier = Modifier.testTag("radio_own_region"),
             )
         }
-        newCodeText(own.newCode)?.let { (text, color) ->
-            TerminalHint(stringResource(text), color = color, modifier = Modifier.testTag("radio_own_new_code"))
-        }
         pairingText(own.pairing)?.let {
             TerminalField(
                 label = stringResource(R.string.radio_field_pairing),
@@ -231,14 +227,6 @@ private fun OwnRadioDetails(own: OwnRadio) {
             )
         }
     }
-}
-
-/** What the radio's own settings say about the code this app sent it, if it sent one. */
-private fun newCodeText(newCode: NewCode): Pair<Int, Color>? = when (newCode) {
-    NewCode.NONE -> null
-    NewCode.NOT_READ -> R.string.radio_new_code_not_read to TerminalColors.Amber
-    NewCode.TAKEN -> R.string.radio_new_code_taken to TerminalColors.Phosphor
-    NewCode.NOT_TAKEN -> R.string.radio_new_code_not_taken to TerminalColors.Red
 }
 
 /** The pairing line for a radio that is not easy to pair with; the easy ones get the warning instead. */

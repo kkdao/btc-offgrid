@@ -5,8 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -73,7 +71,8 @@ class RadioViewModel(
             // An offer shows only beside the radio it was made for.
             pairingCodeOffer = local.pairingOffer?.takeIf { it.radioId == radio.ownRadio?.id }?.code,
             isSettingPairingCode = local.isSettingPairingCode,
-            pairingMessage = visibleResult(local.pairingResult, radio.ownRadio)?.text.orEmpty(),
+            // Picking another radio drops a result, so it only ever shows beside its own radio.
+            pairingMessage = local.pairingResult?.text.orEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
 
@@ -187,19 +186,6 @@ class RadioViewModel(
         viewModelScope.launch { link.connect(radio) }
     }
 
-    /**
-     * A result names its code, so it shows only beside its own radio, or while no radio is known
-     * (the radio restarting after the change). Once that radio's own settings gave a verdict on
-     * the code, the verdict replaces it.
-     */
-    private fun visibleResult(result: PairingResult?, own: OwnRadio?): PairingResult? = when {
-        result == null -> null
-        own == null -> result
-        own.id != result.radioId -> null
-        own.newCode == NewCode.TAKEN || own.newCode == NewCode.NOT_TAKEN -> null
-        else -> result
-    }
-
     companion object {
         /** What the screen says after a pairing code was tried; the only place the code is shown again. */
         fun pairingMessage(result: PairingCodeResult, radioId: Long, code: Int): String {
@@ -207,7 +193,8 @@ class RadioViewModel(
             return when (result) {
                 PairingCodeResult.SENT ->
                     "The new pairing code $code was sent to radio $radio, which may restart. Keep the code. " +
-                        "Once it is connected again, this tab reads the radio's settings and says whether it took the code."
+                        "Once it is connected again, this tab reads the radio's settings: \"custom fixed code\" " +
+                        "and no red warning mean it no longer pairs with 123456."
                 PairingCodeResult.NOT_SENT ->
                     "No change was sent to radio $radio: it is not the radio connected now, " +
                         "or its Bluetooth settings could not be read."

@@ -2,7 +2,6 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
@@ -375,30 +374,6 @@ class RadioViewModelTest {
         idle()
 
         assertEquals("", state.pairingMessage)
-    }
-
-    @Test
-    fun `the radio's own verdict replaces the sent message`() {
-        offerAndConfirm()
-        assertTrue(state.pairingMessage.contains("$CODE"))
-
-        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.OWN_CODE, NewCode.TAKEN)
-        idle()
-        assertEquals("", state.pairingMessage)
-
-        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, NewCode.NOT_TAKEN)
-        idle()
-        assertEquals("", state.pairingMessage)
-    }
-
-    @Test
-    fun `the sent message stays while the code is not verified yet`() {
-        offerAndConfirm()
-
-        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, NewCode.NOT_READ)
-        idle()
-
-        assertTrue(state.pairingMessage.contains("$CODE"))
     }
 
     private companion object {
