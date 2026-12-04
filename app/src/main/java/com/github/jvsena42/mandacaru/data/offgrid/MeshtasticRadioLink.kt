@@ -2,7 +2,9 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
@@ -38,11 +40,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
+import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
+import org.meshtastic.sdk.AdminResult
 import org.meshtastic.sdk.ConfigBundle
 import org.meshtastic.sdk.ConnectionState
 import org.meshtastic.sdk.InMemoryStorageProvider
@@ -55,6 +59,7 @@ import org.meshtastic.sdk.SendFailure
 import org.meshtastic.sdk.SendOutcome
 import org.meshtastic.sdk.nodeMap
 import org.meshtastic.sdk.send
+import org.meshtastic.sdk.setBluetoothConfig
 import org.meshtastic.sdk.transport.ble.BleResilience
 import org.meshtastic.sdk.transport.ble.BleScanner
 import org.meshtastic.sdk.transport.ble.BleTransport
@@ -147,6 +152,21 @@ class MeshtasticRadioLink(
         val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
         if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
         return runSuspendCatching { sendEncrypted(current, target, key, bytes) }.getOrElse(::toSendResult)
+    }
+
+    /**
+     * Sets a fixed pairing code on the connected radio. Bluetooth is kept on whatever the radio
+     * reported before, so the change cannot leave the radio unreachable.
+     */
+    override suspend fun setPairingCode(code: Int): PairingCodeResult {
+        val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
+            ?: return PairingCodeResult.NOT_SENT
+        val result = runSuspendCatching {
+            current.admin.setBluetoothConfig {
+                newBuilder().enabled(true).mode(BluetoothConfig.PairingMode.FIXED_PIN).fixed_pin(code).build()
+            }
+        }.getOrNull()
+        return if (result is AdminResult.Success) PairingCodeResult.SET else PairingCodeResult.NOT_CONFIRMED
     }
 
     /**
@@ -261,7 +281,8 @@ class MeshtasticRadioLink(
     private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?): OwnRadio? {
         node ?: return null
         val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
-        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name)
+        val bluetooth = config?.configs?.firstNotNullOfOrNull { it.bluetooth }
+        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name, easyPairing = isEasyPairing(bluetooth))
     }
 
     private fun toRadioNode(node: NodeInfo) = RadioNode(
@@ -300,6 +321,13 @@ class MeshtasticRadioLink(
         )
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /** Whether anyone near can pair with a radio set up like [bluetooth]: no code, or the default one. */
+        fun isEasyPairing(bluetooth: BluetoothConfig?): Boolean = when (bluetooth?.mode) {
+            BluetoothConfig.PairingMode.NO_PIN -> true
+            BluetoothConfig.PairingMode.FIXED_PIN -> bluetooth.fixed_pin == DEFAULT_PAIRING_CODE
+            else -> false
+        }
 
         /**
          * A failure the library reports for a message it had already taken. The radio going away

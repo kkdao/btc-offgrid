@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.fakes
 
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -29,6 +30,8 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     val connectedTo = mutableListOf<FoundRadio>()
     val sent = mutableListOf<Pair<Long, ByteArray>>()
     var onSend: suspend (to: Long, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
+    val pairingCodes = mutableListOf<Int>()
+    var onSetPairingCode: suspend (code: Int) -> PairingCodeResult = { PairingCodeResult.SET }
 
     suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true) {
         messages.emit(RadioMessage(from, bytes, encrypted))
@@ -48,5 +51,10 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     override suspend fun send(to: Long, bytes: ByteArray): SendResult {
         sent.add(to to bytes)
         return onSend(to, bytes)
+    }
+
+    override suspend fun setPairingCode(code: Int): PairingCodeResult {
+        pairingCodes.add(code)
+        return onSetPairingCode(code)
     }
 }

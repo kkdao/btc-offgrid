@@ -1,5 +1,8 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
+import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +23,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
@@ -52,6 +56,29 @@ class MeshtasticRadioLinkTest {
             it.payload = payload.toByteString()
         }.build()
     }.build()
+
+    private fun bluetooth(mode: BluetoothConfig.PairingMode, pin: Int) =
+        BluetoothConfig.Builder().enabled(true).mode(mode).fixed_pin(pin).build()
+
+    @Test
+    fun `a radio with no pairing code or the default one is easy to pair with`() {
+        assertTrue(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.NO_PIN, 0)))
+        assertTrue(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, DEFAULT_PAIRING_CODE)))
+    }
+
+    @Test
+    fun `a radio with its own or a random pairing code is not easy to pair with`() {
+        assertFalse(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.FIXED_PIN, 482_913)))
+        assertFalse(MeshtasticRadioLink.isEasyPairing(bluetooth(BluetoothConfig.PairingMode.RANDOM_PIN, DEFAULT_PAIRING_CODE)))
+        assertFalse("not reported yet", MeshtasticRadioLink.isEasyPairing(null))
+    }
+
+    @Test
+    fun `a pairing code is not sent with no radio connected`() = runTest {
+        val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
+
+        assertEquals(PairingCodeResult.NOT_SENT, link.setPairingCode(482_913))
+    }
 
     @Test
     fun `a private port message for this radio is handed on`() {

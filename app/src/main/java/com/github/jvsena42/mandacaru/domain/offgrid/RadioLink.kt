@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import java.security.SecureRandom
 import java.util.Locale
 
 /**
@@ -32,7 +33,31 @@ interface RadioLink {
 
     /** Sends one message to one radio and waits for that radio's acknowledgement. */
     suspend fun send(to: Long, bytes: ByteArray): SendResult
+
+    /** Asks the connected radio to pair over Bluetooth with [code] from now on. */
+    suspend fun setPairingCode(code: Int): PairingCodeResult
 }
+
+enum class PairingCodeResult {
+    /** The radio took the code; it restarts to use it. */
+    SET,
+
+    /** No radio was connected, so nothing was asked. */
+    NOT_SENT,
+
+    /** The radio did not confirm: it may pair with the old code or the new one. */
+    NOT_CONFIRMED,
+}
+
+/** The code a Meshtastic radio with no screen pairs with until it is changed. */
+const val DEFAULT_PAIRING_CODE = 123456
+
+private const val PAIRING_CODE_MIN = 100_000
+private const val PAIRING_CODE_SPAN = 900_000
+
+/** A random six digit pairing code that is never [DEFAULT_PAIRING_CODE]. */
+fun randomPairingCode(random: SecureRandom = SecureRandom()): Int =
+    generateSequence { PAIRING_CODE_MIN + random.nextInt(PAIRING_CODE_SPAN) }.first { it != DEFAULT_PAIRING_CODE }
 
 sealed interface RadioState {
     data object Disconnected : RadioState
@@ -43,7 +68,8 @@ sealed interface RadioState {
 
 data class FoundRadio(val name: String?, val address: String, val rssi: Int?)
 
-data class OwnRadio(val id: Long, val name: String, val region: String?)
+/** [easyPairing] is true when the radio pairs over Bluetooth with no code or with [DEFAULT_PAIRING_CODE]. */
+data class OwnRadio(val id: Long, val name: String, val region: String?, val easyPairing: Boolean = false)
 
 /** [hasKey] is false until this radio has learned the other radio's public key. */
 data class RadioNode(val id: Long, val name: String, val hasKey: Boolean)
