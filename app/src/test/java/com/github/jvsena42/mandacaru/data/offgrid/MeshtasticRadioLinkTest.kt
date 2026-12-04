@@ -129,6 +129,7 @@ class MeshtasticRadioLinkTest {
             SendFailure.HandshakeFailed,
             SendFailure.QueueFull,
             SendFailure.Cancelled,
+            SendFailure.IdCollision,
             SendFailure.QueueRejected(Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY.value),
         )
         for (failure in kinds) assertFalse("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
