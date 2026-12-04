@@ -90,6 +90,28 @@ class LatestRequestTest {
     }
 
     @Test
+    fun `a third request does not start while the first is still closing`() = runTest {
+        val requests = requests()
+        val seen = mutableListOf<String>()
+        launch {
+            requests.run {
+                withContext(NonCancellable) {
+                    delay(5_000)
+                    seen += "first closed"
+                }
+            }
+        }
+        runCurrent()
+        // The second is ended by the third while it still waits for the first.
+        launch { requests.run { seen += "second ran" } }
+        runCurrent()
+
+        requests.run { seen += "third ran" }
+
+        assertEquals(listOf("first closed", "third ran"), seen)
+    }
+
+    @Test
     fun `a caller that goes away does not end its request`() = runTest {
         val requests = requests()
         var finished = false

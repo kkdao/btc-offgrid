@@ -4,7 +4,8 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Runs requests one at a time, in the order they were made, in [scope]. A newer request first
@@ -18,14 +19,18 @@ class LatestRequest(private val scope: CoroutineScope) {
     private val lock = Any()
     private var last: Job? = null
 
+    /** Held for the whole of a request, its clean up included: nothing else runs meanwhile. */
+    private val running = Mutex()
+
     /** Returns once [block] has finished or a newer request has ended it. */
     suspend fun run(block: suspend () -> Unit) {
         val request = synchronized(lock) {
-            val previous = last
+            // Ending the older one here, not inside the new request, means a request that is
+            // itself ended before it starts cannot leave the one before it running.
+            last?.cancel()
             scope.async {
-                previous?.cancelAndJoin()
                 // A failure is carried to the caller; it must not take the scope down with it.
-                runSuspendCatching { block() }
+                running.withLock { runSuspendCatching { block() } }
             }.also { last = it }
         }
         request.join()
