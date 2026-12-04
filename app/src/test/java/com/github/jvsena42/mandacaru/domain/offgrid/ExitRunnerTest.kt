@@ -45,7 +45,11 @@ class ExitRunnerTest {
 
     /** Joins the two radios and starts the exit. */
     private fun TestScope.startExit() {
-        senderRadio.onSend = { _, bytes -> exitRadio.receive(senderId, bytes).let { SendResult.Delivered } }
+        // Each radio only hears what is addressed to it.
+        senderRadio.onSend = { to, bytes ->
+            if (to == exitId) exitRadio.receive(senderId, bytes)
+            SendResult.Delivered
+        }
         exitRadio.onSend = { to, bytes ->
             if (to == senderId) senderRadio.receive(exitId, bytes)
             SendResult.Delivered
