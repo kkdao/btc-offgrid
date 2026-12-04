@@ -37,28 +37,30 @@ private fun refusedText(report: Report.ExitRefused): String {
         RelayError.OUTCOME_UNKNOWN ->
             return "The exit could not tell whether its node took the transaction. " +
                 "It may or may not have been sent. $SAFE_AGAIN"
-        // About this try only: an earlier try of the same transaction may have been sent.
-        RelayError.TOO_MANY_REQUESTS -> return "The exit is busy and did not take this try. Try again in a minute."
+        // A late busy answer to an earlier press reads the same, and an earlier try may have been sent.
+        RelayError.TOO_MANY_REQUESTS ->
+            return "The exit turned down a request for this transaction: it is busy. Try again in a minute."
         RelayError.NOT_A_TRANSACTION -> "it could not read the transaction."
         RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
         RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
         RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
         RelayError.UNKNOWN -> "no reason given."
     }
-    return "The exit did not send it: $why ${report.detail}".trim()
+    // An earlier try of the same transaction may have been sent; this answer is about this one.
+    return "The exit did not send it this time: $why ${report.detail}".trim()
 }
 
 private fun notDeliveredText(report: Report.PartNotDelivered): String {
     val part = "Part ${report.index + 1} of ${report.count}"
     val what = when (report.failure.reason) {
         SendFailureReason.NOT_CONNECTED ->
-            if (report.failure.mayHaveLeft) "The radio was lost while $part was on its way." else "The radio is not connected."
-        // Only this phone's own check names a radio: a key error from the mesh can come from either.
+            if (report.failure.mayHaveLeft) "The radio disconnected before $part was confirmed." else "The radio is not connected."
+        // A key error from the mesh does not say which radio reported it, or why.
         SendFailureReason.KEY_UNKNOWN ->
             if (report.failure.mayHaveLeft) {
-                "The private encryption for $part failed: one of the two radios does not know the other's key yet. $KEY_ADVICE"
+                "The mesh reported a private encryption error for $part. $KEY_ADVICE"
             } else {
-                "This radio does not know the exit radio's key yet. $KEY_ADVICE"
+                "This radio has no usable key for the exit radio yet. $KEY_ADVICE"
             }
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
