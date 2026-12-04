@@ -23,18 +23,22 @@ class ExitRelay(
     private val rpc: FlorestaRpc,
     private val nowMs: () -> Long,
 ) {
+    /** What is remembered to answer a sender; never what limits it, so losing it frees nobody. */
     private class SenderState {
-        var lastAttemptMs: Long? = null
         var toldBusy = false
         var sentSessionId: Int? = null
         var sentReply: ByteArray? = null
     }
 
+    private class Attempt(val atMs: Long, val sender: Long)
+
     private val reassembler = TxReassembler(nowMs)
 
     /** Keyed by the sender's radio id, oldest first. */
     private val senders = LinkedHashMap<Long, SenderState>()
-    private val recentAttemptsMs = ArrayDeque<Long>()
+
+    /** Every transaction handed on inside the window, with who sent it: both limits count from here. */
+    private val recentAttempts = ArrayDeque<Attempt>()
 
     /**
      * @param sender the radio id the message came from.
@@ -42,11 +46,11 @@ class ExitRelay(
      */
     suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? {
         val part = OffgridCodec.decode(bytes) as? OffgridMessage.TxPart ?: return null
-        repeatedAnswer(sender, part)?.let { return it }
+        senders[sender]?.takeIf { it.isRepeatOf(part) }?.let { return repeatedAnswer(it) }
         val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
         val state = stateFor(sender)
-        if (!withinLimits(state)) return busyAnswer(state, complete.sessionId)
-        noteAttempt(state)
+        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId)
+        noteAttempt(sender, state)
         val answer = broadcast(complete)
         if (answer is OffgridMessage.Sent) {
             state.sentSessionId = complete.sessionId
@@ -55,15 +59,14 @@ class ExitRelay(
         return OffgridCodec.encode(answer)
     }
 
+    private fun SenderState.isRepeatOf(part: OffgridMessage.TxPart): Boolean =
+        part.sessionId == sentSessionId && part.index == part.count - 1
+
     /**
      * The last part of a transaction this exit already sent arrives again when the answer
      * was lost on the way back: repeat the answer, do not broadcast twice.
      */
-    private fun repeatedAnswer(sender: Long, part: OffgridMessage.TxPart): ByteArray? {
-        val state = senders[sender] ?: return null
-        val isRepeat = part.sessionId == state.sentSessionId && part.index == part.count - 1
-        return if (isRepeat) state.sentReply else null
-    }
+    private fun repeatedAnswer(state: SenderState): ByteArray? = state.sentReply
 
     private fun stateFor(sender: Long): SenderState =
         senders[sender] ?: SenderState().also {
@@ -71,20 +74,18 @@ class ExitRelay(
             senders[sender] = it
         }
 
-    private fun withinLimits(state: SenderState): Boolean {
+    private fun withinLimits(sender: Long): Boolean {
         val now = nowMs()
-        while (recentAttemptsMs.isNotEmpty() && now - recentAttemptsMs.first() >= WINDOW_MS) {
-            recentAttemptsMs.removeFirst()
+        while (recentAttempts.isNotEmpty() && now - recentAttempts.first().atMs >= WINDOW_MS) {
+            recentAttempts.removeFirst()
         }
-        val senderIsFree = state.lastAttemptMs?.let { now - it >= WINDOW_MS } ?: true
-        return senderIsFree && recentAttemptsMs.size < MAX_ATTEMPTS_PER_WINDOW
+        val senderIsFree = recentAttempts.none { it.sender == sender }
+        return senderIsFree && recentAttempts.size < MAX_ATTEMPTS_PER_WINDOW
     }
 
-    private fun noteAttempt(state: SenderState) {
-        val now = nowMs()
-        state.lastAttemptMs = now
+    private fun noteAttempt(sender: Long, state: SenderState) {
         state.toldBusy = false
-        recentAttemptsMs.addLast(now)
+        recentAttempts.addLast(Attempt(nowMs(), sender))
     }
 
     /** One "too many requests" per sender and window, so the exit cannot be made to chatter. */

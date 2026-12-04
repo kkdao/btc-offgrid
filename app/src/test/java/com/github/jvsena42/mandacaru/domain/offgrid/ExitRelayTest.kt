@@ -233,6 +233,24 @@ class ExitRelayTest {
         assertSent(late, deliver(0xBEEFL, late))
     }
 
+    @Test
+    fun `a full sender table does not free a sender from its minute`() = runTest {
+        // Nine others early, so their places in the overall limit run out before alice's minute does.
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
+        now = 50_000L
+        assertSent(rawTx, deliver(alice, rawTx))
+        // More refused strangers than the table holds push alice's record out.
+        repeat(ExitRelay.MAX_TRACKED_SENDERS + 1) { deliver(CROWD + it, transaction(seed = 100 + it)) }
+        val sentBefore = rpc.sentRawTransactions.size
+
+        now = ExitRelay.WINDOW_MS + 1_000L
+        val second = transaction(seed = 77)
+        val reply = deliver(alice, second)
+
+        assertTrue("alice sent 11 seconds ago, got $reply", (reply as? OffgridMessage.Failed)?.error == RelayError.TOO_MANY_REQUESTS)
+        assertEquals(sentBefore, rpc.sentRawTransactions.size)
+    }
+
     // --- the node's answer ---
 
     @Test
@@ -294,6 +312,8 @@ class ExitRelayTest {
 
     private companion object {
         val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)
+        const val STRANGERS = 0x1000L
+        const val CROWD = 0x2000L
         val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
 
         fun decoded(rawHex: String, txid: String = TXID) = DecodedTransaction(
