@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
@@ -336,6 +337,13 @@ class ExitRelayTest {
     @Test
     fun `a node that cannot be reached is reported as not ready`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
+
+        assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
+    }
+
+    @Test
+    fun `a node that turns the request away while starting is reported as not ready`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(NodeNotReadyException("still starting"))
 
         assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
     }

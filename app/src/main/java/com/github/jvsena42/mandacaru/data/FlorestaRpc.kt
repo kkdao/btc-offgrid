@@ -17,6 +17,9 @@ import org.json.JSONObject
 /** The node answered a request with an error of its own: it got the request and said no. */
 class NodeRejectedException(message: String) : Exception(message)
 
+/** The node turned the request away before reading it, for example while it is still starting. */
+class NodeNotReadyException(message: String) : Exception(message)
+
 interface FlorestaRpc {
     /**
      * Returns some useful data about the current active network.

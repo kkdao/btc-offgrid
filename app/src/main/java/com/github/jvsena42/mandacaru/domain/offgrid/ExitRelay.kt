@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
@@ -167,8 +168,8 @@ class ExitRelay(
                 when (it) {
                     // The node got the request and said no; its reason is for the sender.
                     is NodeRejectedException -> OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, it.message.orEmpty())
-                    // The request never got to the node.
-                    is ConnectException -> OffgridMessage.Failed(sessionId, RelayError.NODE_NOT_READY, "")
+                    // The request never got to the node, or the node turned it away unread.
+                    is ConnectException, is NodeNotReadyException -> OffgridMessage.Failed(sessionId, RelayError.NODE_NOT_READY, "")
                     else -> outcomeUnknown(sessionId)
                 }
             },

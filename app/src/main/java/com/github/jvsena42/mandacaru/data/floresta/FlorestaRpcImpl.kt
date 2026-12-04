@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.floresta
 import android.util.Log
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.NodeNotReadyException
 import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
@@ -185,8 +186,7 @@ class FlorestaRpcImpl(
 
         client.newCall(request).execute().use { response ->
             if (response.code == HTTP_UNAUTHORIZED) {
-                @Suppress("TooGenericExceptionThrown")
-                throw Exception("Node RPC rejected the credentials (is the node still starting?)")
+                throw NodeNotReadyException("Node RPC rejected the credentials (is the node still starting?)")
             }
             val body = response.body.string()
             Log.d(TAG, "Response ($method): $body")
