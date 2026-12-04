@@ -9,7 +9,10 @@ class PairingCodeTest {
     /** Hands out [values] in turn as the random numbers. */
     private class Scripted(vararg values: Int) : SecureRandom() {
         private val next = values.iterator()
-        override fun nextInt(bound: Int): Int = next.next().also { check(it in 0 until bound) }
+        override fun nextInt(bound: Int): Int {
+            assertEquals("six digit codes come from 900000 choices", 900_000, bound)
+            return next.next()
+        }
     }
 
     @Test
