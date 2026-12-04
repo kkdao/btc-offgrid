@@ -22,7 +22,7 @@ fun radioStepText(step: Step): String = when (step) {
 /** How a radio send ended. "Sent" is only ever worded as what the exit says. */
 fun radioReportText(report: Report): String = when (report) {
     Report.ExitSaysSent -> "The exit says it sent it."
-    is Report.ExitRefused -> "The exit did not send it: ${refusalText(report.error)} ${report.detail}".trim()
+    is Report.ExitRefused -> refusedText(report)
     Report.WrongAnswer -> "The exit answered with another transaction id. Do not rely on this exit."
     is Report.PartNotDelivered -> notDeliveredText(report)
     Report.NoAnswer ->
@@ -31,13 +31,20 @@ fun radioReportText(report: Report): String = when (report) {
     Report.TooLarge -> "This transaction is too large for the radio link (limit ${TxChunker.MAX_TX_BYTES} bytes)."
 }
 
-private fun refusalText(error: RelayError): String = when (error) {
-    RelayError.NOT_A_TRANSACTION -> "it could not read the transaction."
-    RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
-    RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
-    RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
-    RelayError.TOO_MANY_REQUESTS -> "it is busy. Try again in a minute."
-    RelayError.UNKNOWN -> "no reason given."
+private fun refusedText(report: Report.ExitRefused): String {
+    val why = when (report.error) {
+        // Not a refusal: the exit asked its node and does not know what the node did.
+        RelayError.OUTCOME_UNKNOWN ->
+            return "The exit could not tell whether its node took the transaction. " +
+                "It may or may not have been sent. $SAFE_AGAIN"
+        RelayError.NOT_A_TRANSACTION -> "it could not read the transaction."
+        RelayError.NOT_FULLY_SIGNED -> "the transaction is not fully signed."
+        RelayError.REJECTED_BY_NODE -> "its node refused the transaction."
+        RelayError.NODE_NOT_READY -> "its node is not ready. Try again later."
+        RelayError.TOO_MANY_REQUESTS -> "it is busy. Try again in a minute."
+        RelayError.UNKNOWN -> "no reason given."
+    }
+    return "The exit did not send it: $why ${report.detail}".trim()
 }
 
 private fun notDeliveredText(report: Report.PartNotDelivered): String {

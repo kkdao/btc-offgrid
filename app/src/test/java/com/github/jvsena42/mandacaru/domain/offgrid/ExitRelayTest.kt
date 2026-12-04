@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
@@ -18,6 +19,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 
 @OptIn(ExperimentalStdlibApi::class)
 class ExitRelayTest {
@@ -296,7 +299,7 @@ class ExitRelayTest {
 
     @Test
     fun `a node refusal is reported`() = runTest {
-        rpc.sendRawTransactionResult = Result.failure(IllegalStateException("bad-txns-inputs-missingorspent"))
+        rpc.sendRawTransactionResult = Result.failure(NodeRejectedException("bad-txns-inputs-missingorspent"))
 
         val reply = deliver(alice, rawTx)
 
@@ -306,13 +309,32 @@ class ExitRelayTest {
 
     @Test
     fun `a node that cannot be reached is reported as not ready`() = runTest {
-        rpc.sendRawTransactionResult = Result.failure(IOException("Connection refused"))
+        rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
 
         assertFailed(RelayError.NODE_NOT_READY, deliver(alice, rawTx))
     }
 
     @Test
-    fun `a node call that throws is reported and does not crash the exit`() = runTest {
+    fun `an answer lost after the request went out is not reported as a refusal`() = runTest {
+        val unclear = listOf(
+            SocketTimeoutException("timeout"),
+            IOException("unexpected end of stream"),
+            Exception("Failed to parse response: x"),
+            IllegalStateException("anything else"),
+        )
+        for ((index, error) in unclear.withIndex()) {
+            rpc.sendRawTransactionResult = Result.failure(error)
+            now = index * ExitRelay.WINDOW_MS
+
+            val reply = deliver(alice, rawTx)
+
+            assertFailed(RelayError.OUTCOME_UNKNOWN, reply)
+            assertEquals("what went wrong stays on the exit", "", (reply as OffgridMessage.Failed).detail)
+        }
+    }
+
+    @Test
+    fun `a node call that throws is reported as not known and does not crash the exit`() = runTest {
         val throwing = object : FakeFlorestaRpc() {
             override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> =
                 flow { throw IOException("socket closed") }
@@ -321,11 +343,11 @@ class ExitRelayTest {
         var reply: ByteArray? = null
         for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
 
-        assertFailed(RelayError.NODE_NOT_READY, reply?.let(OffgridCodec::decode))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, reply?.let(OffgridCodec::decode))
     }
 
     @Test
-    fun `a node that gives no answer is reported as not ready`() = runTest {
+    fun `a node that gives no answer is reported as not known`() = runTest {
         val silent = object : FakeFlorestaRpc() {
             override fun sendRawTransaction(txHex: String): Flow<Result<SendRawTransactionResponse>> = flow { }
         }
@@ -333,14 +355,14 @@ class ExitRelayTest {
         var reply: ByteArray? = null
         for (part in partsOf(rawTx)) reply = relay.onMessage(alice, OffgridCodec.encode(part))
 
-        assertFailed(RelayError.NODE_NOT_READY, reply?.let(OffgridCodec::decode))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, reply?.let(OffgridCodec::decode))
     }
 
     @Test
     fun `a node answering another txid is not reported as sent`() = runTest {
         rpc.sendRawTransactionResult = nodeAnswers("cd".repeat(OffgridCodec.TXID_BYTES))
 
-        assertFailed(RelayError.REJECTED_BY_NODE, deliver(alice, rawTx))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
     }
 
     private class FakeDecoder : TransactionDecoder {

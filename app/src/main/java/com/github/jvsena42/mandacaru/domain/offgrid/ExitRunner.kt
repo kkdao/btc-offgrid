@@ -55,7 +55,12 @@ class ExitRunner(
     @OptIn(ExperimentalStdlibApi::class)
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
-        is OffgridMessage.Failed -> "not sent, ${decoded.error} ${decoded.detail}"
+        is OffgridMessage.Failed ->
+            if (decoded.error == RelayError.OUTCOME_UNKNOWN) {
+                "the node's answer was lost or unreadable, sent or not is not known"
+            } else {
+                "not sent, ${decoded.error} ${decoded.detail}"
+            }
         else -> "unreadable"
     }
 

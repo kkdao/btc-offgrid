@@ -26,6 +26,21 @@ class RadioSendTextTest {
     }
 
     @Test
+    fun `an exit that does not know what its node did is not worded as a refusal`() {
+        val text = radioReportText(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""))
+
+        assertFalse(text, text.contains("did not send"))
+        assertTrue(text, text.contains("It may or may not have been sent"))
+    }
+
+    @Test
+    fun `a refusal is worded as not sent, with the exit's reason`() {
+        val text = radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, "missing inputs"))
+
+        assertEquals("The exit did not send it: its node refused the transaction. missing inputs", text)
+    }
+
+    @Test
     fun `a last part that may have arrived is never worded as nothing sent`() {
         for (reason in SendFailureReason.entries) {
             val text = notDelivered(index = COUNT - 1, reason = reason, mayHaveArrived = true)

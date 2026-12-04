@@ -2,10 +2,11 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import kotlinx.coroutines.flow.firstOrNull
-import java.io.IOException
+import java.net.ConnectException
 
 /**
  * The exit side of the radio link: takes the messages a radio received, joins transaction
@@ -136,21 +137,29 @@ class ExitRelay(
         val txid = txidBytes(decoded.txid)
             ?: return OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid.")
         val response = runSuspendCatching { rpc.sendRawTransaction(rawHex).firstOrNull() }.getOrElse { Result.failure(it) }
-            ?: return OffgridMessage.Failed(sessionId, RelayError.NODE_NOT_READY, "The node did not answer.")
+            ?: return outcomeUnknown(sessionId)
         return response.fold(
             onSuccess = {
-                if (it.result.equals(decoded.txid, ignoreCase = true)) {
-                    OffgridMessage.Sent(sessionId, txid)
-                } else {
-                    OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, "The node answered another txid.")
-                }
+                if (it.result.equals(decoded.txid, ignoreCase = true)) OffgridMessage.Sent(sessionId, txid) else outcomeUnknown(sessionId)
             },
             onFailure = {
-                val error = if (it is IOException) RelayError.NODE_NOT_READY else RelayError.REJECTED_BY_NODE
-                OffgridMessage.Failed(sessionId, error, it.message.orEmpty())
+                when (it) {
+                    // The node got the request and said no; its reason is for the sender.
+                    is NodeRejectedException -> OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, it.message.orEmpty())
+                    // The request never got to the node.
+                    is ConnectException -> OffgridMessage.Failed(sessionId, RelayError.NODE_NOT_READY, "")
+                    else -> outcomeUnknown(sessionId)
+                }
             },
         )
     }
+
+    /**
+     * The request may have reached the node (its answer was lost, unreadable, or about another
+     * transaction), so "not sent" would be a guess. What went wrong stays on this phone.
+     */
+    private fun outcomeUnknown(sessionId: Int): OffgridMessage =
+        OffgridMessage.Failed(sessionId, RelayError.OUTCOME_UNKNOWN, "")
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun txidBytes(txid: String): ByteArray? =

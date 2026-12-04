@@ -39,6 +39,9 @@ enum class RelayError(val code: Int) {
     REJECTED_BY_NODE(3),
     NODE_NOT_READY(4),
     TOO_MANY_REQUESTS(5),
+
+    /** The exit asked its node and cannot tell whether the node took the transaction. */
+    OUTCOME_UNKNOWN(6),
     UNKNOWN(255),
     ;
 

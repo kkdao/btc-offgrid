@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.floresta
 import android.util.Log
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.model.Constants
@@ -188,8 +189,7 @@ class FlorestaRpcImpl(
                 val error = json.getJSONObject("error")
                 val message = error.getString("message")
                 val detail = if (error.isNull("data")) null else error.get("data").toString()
-                @Suppress("TooGenericExceptionThrown")
-                throw Exception(if (detail == null) message else "$message: $detail")
+                throw NodeRejectedException(if (detail == null) message else "$message: $detail")
             }
             json
         }
