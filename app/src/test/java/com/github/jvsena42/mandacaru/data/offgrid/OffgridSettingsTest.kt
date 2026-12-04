@@ -1,10 +1,12 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -94,6 +96,54 @@ class OffgridSettingsTest {
         settings.setExitId(null)
 
         assertNull(settings().exitId.value)
+    }
+
+    @Test
+    fun `a choice made before the first read finishes is kept`() = runTest {
+        prefs.strings[PreferenceKeys.OFFGRID_EXIT_ID] = "7"
+        // Nothing runs until the test says so: the first read is still waiting.
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setExitMode(true)
+        settings.setExitId(EXIT)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(settings.exitMode.value)
+        assertEquals(EXIT, settings.exitId.value)
+        assertEquals(true, prefs.booleans[PreferenceKeys.OFFGRID_EXIT_MODE])
+    }
+
+    @Test
+    fun `quick switches are stored in the order they were made`() = runTest {
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        settings.setExitMode(true)
+        settings.setSenderOnly(true)
+        settings.setExitMode(true)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(true, prefs.booleans[PreferenceKeys.OFFGRID_EXIT_MODE])
+        assertEquals(false, prefs.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY])
+        assertTrue(settings.exitMode.value)
+    }
+
+    @Test
+    fun `a failed write does not stop the next one`() = runTest {
+        val failing = FailingOncePreferences()
+        val settings = OffgridSettings(failing, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        settings.setExitId(EXIT)
+        settings.setExitMode(true)
+
+        assertEquals(true, failing.booleans[PreferenceKeys.OFFGRID_EXIT_MODE])
+    }
+
+    private class FailingOncePreferences : PreferencesDataSource {
+        val booleans = mutableMapOf<PreferenceKeys, Boolean>()
+        override suspend fun setString(key: PreferenceKeys, value: String): Unit = error("disk full")
+        override suspend fun getString(key: PreferenceKeys, defaultValue: String) = defaultValue
+        override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
+        override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean) = booleans[key] ?: defaultValue
     }
 
     private companion object {
