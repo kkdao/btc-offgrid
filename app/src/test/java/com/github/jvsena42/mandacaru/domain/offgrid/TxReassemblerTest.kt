@@ -35,6 +35,14 @@ class TxReassemblerTest {
     }
 
     @Test
+    fun `a completed transaction is let go`() {
+        parts.forEach { reassembler.accept(alice, it) }
+
+        // A repeat of its last part starts a new joining instead of completing again.
+        assertEquals(Outcome.Waiting(1, 3), reassembler.accept(alice, parts[2]))
+    }
+
+    @Test
     fun `parts in any order complete the transaction`() {
         reassembler.accept(alice, parts[2])
         reassembler.accept(alice, parts[0])
@@ -124,14 +132,34 @@ class TxReassemblerTest {
     }
 
     @Test
-    fun `a sender has one unfinished transaction at a time`() {
+    fun `a late part of one press does not end the next press being joined`() {
+        val next = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt = 1)
+        reassembler.accept(alice, parts[0])
+        reassembler.accept(alice, next[0])
+        reassembler.accept(alice, next[1])
+
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(alice, parts[1]))
+        val complete = reassembler.accept(alice, next[2])
+        assertComplete(rawTx, complete)
+        assertEquals(1, (complete as Outcome.Complete).attempt)
+    }
+
+    @Test
+    fun `a sender has two unfinished presses at a time and the oldest goes first`() {
         val second = ByteArray(300) { 3 }
         val secondParts = TxChunker.split(second, TxChunker.MESH_MESSAGE_BYTES)
+        val third = TxChunker.split(ByteArray(300) { 4 }, TxChunker.MESH_MESSAGE_BYTES)
         reassembler.accept(alice, parts[0])
         reassembler.accept(alice, parts[1])
+        reassembler.accept(alice, secondParts[0])
 
-        assertEquals(Outcome.Waiting(1, 2), reassembler.accept(alice, secondParts[0]))
-        // The first transaction was replaced, so its last part starts over alone.
+        // Two held: the first is still there.
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(alice, parts[1]))
+
+        reassembler.accept(alice, third[0])
+
+        // A third press left the second alone and pushed out the first.
+        assertComplete(second, reassembler.accept(alice, secondParts[1]))
         assertEquals(Outcome.Waiting(1, 3), reassembler.accept(alice, parts[2]))
     }
 

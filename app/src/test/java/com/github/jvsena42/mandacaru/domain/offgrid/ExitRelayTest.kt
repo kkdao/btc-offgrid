@@ -490,6 +490,22 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `a late part of an unfinished press does not end the next press being joined`() = runTest {
+        val earlier = partsOf(rawTx, attempt = 1).map(OffgridCodec::encode)
+        val next = partsOf(rawTx, attempt = 2).map(OffgridCodec::encode)
+        relay.onMessage(alice, earlier.first())
+
+        relay.onMessage(alice, next.first())
+        relay.onMessage(alice, earlier[1])
+        next.drop(1).dropLast(1).forEach { relay.onMessage(alice, it) }
+        val reply = relay.onMessage(alice, next.last())?.let(OffgridCodec::decode)
+
+        assertSent(rawTx, reply)
+        assertEquals(2, reply?.attempt)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
     fun `a first part arriving again does not erase the kept answer`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))

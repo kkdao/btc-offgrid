@@ -4,8 +4,9 @@ import java.io.ByteArrayOutputStream
 
 /**
  * Joins [OffgridMessage.TxPart]s arriving at an exit back into transactions. Parts come from
- * strangers' radios, so everything here is bounded: one unfinished transaction per sender,
- * [MAX_SENDERS] senders, [TxChunker.MAX_TX_BYTES] per transaction and [TIMEOUT_MS] to finish
+ * strangers' radios, so everything here is bounded: [MAX_PER_SENDER] unfinished presses per
+ * sender, [MAX_SESSIONS] in all, [TxChunker.MAX_TX_BYTES] per transaction and [TIMEOUT_MS] to
+ * finish one. A sender holds two so a late part of an earlier press does not end the next
  * one. A transaction is handed on only when its bytes hash back to the session id.
  *
  * Not thread safe: call it from one coroutine.
@@ -31,22 +32,25 @@ class TxReassembler(private val nowMs: () -> Long) {
         var bytes = 0
     }
 
-    /** Keyed by the sender's radio id, oldest session first. */
-    private val sessions = LinkedHashMap<Long, Session>()
+    private data class Key(val sender: Long, val sessionId: Int, val attempt: Int)
+
+    /** Oldest session first. */
+    private val sessions = LinkedHashMap<Key, Session>()
 
     fun accept(sender: Long, part: OffgridMessage.TxPart): Outcome {
         if (!isWellFormed(part)) return Outcome.Dropped(DropReason.BAD_PART)
         dropExpired()
-        val session = sessionFor(sender, part)
+        val key = Key(sender, part.sessionId, part.attempt)
+        val session = sessionFor(key, part)
         val reason = store(session, part)
         if (reason != null) {
-            sessions.remove(sender)
+            sessions.remove(key)
             return Outcome.Dropped(reason)
         }
         if (session.parts.size < session.count) {
             return Outcome.Waiting(session.parts.size, session.count)
         }
-        sessions.remove(sender)
+        sessions.remove(key)
         val rawTx = join(session)
         return if (TxChunker.sessionIdOf(rawTx) == session.id) {
             Outcome.Complete(session.id, rawTx, session.attempt)
@@ -66,12 +70,13 @@ class TxReassembler(private val nowMs: () -> Long) {
         sessions.values.removeAll { now - it.startedMs >= TIMEOUT_MS }
     }
 
-    /** The sender's session for this transaction; a part of another transaction starts over. */
-    private fun sessionFor(sender: Long, part: OffgridMessage.TxPart): Session {
-        sessions[sender]?.takeIf { it.id == part.sessionId && it.attempt == part.attempt }?.let { return it }
-        sessions.remove(sender)
-        if (sessions.size >= MAX_SENDERS) sessions.remove(sessions.keys.first())
-        return Session(part.sessionId, part.attempt, part.count, nowMs()).also { sessions[sender] = it }
+    /** The session of this press; a new one first makes room by dropping the oldest. */
+    private fun sessionFor(key: Key, part: OffgridMessage.TxPart): Session {
+        sessions[key]?.let { return it }
+        val ofSender = sessions.keys.filter { it.sender == key.sender }
+        if (ofSender.size >= MAX_PER_SENDER) sessions.remove(ofSender.first())
+        if (sessions.size >= MAX_SESSIONS) sessions.remove(sessions.keys.first())
+        return Session(part.sessionId, part.attempt, part.count, nowMs()).also { sessions[key] = it }
     }
 
     /** Returns why the session must be dropped, or null when the part is stored or a repeat. */
@@ -94,7 +99,8 @@ class TxReassembler(private val nowMs: () -> Long) {
     }
 
     companion object {
-        const val MAX_SENDERS = 16
+        const val MAX_PER_SENDER = 2
+        const val MAX_SESSIONS = 16
         const val TIMEOUT_MS = 5 * 60 * 1000L
     }
 }
