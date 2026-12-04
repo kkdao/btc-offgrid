@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -211,7 +212,25 @@ class MeshtasticRadioLinkTest {
             awaitCancellation()
         }
 
-        withTimeout(1.seconds) { MeshtasticRadioLink.awaitDeliveryProof(events, messageId, target) }
+        val found = withTimeout(1.seconds) { MeshtasticRadioLink.awaitDeliveryProof(events, messageId, target) }
+
+        assertEquals(messageId, found.requestId)
+        assertEquals(target, found.from)
+        assertFalse(found.fromLocalRadio)
+    }
+
+    @Test
+    fun `acknowledgements of other messages and from other radios are waited past`() = runTest {
+        val events = flow<MeshEvent> {
+            emit(report(id = MessageId(1)))
+            emit(report(from = own, fromLocalRadio = true))
+            emit(report(from = 0x7777))
+            awaitCancellation()
+        }
+
+        val found = withTimeoutOrNull(60.seconds) { MeshtasticRadioLink.awaitDeliveryProof(events, messageId, target) }
+
+        assertNull(found)
     }
 
     @Test

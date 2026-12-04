@@ -334,10 +334,9 @@ class MeshtasticRadioLink(
             report.requestId == id && report.isAck && report.from == target &&
                 report.ackProof != MeshPacket.AckProofStatus.ACK_PROOF_INVALID
 
-        /** Returns once [events] shows that the radio [target] itself got the message [id]. */
-        suspend fun awaitDeliveryProof(events: Flow<MeshEvent>, id: MessageId, target: NodeId) {
+        /** Returns the report in [events] that shows the radio [target] itself got the message [id]. */
+        suspend fun awaitDeliveryProof(events: Flow<MeshEvent>, id: MessageId, target: NodeId): MeshEvent.RoutingReport =
             events.filterIsInstance<MeshEvent.RoutingReport>().first { isDeliveryProof(it, id, target) }
-        }
 
         /**
          * How a send ended. The other radio's own acknowledgement decides: with it the message is
