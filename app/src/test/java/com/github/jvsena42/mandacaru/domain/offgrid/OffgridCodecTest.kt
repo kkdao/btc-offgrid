@@ -102,13 +102,16 @@ class OffgridCodecTest {
     }
 
     @Test
-    fun `an ask is version and type, session id and attempt, nothing more`() {
-        val bytes = OffgridCodec.encode(OffgridMessage.Ask(sessionId, attempt = 0x0102))
+    fun `an ask is version and type, session id, attempt and network, nothing more`() {
+        val bytes = OffgridCodec.encode(OffgridMessage.Ask(sessionId, attempt = 0x0102, network = OffgridNetwork.SIGNET.code))
 
-        assertArrayEquals(byteArrayOf(0x23, 0x1A, 0x2B, 0x3C, 0x4D, 1, 2), bytes)
-        val decoded = OffgridCodec.decode(bytes)
-        assertTrue("got $decoded", decoded is OffgridMessage.Ask && decoded.sessionId == sessionId && decoded.attempt == 0x0102)
+        assertArrayEquals(byteArrayOf(0x23, 0x1A, 0x2B, 0x3C, 0x4D, 1, 2, 2), bytes)
+        val decoded = OffgridCodec.decode(bytes) as OffgridMessage.Ask
+        assertEquals(sessionId, decoded.sessionId)
+        assertEquals(0x0102, decoded.attempt)
+        assertEquals(OffgridNetwork.SIGNET.code, decoded.network)
         assertNull(OffgridCodec.decode(bytes + 0))
+        assertNull(OffgridCodec.decode(bytes.copyOf(7)))
     }
 
     @Test

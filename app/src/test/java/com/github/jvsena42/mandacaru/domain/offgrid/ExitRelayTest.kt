@@ -308,8 +308,8 @@ class ExitRelayTest {
 
     @Test
     fun `repeated answers count toward the limit for all senders together`() = runTest {
-        val last = askFor(rawTx)
         deliver(alice, rawTx)
+        val last = askFor(rawTx)
         repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
         repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
 
@@ -511,6 +511,26 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `a sent answer for one network is never the answer for a press on another`() = runTest {
+        assertSent(rawTx, deliver(alice, rawTx))
+        val signetAsk = OffgridMessage.Ask(TxChunker.sessionIdOf(rawTx), attempt = 77, network = OffgridNetwork.SIGNET.code)
+
+        assertNull("an ask for signet", relay.onMessage(alice, OffgridCodec.encode(signetAsk)))
+
+        // The exit's node now runs signet; a signet press of the same bytes goes to that node.
+        exitNetwork = OffgridNetwork.SIGNET
+        now = ExitRelay.WINDOW_MS
+        val signetPress = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt = 78, network = OffgridNetwork.SIGNET.code)
+        val replies = signetPress.map { relay.onMessage(alice, OffgridCodec.encode(it))?.let(OffgridCodec::decode) }
+
+        assertTrue("no part answered from the bitcoin submission", replies.dropLast(1).all { it == null })
+        assertSent(rawTx, replies.last())
+        assertEquals(2, rpc.sentRawTransactions.size)
+        val again = OffgridMessage.Ask(TxChunker.sessionIdOf(rawTx), attempt = 78, network = OffgridNetwork.SIGNET.code)
+        assertSent(rawTx, relay.onMessage(alice, OffgridCodec.encode(again))?.let(OffgridCodec::decode))
+    }
+
+    @Test
     fun `an exit whose node is not running hands nothing on`() = runTest {
         exitNetwork = null
 
@@ -575,8 +595,8 @@ class ExitRelayTest {
 
     @Test
     fun `the answer to a sent transaction is repeated only a few times a minute`() = runTest {
-        val last = askFor(rawTx)
         deliver(alice, rawTx)
+        val last = askFor(rawTx)
 
         assertEquals(3, ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW)
         repeat(ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW) { assertNotNull(relay.onMessage(alice, last)) }

@@ -35,9 +35,14 @@ sealed interface OffgridMessage {
 
     /**
      * Sender to exit, when no answer came: "what did you answer for this transaction?". Never
-     * a new submission, so an exit that has forgotten its answer says nothing.
+     * a new submission, so an exit that has forgotten its answer says nothing. [network] is the
+     * [OffgridNetwork] code the press named: an answer for another network is not its answer.
      */
-    class Ask(override val sessionId: Int, override val attempt: Int = 0) : OffgridMessage
+    class Ask(
+        override val sessionId: Int,
+        override val attempt: Int = 0,
+        val network: Int = OffgridNetwork.BITCOIN.code,
+    ) : OffgridMessage
 
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage

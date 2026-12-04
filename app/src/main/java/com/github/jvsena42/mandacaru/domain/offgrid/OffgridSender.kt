@@ -79,6 +79,7 @@ class OffgridSender(
         val attempt = newAttempt()
         val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes, attempt, network.code) }.getOrElse { return Report.TooLarge }
         val sessionId = parts.first().sessionId
+        val ask = OffgridMessage.Ask(sessionId, attempt, network.code)
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.
             var toldIgnored = false
@@ -93,9 +94,9 @@ class OffgridSender(
             }
             val failure = deliverAll(exit, parts, onStep)
             val reply = when {
-                failure == null -> awaitAnswer(exit, OffgridMessage.Ask(sessionId, attempt), onStep) { answer.await() }
+                failure == null -> awaitAnswer(exit, ask, onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
-                failure.isUncertain -> awaitAnswer(exit, OffgridMessage.Ask(sessionId, attempt), onStep) { answer.await() }
+                failure.isUncertain -> awaitAnswer(exit, ask, onStep) { answer.await() }
                 // Parts left over from an earlier try can let the exit finish the transaction
                 // on a part of this one, so an answer that is already in counts.
                 else -> {

@@ -41,9 +41,16 @@ class ExitRelay(
 
     /**
      * The answer to one press the exit took, kept apart from [senders] so no crowd pushes it
-     * out. [attempt] names the press.
+     * out. [attempt] names the press and [network] the network it was meant for.
      */
-    private class Kept(val sender: Long, val sessionId: Int, val attempt: Int, var answer: OffgridMessage, val takenMs: Long)
+    private class Kept(
+        val sender: Long,
+        val sessionId: Int,
+        val attempt: Int,
+        val network: Int,
+        var answer: OffgridMessage,
+        val takenMs: Long,
+    )
 
     private val reassembler = TxReassembler(nowMs)
 
@@ -75,7 +82,8 @@ class ExitRelay(
     suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
         val message = OffgridCodec.decode(bytes)
         if (message !is OffgridMessage.Ask && message !is OffgridMessage.TxPart) return null
-        val answered = keptAnswer(sender, message.sessionId, message.attempt)
+        val network = if (message is OffgridMessage.Ask) message.network else (message as OffgridMessage.TxPart).network
+        val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
         if (message is OffgridMessage.Ask) return answered?.let { repeated(it, message.attempt) }
         val part = message as OffgridMessage.TxPart
         // A part of a press already answered, or of a transaction already sent, never goes near
@@ -88,7 +96,7 @@ class ExitRelay(
         noteAttempt(sender, state, takenMs)
         // "Not known" until the node answers, so a call cut short never leaves an older answer
         // standing for this press.
-        val entry = Kept(sender, complete.sessionId, complete.attempt, outcomeUnknown(complete.sessionId), takenMs)
+        val entry = Kept(sender, complete.sessionId, complete.attempt, complete.network, outcomeUnknown(complete.sessionId), takenMs)
         kept.addLast(entry)
         entry.answer = broadcast(complete)
         return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true)
@@ -96,12 +104,13 @@ class ExitRelay(
 
     /**
      * The newest answer kept for [sender]'s press [attempt] of transaction [sessionId], or else
-     * "sent" from any of its presses: that one is true for every press.
+     * "sent" from any of its presses: that one is true for every press meant for the same
+     * [network], and for no other.
      */
-    private fun keptAnswer(sender: Long, sessionId: Int, attempt: Int): Kept? {
+    private fun keptAnswer(sender: Long, sessionId: Int, attempt: Int, network: Int): Kept? {
         val now = nowMs()
         kept.removeAll { now - it.takenMs >= KEEP_ANSWER_MS }
-        val ofTransaction = kept.filter { it.sender == sender && it.sessionId == sessionId }
+        val ofTransaction = kept.filter { it.sender == sender && it.sessionId == sessionId && it.network == network }
         return ofTransaction.lastOrNull { it.attempt == attempt }
             ?: ofTransaction.lastOrNull { it.answer is OffgridMessage.Sent }
     }

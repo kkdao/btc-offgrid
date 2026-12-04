@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
  * type (low half), then the four byte session id and the two byte attempt.
  *
  * - Transaction part: part index, part count, network code, then the piece of the transaction.
- * - Ask: nothing more.
+ * - Ask: the network code.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  *
@@ -47,6 +47,8 @@ object OffgridCodec {
     private const val NETWORK_OFFSET = 9
     private const val STATUS_OFFSET = 7
     private const val HEADER_BYTES = 7
+    private const val ASK_NETWORK_OFFSET = 7
+    private const val ASK_BYTES = 8
     private const val RESULT_HEADER_BYTES = 8
     private const val SHORT_MASK = 0xFFFF
     private const val STATUS_SENT = 0
@@ -55,7 +57,7 @@ object OffgridCodec {
         is OffgridMessage.TxPart -> encodeTxPart(message)
         is OffgridMessage.Sent -> encodeSent(message)
         is OffgridMessage.Failed -> encodeFailed(message)
-        is OffgridMessage.Ask -> header(TYPE_ASK, message.sessionId, message.attempt, HEADER_BYTES).array()
+        is OffgridMessage.Ask -> encodeAsk(message)
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
@@ -67,7 +69,11 @@ object OffgridCodec {
         return when (head and TYPE_MASK) {
             TYPE_TX_PART -> decodeTxPart(sessionId, attempt, bytes)
             TYPE_RESULT -> decodeResult(sessionId, attempt, bytes)
-            TYPE_ASK -> OffgridMessage.Ask(sessionId, attempt).takeIf { bytes.size == HEADER_BYTES }
+            TYPE_ASK -> if (bytes.size == ASK_BYTES) {
+                OffgridMessage.Ask(sessionId, attempt, bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK)
+            } else {
+                null
+            }
             else -> null
         }
     }
@@ -84,6 +90,11 @@ object OffgridCodec {
             .put(part.network.toByte())
             .put(part.data)
             .array()
+    }
+
+    private fun encodeAsk(ask: OffgridMessage.Ask): ByteArray {
+        require(ask.network in 0..BYTE_MASK) { "Invalid network" }
+        return header(TYPE_ASK, ask.sessionId, ask.attempt, ASK_BYTES).put(ask.network.toByte()).array()
     }
 
     private fun encodeSent(sent: OffgridMessage.Sent): ByteArray {

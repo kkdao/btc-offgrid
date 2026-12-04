@@ -411,13 +411,21 @@ class OffgridSenderTest {
     }
 
     @Test
-    fun `every part names the network the sender was given`() = runTest {
+    fun `every part and the ask name the network the sender was given`() = runTest {
         val onSignet = OffgridSender(link, OffgridNetwork.SIGNET, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
         val report = async { onSignet.send(exit, rawTx, txid) }
         runCurrent()
+        advanceTimeBy(TIMEOUT_MS + 1)
 
-        val networks = link.sent.map { (OffgridCodec.decode(it.second) as OffgridMessage.TxPart).network }
-        assertEquals(List(parts.size) { OffgridNetwork.SIGNET.code }, networks)
+        val networks = link.sent.map {
+            when (val message = OffgridCodec.decode(it.second)) {
+                is OffgridMessage.TxPart -> message.network
+                is OffgridMessage.Ask -> message.network
+                else -> null
+            }
+        }
+        assertEquals(List(parts.size + 1) { OffgridNetwork.SIGNET.code }, networks)
+        assertTrue(OffgridCodec.decode(link.sent.last().second) is OffgridMessage.Ask)
         report.cancel()
     }
 
