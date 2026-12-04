@@ -88,7 +88,7 @@ class OffgridSender(
             }
             val failure = deliverAll(exit, parts, onStep)
             val reply = when {
-                failure == null -> awaitAnswer(exit, parts.last(), onStep) { answer.await() }
+                failure == null -> awaitAnswer(exit, sessionId, onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
                 failure.isUncertain -> {
                     onStep(Step.WaitingForExit)
@@ -109,7 +109,7 @@ class OffgridSender(
     private fun OffgridMessage.toReport(txid: ByteArray): Report = when (this) {
         is OffgridMessage.Sent -> if (this.txid.contentEquals(txid)) Report.ExitSaysSent else Report.WrongAnswer
         is OffgridMessage.Failed -> Report.ExitRefused(error, detail)
-        is OffgridMessage.TxPart -> Report.NoAnswer
+        is OffgridMessage.TxPart, is OffgridMessage.Ask -> Report.NoAnswer
     }
 
     /** The exit's answer for this transaction, or null for anything else heard on the radio. */
@@ -162,19 +162,19 @@ class OffgridSender(
     }
 
     /**
-     * Waits for the exit's answer. When none comes, the last part is sent once more: an exit
-     * that already broadcast the transaction repeats its answer and does not broadcast twice.
+     * Waits for the exit's answer. When none comes, the exit is asked for it once: an ask
+     * only repeats an answer the exit still has, it never hands the transaction on again.
      */
     private suspend fun awaitAnswer(
         exit: Long,
-        lastPart: OffgridMessage.TxPart,
+        sessionId: Int,
         onStep: (Step) -> Unit,
         answer: suspend () -> OffgridMessage,
     ): OffgridMessage? {
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)
-        link.send(exit, OffgridCodec.encode(lastPart))
+        link.send(exit, OffgridCodec.encode(OffgridMessage.Ask(sessionId)))
         return withTimeoutOrNull(resultTimeoutMs) { answer() }
     }
 

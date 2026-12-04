@@ -42,6 +42,8 @@ class ExitRelayTest {
 
     private fun partsOf(tx: ByteArray) = TxChunker.split(tx, TxChunker.MESH_MESSAGE_BYTES)
 
+    private fun askFor(tx: ByteArray) = OffgridCodec.encode(OffgridMessage.Ask(TxChunker.sessionIdOf(tx)))
+
     /** Feeds every part of [tx] through the exit and returns its answer to the last one. */
     private suspend fun deliver(sender: Long, tx: ByteArray): OffgridMessage? {
         var reply: ByteArray? = null
@@ -81,15 +83,21 @@ class ExitRelayTest {
     }
 
     @Test
-    fun `a repeat of the last part gets the same answer and no second broadcast`() = runTest {
+    fun `an ask gets the same answer and no second broadcast`() = runTest {
         val parts = partsOf(rawTx)
         val first = parts.map { relay.onMessage(alice, OffgridCodec.encode(it)) }.last()
 
-        val second = relay.onMessage(alice, OffgridCodec.encode(parts.last()))
+        val second = relay.onMessage(alice, askFor(rawTx))
 
         assertNotNull(first)
         assertArrayEquals(first, second)
         assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `an ask for a transaction the exit never took gets no answer`() = runTest {
+        assertNull(relay.onMessage(alice, askFor(rawTx)))
+        assertEquals(0, rpc.sentRawTransactions.size)
     }
 
     @Test
@@ -274,7 +282,7 @@ class ExitRelayTest {
 
     @Test
     fun `repeated answers count toward the limit for all senders together`() = runTest {
-        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        val last = askFor(rawTx)
         deliver(alice, rawTx)
         repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
         repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
@@ -285,7 +293,7 @@ class ExitRelayTest {
     @Test
     fun `asking again after an unclear outcome hears that outcome, not too many requests`() = runTest {
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
-        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        val last = askFor(rawTx)
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
 
         now = ExitRelay.WINDOW_MS - 1
@@ -309,12 +317,31 @@ class ExitRelayTest {
     }
 
     @Test
-    fun `sent is kept far longer than other answers`() = runTest {
+    fun `sent is kept for an hour against a second broadcast`() = runTest {
+        assertEquals(60 * 60 * 1000L, ExitRelay.KEEP_ANSWER_MS)
         deliver(alice, rawTx)
 
-        now = ExitRelay.KEEP_SENT_MS - 1
+        now = ExitRelay.KEEP_ANSWER_MS - 1
         assertSent(rawTx, deliver(alice, rawTx))
         assertEquals(1, rpc.sentRawTransactions.size)
+
+        now = ExitRelay.KEEP_ANSWER_MS
+        assertSent(rawTx, deliver(alice, rawTx))
+        assertEquals(2, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a one part transaction sent again after a refusal goes to the node after the sender's minute`() = runTest {
+        val small = transaction(seed = 5, size = 100)
+        rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
+        deliver(alice, small)
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+
+        now = ExitRelay.WINDOW_MS
+        val later = deliver(alice, small)
+
+        assertTrue("expected Sent, got $later", later is OffgridMessage.Sent)
+        assertEquals(2, rpc.sentRawTransactions.size)
     }
 
     @Test
@@ -322,26 +349,38 @@ class ExitRelayTest {
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
         assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
 
-        // The sender asks with the last part alone, a full wait after its last part.
-        now = OffgridSender.RESULT_TIMEOUT_MS + 5_000L
-        val again = relay.onMessage(alice, OffgridCodec.encode(partsOf(rawTx).last()))?.let(OffgridCodec::decode)
+        // Three tries of the last part, then the sender's wait: about the latest it asks.
+        now = 3 * 70_000L + OffgridSender.RESULT_TIMEOUT_MS
+        val again = relay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode)
 
         assertFailed(RelayError.OUTCOME_UNKNOWN, again)
         assertEquals(1, rpc.sentRawTransactions.size)
     }
 
     @Test
-    fun `a one part transaction is not handed to the node again when the sender asks`() = runTest {
+    fun `an ask never hands a transaction to the node, even once its answer is forgotten`() = runTest {
         val small = transaction(seed = 5, size = 100)
         assertEquals(1, partsOf(small).size)
         rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
         deliver(alice, small)
 
-        now = OffgridSender.RESULT_TIMEOUT_MS + 5_000L
-        val again = deliver(alice, small)
+        now = ExitRelay.KEEP_ANSWER_MS
+        val again = relay.onMessage(alice, askFor(small))
 
-        assertEquals(RelayError.OUTCOME_UNKNOWN, (again as? OffgridMessage.Failed)?.error)
+        assertNull(again)
         assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `a first part arriving again does not erase the kept answer`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+
+        now = 5_000L
+        relay.onMessage(alice, OffgridCodec.encode(partsOf(rawTx).first()))
+        val again = relay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode)
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, again)
     }
 
     @Test
@@ -350,13 +389,9 @@ class ExitRelayTest {
         val slowRelay = ExitRelay(decoder, SlowNode(rpc, delayMs = 20_000L) { now += it }) { now }
         rpc.sendRawTransactionResult = Result.failure(ConnectException("Connection refused"))
         slowRelay.onMessage(alice, OffgridCodec.encode(partsOf(small).single()))
-        rpc.sendRawTransactionResult = nodeAnswers(TXID)
 
         now = ExitRelay.KEEP_ANSWER_MS
-        val later = slowRelay.onMessage(alice, OffgridCodec.encode(partsOf(small).single()))?.let(OffgridCodec::decode)
-
-        assertTrue("expected Sent, got $later", later is OffgridMessage.Sent)
-        assertEquals(2, rpc.sentRawTransactions.size)
+        assertNull(slowRelay.onMessage(alice, askFor(small)))
     }
 
     @Test
@@ -369,7 +404,7 @@ class ExitRelayTest {
 
         // Past the crowd's own limits, inside the time the answer is kept.
         now = ExitRelay.WINDOW_MS + 1_000L
-        val again = relay.onMessage(alice, OffgridCodec.encode(partsOf(rawTx).last()))?.let(OffgridCodec::decode)
+        val again = relay.onMessage(alice, askFor(rawTx))?.let(OffgridCodec::decode)
 
         assertFailed(RelayError.OUTCOME_UNKNOWN, again)
         assertEquals(sentBefore, rpc.sentRawTransactions.size)
@@ -377,7 +412,7 @@ class ExitRelayTest {
 
     @Test
     fun `the answer to a sent transaction is repeated only a few times a minute`() = runTest {
-        val last = OffgridCodec.encode(partsOf(rawTx).last())
+        val last = askFor(rawTx)
         deliver(alice, rawTx)
 
         assertEquals(3, ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW)

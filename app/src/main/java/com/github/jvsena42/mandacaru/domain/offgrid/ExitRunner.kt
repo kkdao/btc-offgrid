@@ -60,6 +60,7 @@ class ExitRunner(
     private fun describe(message: RadioMessage, from: String): String =
         when (val decoded = OffgridCodec.decode(message.bytes)) {
             is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from"
+            is OffgridMessage.Ask -> "Exit: $from asks for its answer"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
 

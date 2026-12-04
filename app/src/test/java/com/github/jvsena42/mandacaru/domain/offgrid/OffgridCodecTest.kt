@@ -89,9 +89,21 @@ class OffgridCodecTest {
     }
 
     @Test
+    fun `an ask is version and type then the session id, nothing more`() {
+        val bytes = OffgridCodec.encode(OffgridMessage.Ask(sessionId))
+
+        assertArrayEquals(byteArrayOf(0x13, 0x1A, 0x2B, 0x3C, 0x4D), bytes)
+        val decoded = OffgridCodec.decode(bytes)
+        assertTrue("got $decoded", decoded is OffgridMessage.Ask && decoded.sessionId == sessionId)
+        assertNull(OffgridCodec.decode(bytes + 0))
+    }
+
+    @Test
     fun `messages that are too short or too long are dropped`() {
         assertNull(OffgridCodec.decode(ByteArray(0)))
         assertNull(OffgridCodec.decode(byteArrayOf(0x11, 0, 0, 0, 1)))
+        // A result with no status byte.
+        assertNull(OffgridCodec.decode(byteArrayOf(0x12, 0, 0, 0, 1)))
         // A transaction part with a header and no data.
         assertNull(OffgridCodec.decode(byteArrayOf(0x11, 0, 0, 0, 1, 0, 1)))
         assertNull(OffgridCodec.decode(byteArrayOf(0x11, 0, 0, 0, 1, 0, 1) + ByteArray(227)))
@@ -106,7 +118,7 @@ class OffgridCodecTest {
 
         assertNull(OffgridCodec.decode(byteArrayOf(0x21) + tail))
         assertNull(OffgridCodec.decode(byteArrayOf(0x01) + tail))
-        assertNull(OffgridCodec.decode(byteArrayOf(0x13) + tail))
+        assertNull(OffgridCodec.decode(byteArrayOf(0x14) + tail))
         assertNull(OffgridCodec.decode(byteArrayOf(0x10) + tail))
         assertTrue(OffgridCodec.decode(byteArrayOf(0x11) + tail) is OffgridMessage.TxPart)
     }

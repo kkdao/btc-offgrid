@@ -9,6 +9,7 @@ import java.nio.ByteBuffer
  * type (low half), then the four byte session id.
  *
  * - Transaction part: part index, part count, then the piece of the transaction.
+ * - Ask: nothing more.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  *
@@ -30,6 +31,7 @@ object OffgridCodec {
     private const val VERSION = 1
     private const val TYPE_TX_PART = 1
     private const val TYPE_RESULT = 2
+    private const val TYPE_ASK = 3
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -38,6 +40,7 @@ object OffgridCodec {
     private const val INDEX_OFFSET = 5
     private const val COUNT_OFFSET = 6
     private const val STATUS_OFFSET = 5
+    private const val HEADER_BYTES = 5
     private const val RESULT_HEADER_BYTES = 6
     private const val STATUS_SENT = 0
 
@@ -45,16 +48,18 @@ object OffgridCodec {
         is OffgridMessage.TxPart -> encodeTxPart(message)
         is OffgridMessage.Sent -> encodeSent(message)
         is OffgridMessage.Failed -> encodeFailed(message)
+        is OffgridMessage.Ask -> header(TYPE_ASK, message.sessionId, HEADER_BYTES).array()
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
-        if (bytes.size !in RESULT_HEADER_BYTES..MAX_MESSAGE_BYTES) return null
+        if (bytes.size !in HEADER_BYTES..MAX_MESSAGE_BYTES) return null
         val head = bytes[0].toInt() and BYTE_MASK
         if (head ushr VERSION_SHIFT != VERSION) return null
         val sessionId = ByteBuffer.wrap(bytes, SESSION_ID_OFFSET, Int.SIZE_BYTES).int
         return when (head and TYPE_MASK) {
             TYPE_TX_PART -> decodeTxPart(sessionId, bytes)
             TYPE_RESULT -> decodeResult(sessionId, bytes)
+            TYPE_ASK -> OffgridMessage.Ask(sessionId).takeIf { bytes.size == HEADER_BYTES }
             else -> null
         }
     }
@@ -117,6 +122,7 @@ object OffgridCodec {
     }
 
     private fun decodeResult(sessionId: Int, bytes: ByteArray): OffgridMessage? {
+        if (bytes.size < RESULT_HEADER_BYTES) return null
         val status = bytes[STATUS_OFFSET].toInt() and BYTE_MASK
         val rest = bytes.copyOfRange(RESULT_HEADER_BYTES, bytes.size)
         if (status == STATUS_SENT) {

@@ -202,6 +202,24 @@ class ExitRunnerTest {
         OffgridCodec.encode(TxChunker.split(ByteArray(60) { (it + seed).toByte() }, TxChunker.MESH_MESSAGE_BYTES).single())
 
     @Test
+    fun `a one part transaction whose answer was lost is asked for, not sent to the node again`() = runTest {
+        startExit()
+        rpc.sendRawTransactionResult = Result.failure(java.net.SocketTimeoutException("timeout"))
+        var answers = 0
+        exitRadio.onSend = { to, bytes ->
+            // The first answer is lost on the air; the radio still reports it acknowledged.
+            if (to == senderId && answers++ > 0) senderRadio.receive(exitId, bytes)
+            SendResult.Delivered
+        }
+        val small = ByteArray(100) { (it * 3).toByte() }
+
+        val report = sender.send(exitId, small, txid)
+
+        assertEquals(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""), report)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
     fun `the log says what the exit did`() = runTest {
         startExit()
 

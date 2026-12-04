@@ -21,6 +21,12 @@ sealed interface OffgridMessage {
         val data: ByteArray,
     ) : OffgridMessage
 
+    /**
+     * Sender to exit, when no answer came: "what did you answer for this transaction?". Never
+     * a new submission, so an exit that has forgotten its answer says nothing.
+     */
+    class Ask(override val sessionId: Int) : OffgridMessage
+
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray) : OffgridMessage
 

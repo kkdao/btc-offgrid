@@ -329,13 +329,14 @@ class OffgridSenderTest {
     }
 
     @Test
-    fun `with no answer the last part is asked once more and then it gives up`() = runTest {
+    fun `with no answer the exit is asked once for it and then it gives up`() = runTest {
         val steps = mutableListOf<Step>()
         val report = startSend(steps)
 
         advanceTimeBy(TIMEOUT_MS + 1)
         assertEquals(parts.size + 1, link.sent.size)
-        assertArrayEquals(OffgridCodec.encode(parts.last()), link.sent.last().second)
+        val ask = OffgridCodec.decode(link.sent.last().second)
+        assertTrue("got $ask", ask is OffgridMessage.Ask && ask.sessionId == parts.first().sessionId)
         assertEquals(Step.AskingAgain, steps.last())
         assertFalse(report.isCompleted)
 
