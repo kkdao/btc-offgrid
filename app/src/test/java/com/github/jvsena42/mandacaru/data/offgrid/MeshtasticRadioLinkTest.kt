@@ -109,7 +109,16 @@ class MeshtasticRadioLinkTest {
 
     @Test
     fun `a message with no acknowledgement may have left the phone`() {
-        for (failure in listOf(SendFailure.AckTimeout, SendFailure.MaxRetransmit, SendFailure.Timeout, SendFailure.NoRoute)) {
+        val kinds = listOf(
+            SendFailure.AckTimeout,
+            SendFailure.MaxRetransmit,
+            SendFailure.Timeout,
+            SendFailure.NoRoute,
+            // A relay radio on the way can report these too.
+            SendFailure.RateLimited,
+            SendFailure.DutyCycleLimit,
+        )
+        for (failure in kinds) {
             assertTrue("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
         }
     }
@@ -118,10 +127,9 @@ class MeshtasticRadioLinkTest {
     fun `a message the radio never transmitted did not leave the phone`() {
         val kinds = listOf(
             SendFailure.HandshakeFailed,
-            SendFailure.RateLimited,
-            SendFailure.DutyCycleLimit,
             SendFailure.QueueFull,
             SendFailure.Cancelled,
+            SendFailure.Other(Routing.Error.PKI_UNKNOWN_PUBKEY),
         )
         for (failure in kinds) assertFalse("$failure", MeshtasticRadioLink.failureOf(failure).mayHaveLeft)
     }
