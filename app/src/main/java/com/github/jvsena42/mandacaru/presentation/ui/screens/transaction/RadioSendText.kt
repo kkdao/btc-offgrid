@@ -62,7 +62,8 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
     val outcome = when {
         report.isUncertain -> "No answer came. It may or may not have been sent. $SAFE_AGAIN"
         report.reachedNothing -> "Nothing was sent."
-        else -> "The exit radio did not get every part, so it most likely sent nothing. $SAFE_AGAIN"
+        // The exit may still hold the other parts from an earlier try, so what it did is not known.
+        else -> "This try stopped there; whether the exit sent it is not known. $SAFE_AGAIN"
     }
     return "$what $outcome"
 }

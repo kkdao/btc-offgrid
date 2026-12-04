@@ -72,8 +72,8 @@ class RadioSendTextTest {
     fun `an earlier part that was not confirmed makes no claim that it did not arrive`() {
         val text = notDelivered(index = 0, reason = SendFailureReason.NO_ACK, mayHaveArrived = true)
 
-        val expected = "Part 1 of 3 was not confirmed by the exit radio. The exit radio did not get every part, " +
-            "so it most likely sent nothing. Sending the same transaction again is safe."
+        val expected = "Part 1 of 3 was not confirmed by the exit radio. This try stopped there; " +
+            "whether the exit sent it is not known. Sending the same transaction again is safe."
         assertEquals(expected, text)
     }
 
