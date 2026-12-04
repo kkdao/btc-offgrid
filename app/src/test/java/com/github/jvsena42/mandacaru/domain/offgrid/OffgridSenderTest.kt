@@ -114,7 +114,8 @@ class OffgridSenderTest {
         val report = startSend()
 
         assertFalse(report.isCompleted)
-        advanceTimeBy(TIMEOUT_MS + 1)
+        // A wait, an ask, and a second wait.
+        advanceTimeBy(2 * TIMEOUT_MS + 2)
 
         val expected = Report.PartNotDelivered(
             index = parts.size - 1,
@@ -125,24 +126,23 @@ class OffgridSenderTest {
         assertEquals(expected, report.await())
     }
 
-    /** The last part leaves the phone unconfirmed once, then the radio is gone for the retry. */
-    private fun lastPartLeavesThenRadioDrops() {
+    /** The last part leaves the phone and its acknowledgement never comes. */
+    private fun lastPartLeavesUnconfirmed() {
         val last = OffgridCodec.encode(parts.last())
-        var tries = 0
         link.onSend = { _, bytes ->
-            when {
-                !bytes.contentEquals(last) -> SendResult.Delivered
-                tries++ == 0 -> SendResult.Failed(SendFailureReason.NO_ACK)
-                else -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
-            }
+            if (bytes.contentEquals(last)) SendResult.Failed(SendFailureReason.NO_ACK) else SendResult.Delivered
         }
     }
 
     @Test
-    fun `an answer is still taken when the last part may have arrived and the retry finds the radio gone`() = runTest {
-        lastPartLeavesThenRadioDrops()
+    fun `a last part that may have arrived is not sent again, the exit is asked instead`() = runTest {
+        lastPartLeavesUnconfirmed()
         val report = startSend()
 
+        assertEquals("not sent again", parts.size, link.sent.size)
+        advanceTimeBy(TIMEOUT_MS + 1)
+        assertEquals(parts.size + 1, link.sent.size)
+        assertTrue(OffgridCodec.decode(link.sent.last().second) is OffgridMessage.Ask)
         link.receive(exit, sent())
 
         assertEquals(Report.ExitSaysSent, report.await())
@@ -150,14 +150,14 @@ class OffgridSenderTest {
 
     @Test
     fun `a last part that may have arrived is never reported as surely not sent`() = runTest {
-        lastPartLeavesThenRadioDrops()
+        lastPartLeavesUnconfirmed()
         val report = startSend()
 
         assertFalse("waits for the exit's answer", report.isCompleted)
-        advanceTimeBy(TIMEOUT_MS + 1)
+        advanceTimeBy(2 * TIMEOUT_MS + 2)
 
         val result = report.await() as Report.PartNotDelivered
-        assertEquals(SendFailureReason.NOT_CONNECTED, result.failure.reason)
+        assertEquals(SendFailureReason.NO_ACK, result.failure.reason)
         assertTrue(result.mayHaveArrived)
         assertTrue(result.isUncertain)
     }

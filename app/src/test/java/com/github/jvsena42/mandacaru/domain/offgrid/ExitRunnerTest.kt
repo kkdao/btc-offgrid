@@ -12,6 +12,7 @@ import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -214,6 +215,35 @@ class ExitRunnerTest {
         val small = ByteArray(100) { (it * 3).toByte() }
 
         val report = sender.send(exitId, small, txid)
+
+        assertEquals(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""), report)
+        assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `one press reaches the node once when the acknowledgement and the answer are both lost`() = runTest {
+        // The exit's clock is the test's, so the sender's waits pass on it too.
+        val clockedRunner = ExitRunner(exitRadio, ExitRelay(decoder, rpc) { testScheduler.currentTime }, log)
+        senderRadio.onSend = { to, bytes ->
+            if (to == exitId) exitRadio.receive(senderId, bytes)
+            // The exit radio got it, but no acknowledgement comes back within the wait.
+            if (OffgridCodec.decode(bytes) is OffgridMessage.TxPart) {
+                delay(70_000L)
+                SendResult.Failed(SendFailureReason.NO_ACK)
+            } else {
+                SendResult.Delivered
+            }
+        }
+        var answers = 0
+        exitRadio.onSend = { to, bytes ->
+            if (to == senderId && answers++ > 0) senderRadio.receive(exitId, bytes)
+            SendResult.Delivered
+        }
+        rpc.sendRawTransactionResult = Result.failure(java.net.SocketTimeoutException("timeout"))
+        backgroundScope.launch { clockedRunner.run() }
+        runCurrent()
+
+        val report = sender.send(exitId, ByteArray(100) { (it * 5).toByte() }, txid)
 
         assertEquals(Report.ExitRefused(RelayError.OUTCOME_UNKNOWN, ""), report)
         assertEquals(1, rpc.sentRawTransactions.size)

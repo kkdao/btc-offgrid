@@ -90,10 +90,7 @@ class OffgridSender(
             val reply = when {
                 failure == null -> awaitAnswer(exit, sessionId, onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
-                failure.isUncertain -> {
-                    onStep(Step.WaitingForExit)
-                    withTimeoutOrNull(resultTimeoutMs) { answer.await() }
-                }
+                failure.isUncertain -> awaitAnswer(exit, sessionId, onStep) { answer.await() }
                 // Parts left over from an earlier try can let the exit finish the transaction
                 // on a part of this one, so an answer that is already in counts.
                 else -> {
@@ -137,7 +134,8 @@ class OffgridSender(
 
     /**
      * Returns null when the part was acknowledged, else the last failure and whether any try
-     * left the phone: such a try may have reached the exit radio with only its acknowledgement lost.
+     * left the phone: such a try may have reached the exit radio with only its acknowledgement
+     * lost. An earlier part is tried again freely, since the exit only stores it.
      */
     private suspend fun deliver(exit: Long, part: OffgridMessage.TxPart, onStep: (Step) -> Unit): Undelivered? {
         val bytes = OffgridCodec.encode(part)
@@ -155,6 +153,9 @@ class OffgridSender(
                     failure = result
                     if (result.mayHaveLeft) mayHaveArrived = true
                     if (result.reason in NO_RETRY) return Undelivered(result, mayHaveArrived)
+                    // A last part that may have arrived is not sent again: a copy that lands
+                    // after the exit's minute would be a second submission. The exit is asked.
+                    if (result.mayHaveLeft && part.index == part.count - 1) return Undelivered(result, true)
                 }
             }
         }
