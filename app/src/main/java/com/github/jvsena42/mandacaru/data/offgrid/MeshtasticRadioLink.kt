@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
@@ -41,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
+import org.meshtastic.proto.AdminMessage
 import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.MeshPacket
@@ -103,6 +106,9 @@ class MeshtasticRadioLink(
     private val found = ConcurrentHashMap<String, DiscoveredRadio>()
     private val requests = LatestRequest(scope)
 
+    /** Codes this app sent, by radio id, so a later read of the radio can say whether it took them. Never logged. */
+    private val sentCodes = ConcurrentHashMap<Long, Int>()
+
     @Volatile
     private var client: RadioClient? = null
     private var watcher: Job? = null
@@ -158,12 +164,21 @@ class MeshtasticRadioLink(
     /**
      * Sets a fixed pairing code on the connected radio, when it is [radioId]. Bluetooth is kept
      * on whatever the radio reported before, so the change cannot leave the radio unreachable.
+     * The library first reads the radio's Bluetooth settings and sends nothing when that fails,
+     * so whether the new settings were built tells a change never sent from one that may have left.
      */
     override suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
             ?: return PairingCodeResult.NOT_SENT
-        val result = runSuspendCatching { current.admin.setBluetoothConfig { withOwnCode(this, code) } }.getOrNull()
-        return if (result is AdminResult.Success) PairingCodeResult.SENT else PairingCodeResult.NOT_CONFIRMED
+        var built = false
+        val result = runSuspendCatching {
+            current.admin.setBluetoothConfig {
+                built = true
+                withOwnCode(this, code)
+            }
+        }.getOrNull()
+        if (built) sentCodes[radioId] = code
+        return pairingResultOf(built, result)
     }
 
     /**
@@ -248,8 +263,17 @@ class MeshtasticRadioLink(
                     log.add("Radio: ${describe(it)}")
                 }
         }
+        // The radio's Bluetooth settings, read from the radio itself at each connection. The
+        // library's own copy also takes in local writes the radio never confirmed.
+        val bluetooth = MutableStateFlow<BluetoothConfig?>(null)
         launch {
-            combine(current.ownNode, current.configBundle, ::toOwnRadio).distinctUntilChanged().collect { own ->
+            current.connection.collectLatest { state ->
+                bluetooth.value = null
+                if (state is ConnectionState.Connected) bluetooth.value = readBluetooth(current)
+            }
+        }
+        launch {
+            combine(current.ownNode, current.configBundle, bluetooth, ::toOwnRadio).distinctUntilChanged().collect { own ->
                 _ownRadio.value = own
                 own?.let { log.add("Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}") }
             }
@@ -275,11 +299,25 @@ class MeshtasticRadioLink(
         is RadioState.Failed -> "failed: ${state.reason}"
     }
 
-    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?): OwnRadio? {
+    private suspend fun readBluetooth(current: RadioClient): BluetoothConfig? {
+        val answer = runSuspendCatching { current.admin.getConfig(AdminMessage.ConfigType.BLUETOOTH_CONFIG) }.getOrNull()
+        val fresh = (answer as? AdminResult.Success)?.value?.bluetooth
+        if (fresh == null) log.add("Radio: could not read its Bluetooth settings")
+        return fresh
+    }
+
+    /** [bluetooth] is the radio's own answer from this connection, null until it came. */
+    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?): OwnRadio? {
         node ?: return null
+        val id = unsigned(node.num)
         val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
-        val bluetooth = config?.configs?.firstNotNullOfOrNull { it.bluetooth }
-        return OwnRadio(id = unsigned(node.num), name = nameOf(node), region = region?.name, pairing = pairingOf(bluetooth))
+        return OwnRadio(
+            id = id,
+            name = nameOf(node),
+            region = region?.name,
+            pairing = pairingOf(bluetooth),
+            newCode = newCodeOf(bluetooth, sentCodes[id]),
+        )
     }
 
     private fun toRadioNode(node: NodeInfo) = RadioNode(
@@ -326,6 +364,25 @@ class MeshtasticRadioLink(
             BluetoothConfig.PairingMode.RANDOM_PIN -> Pairing.RANDOM_CODE
             BluetoothConfig.PairingMode.FIXED_PIN ->
                 if (bluetooth.fixed_pin == DEFAULT_PAIRING_CODE) Pairing.DEFAULT_CODE else Pairing.OWN_CODE
+        }
+
+        /**
+         * Whether a radio whose own settings read [bluetooth] took the code [sent] this app sent
+         * it. Only an exact match counts: another code of its own is not the one written down.
+         */
+        fun newCodeOf(bluetooth: BluetoothConfig?, sent: Int?): NewCode = when {
+            sent == null -> NewCode.NONE
+            bluetooth == null -> NewCode.NOT_READ
+            bluetooth.enabled && bluetooth.mode == BluetoothConfig.PairingMode.FIXED_PIN && bluetooth.fixed_pin == sent ->
+                NewCode.TAKEN
+            else -> NewCode.NOT_TAKEN
+        }
+
+        /** How a pairing code write ended: [built] says whether the library got as far as building it. */
+        fun pairingResultOf(built: Boolean, result: AdminResult<Unit>?): PairingCodeResult = when {
+            !built -> PairingCodeResult.NOT_SENT
+            result is AdminResult.Success -> PairingCodeResult.SENT
+            else -> PairingCodeResult.NOT_CONFIRMED
         }
 
         /** [current] with Bluetooth on and [code] as its fixed pairing code; the rest kept. */

@@ -256,9 +256,12 @@
     <string name="radio_field_region">region</string>
     <string name="radio_region_unset">Region not set. Set it in the Meshtastic app first, or the radio will not transmit.</string>
     <string name="radio_field_pairing">pairing</string>
-    <string name="radio_pairing_own">own code</string>
-    <string name="radio_pairing_random">a new code on the radio\'s screen each time</string>
-    <string name="radio_pairing_not_reported">not reported yet</string>
+    <string name="radio_pairing_own">custom fixed code</string>
+    <string name="radio_pairing_random">random code for each new pairing</string>
+    <string name="radio_pairing_not_reported">not read from the radio yet</string>
+    <string name="radio_new_code_taken">The radio\'s own settings show the new code you wrote down.</string>
+    <string name="radio_new_code_not_taken">The radio\'s own settings do not show the new code you were given. Its pairing is below.</string>
+    <string name="radio_new_code_not_read">The radio\'s settings could not be read, so whether it took the new code is not known.</string>
     <string name="radio_pairing_easy">This radio pairs over Bluetooth with no code or with 123456, so anyone near it can connect to it while this phone is not connected.</string>
     <string name="radio_pairing_new">set a new pairing code</string>
     <string name="radio_pairing_offer">New pairing code: %1$s. Write it down first: pairing any phone with this radio again needs it.</string>

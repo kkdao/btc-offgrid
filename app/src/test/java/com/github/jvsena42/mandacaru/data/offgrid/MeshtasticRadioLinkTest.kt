@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
+import com.github.jvsena42.mandacaru.domain.offgrid.NewCode
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -29,6 +30,7 @@ import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
+import org.meshtastic.sdk.AdminResult
 import org.meshtastic.sdk.MeshEvent
 import org.meshtastic.sdk.MessageId
 import org.meshtastic.sdk.NodeId
@@ -98,6 +100,33 @@ class MeshtasticRadioLinkTest {
         assertTrue(after.enabled)
         assertEquals(BluetoothConfig.PairingMode.FIXED_PIN, after.mode)
         assertEquals(482_913, after.fixed_pin)
+    }
+
+    @Test
+    fun `only the radio's own settings with exactly the code sent count as taken`() {
+        val sent = 482_913
+        val fixed = BluetoothConfig.PairingMode.FIXED_PIN
+
+        assertEquals(NewCode.TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent), sent))
+        assertEquals("another code of its own", NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, 111_111), sent))
+        assertEquals(NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, DEFAULT_PAIRING_CODE), sent))
+        assertEquals(NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(BluetoothConfig.PairingMode.RANDOM_PIN, sent), sent))
+        assertEquals("Bluetooth off", NewCode.NOT_TAKEN, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent, enabled = false), sent))
+        assertEquals("not read yet", NewCode.NOT_READ, MeshtasticRadioLink.newCodeOf(null, sent))
+        assertEquals("nothing sent", NewCode.NONE, MeshtasticRadioLink.newCodeOf(bluetooth(fixed, sent), null))
+    }
+
+    @Test
+    fun `a write the library never built was not sent`() {
+        assertEquals(PairingCodeResult.NOT_SENT, MeshtasticRadioLink.pairingResultOf(false, null))
+        assertEquals(PairingCodeResult.NOT_SENT, MeshtasticRadioLink.pairingResultOf(false, AdminResult.Success(Unit)))
+    }
+
+    @Test
+    fun `a built write is sent on success and unconfirmed otherwise`() {
+        assertEquals(PairingCodeResult.SENT, MeshtasticRadioLink.pairingResultOf(true, AdminResult.Success(Unit)))
+        assertEquals(PairingCodeResult.NOT_CONFIRMED, MeshtasticRadioLink.pairingResultOf(true, AdminResult.Timeout))
+        assertEquals(PairingCodeResult.NOT_CONFIRMED, MeshtasticRadioLink.pairingResultOf(true, null))
     }
 
     @Test

@@ -31,6 +31,9 @@ class RadioViewModel(
     /** A pairing code shown for the radio [radioId], not set yet. */
     private data class PairingOffer(val radioId: Long, val code: Int)
 
+    /** What the screen says about a code tried on the radio [radioId]; it names the code. */
+    private data class PairingResult(val radioId: Long, val text: String)
+
     /** What only this screen knows: the running scan and whether a restart is owed. */
     private data class Local(
         val isScanning: Boolean = false,
@@ -39,7 +42,7 @@ class RadioViewModel(
         val needsRestart: Boolean = false,
         val pairingOffer: PairingOffer? = null,
         val isSettingPairingCode: Boolean = false,
-        val pairingMessage: String = "",
+        val pairingResult: PairingResult? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -66,7 +69,8 @@ class RadioViewModel(
             // An offer shows only beside the radio it was made for.
             pairingCodeOffer = local.pairingOffer?.takeIf { it.radioId == radio.ownRadio?.id }?.code,
             isSettingPairingCode = local.isSettingPairingCode,
-            pairingMessage = local.pairingMessage,
+            // A result names its code, so it shows only beside its own radio, or with none connected.
+            pairingMessage = local.pairingResult?.takeIf { radio.ownRadio == null || it.radioId == radio.ownRadio.id }?.text.orEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
 
@@ -95,7 +99,7 @@ class RadioViewModel(
                 log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
             }
             RadioAction.OnClickNewPairingCode -> offerPairingCode()
-            RadioAction.OnConfirmPairingCode -> setPairingCode()
+            is RadioAction.OnConfirmPairingCode -> setPairingCode(action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
         }
     }
@@ -104,8 +108,9 @@ class RadioViewModel(
      * Sets the code the user was shown. The code never goes to the log, which users copy and
      * share; only the screen shows it.
      */
-    private fun setPairingCode() {
-        val offer = local.value.pairingOffer ?: return
+    private fun setPairingCode(shownCode: Int) {
+        // Only the code on screen when the user tapped is ever set.
+        val offer = local.value.pairingOffer?.takeIf { it.code == shownCode } ?: return
         if (local.value.isSettingPairingCode) return
         local.update { it.copy(isSettingPairingCode = true) }
         viewModelScope.launch {
@@ -114,23 +119,28 @@ class RadioViewModel(
             log.add("Radio: new pairing code for ${radioIdText(offer.radioId)} ${resultText(result)}")
             local.update {
                 it.copy(
+                    // No other offer can be open: none is made while a code is being set.
                     pairingOffer = null,
                     isSettingPairingCode = false,
-                    pairingMessage = pairingMessage(result, offer.radioId, offer.code),
+                    pairingResult = PairingResult(offer.radioId, pairingMessage(result, offer.radioId, offer.code)),
                 )
             }
         }
     }
 
-    /** Offers a code for the radio connected now; a connect, disconnect or cancel drops it. */
+    /**
+     * Offers a code for the radio connected now; a connect, disconnect or cancel drops it. An
+     * offer still open, or a code being set, is never replaced.
+     */
     private fun offerPairingCode() {
         val radioId = link.ownRadio.value?.id ?: return
-        local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode()), pairingMessage = "") }
+        if (local.value.pairingOffer != null || local.value.isSettingPairingCode) return
+        local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode()), pairingResult = null) }
     }
 
     private fun resultText(result: PairingCodeResult): String = when (result) {
         PairingCodeResult.SENT -> "sent, not confirmed until the radio reports it"
-        PairingCodeResult.NOT_SENT -> "not sent, that radio is not connected"
+        PairingCodeResult.NOT_SENT -> "not sent, the radio was not connected or its settings could not be read"
         PairingCodeResult.NOT_CONFIRMED -> "not confirmed by the radio"
     }
 
@@ -169,8 +179,10 @@ class RadioViewModel(
             return when (result) {
                 PairingCodeResult.SENT ->
                     "The new pairing code $code was sent to radio $radio, which may restart. Keep the code. " +
-                        "Once it is connected again, this tab says \"own code\" if the radio took it."
-                PairingCodeResult.NOT_SENT -> "Radio $radio is not connected, so nothing was changed."
+                        "Once it is connected again, this tab reads the radio's settings and says whether it took the code."
+                PairingCodeResult.NOT_SENT ->
+                    "No change was sent to radio $radio: it is not the radio connected now, " +
+                        "or its Bluetooth settings could not be read."
                 PairingCodeResult.NOT_CONFIRMED ->
                     "Radio $radio did not confirm the new pairing code $code. Keep the code: " +
                         "the radio may use it, or still the earlier setting."
