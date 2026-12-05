@@ -263,7 +263,7 @@
     <string name="radio_field_battery">battery</string>
     <string name="radio_battery_low">The radio\'s battery is low. Charge it before sending.</string>
     <string name="radio_pairing_own">custom fixed code</string>
-    <string name="radio_pairing_random">random code for each new pairing</string>
+    <string name="radio_pairing_random">code on its screen</string>
     <string name="radio_pairing_not_reported">not read from the radio yet</string>
     <string name="radio_pairing_easy">This radio pairs over Bluetooth with no code or with 123456, so anyone near it can connect to it while this phone is not connected.</string>
     <string name="radio_pairing_new">set a new pairing code</string>
