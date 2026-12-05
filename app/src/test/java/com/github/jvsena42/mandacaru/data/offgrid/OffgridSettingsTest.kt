@@ -48,6 +48,17 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `the radio picked is read back after a restart, and a disconnect forgets it`() = runTest {
+        settings().setRadioAddress(ADDRESS)
+
+        assertEquals(ADDRESS, settings().radioAddress())
+
+        settings().setRadioAddress(null)
+
+        assertNull(settings().radioAddress())
+    }
+
+    @Test
     fun `sender only is read back after a restart`() = runTest {
         settings().setSenderOnly(true)
 
@@ -214,6 +225,7 @@ class OffgridSettingsTest {
     }
 
     private companion object {
+        const val ADDRESS = "AA:BB:CC:DD:EE:01"
         const val EXIT = 0xA1B2_C3D4L
     }
 }

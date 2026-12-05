@@ -24,5 +24,6 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     TOR_MODE(stringPreferencesKey("TOR_MODE")),
     OFFGRID_EXIT_MODE(stringPreferencesKey("OFFGRID_EXIT_MODE")),
     OFFGRID_SENDER_ONLY(stringPreferencesKey("OFFGRID_SENDER_ONLY")),
-    OFFGRID_EXIT_ID(stringPreferencesKey("OFFGRID_EXIT_ID"))
+    OFFGRID_EXIT_ID(stringPreferencesKey("OFFGRID_EXIT_ID")),
+    OFFGRID_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RADIO_ADDRESS"))
 }

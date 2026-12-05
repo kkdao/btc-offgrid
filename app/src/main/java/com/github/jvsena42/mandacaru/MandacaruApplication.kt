@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.AppUpdateRepository
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
@@ -34,6 +35,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.reconnectLastRadio
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.DefaultDescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
@@ -49,6 +51,10 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.Transac
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.SettingsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsViewModel
 import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
 import org.koin.android.ext.android.inject
@@ -69,6 +75,8 @@ val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
 
 class MandacaruApplication : Application() {
     private val networkPolicyManager: NetworkPolicyManager by inject()
+    private val radioLink: RadioLink by inject()
+    private val offgridSettings: OffgridSettings by inject()
 
     override fun onCreate() {
         super.onCreate()
@@ -83,6 +91,10 @@ class MandacaruApplication : Application() {
         // Bind the process network before the service starts the daemon, so the
         // very first peer socket already respects the WiFi-only policy.
         networkPolicyManager.apply()
+        // Also runs when Android restarts the app for the node service alone, as it can for an exit.
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            runSuspendCatching { reconnectLastRadio(radioLink, offgridSettings.radioAddress()) }
+        }
     }
 }
 

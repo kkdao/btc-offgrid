@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
@@ -37,6 +38,7 @@ class RadioViewModelTest {
     private lateinit var settings: OffgridSettings
     private lateinit var log: RadioLog
     private lateinit var viewModel: RadioViewModel
+    private val prefs = MapPreferences()
 
     /** The codes the view model is handed, in turn; a second one would show a code made again. */
     private val codes = listOf(CODE, 111_111)
@@ -47,7 +49,7 @@ class RadioViewModelTest {
         Dispatchers.setMain(dispatcher)
         link = FakeRadioLink()
         link.state.value = RadioState.Disconnected
-        settings = OffgridSettings(MapPreferences(), scope)
+        settings = OffgridSettings(prefs, scope)
         log = RadioLog()
         link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE)
         viewModel = RadioViewModel(link, settings, log, newPairingCode = { codes[codesMade++] })
@@ -104,16 +106,19 @@ class RadioViewModelTest {
         assertEquals(listOf(radio), link.connectedTo)
         assertTrue(state.foundRadios.isEmpty())
         assertEquals(RadioState.Connected, state.radioState)
+        assertEquals(radio.address, prefs.strings[PreferenceKeys.OFFGRID_RADIO_ADDRESS])
     }
 
     @Test
-    fun `disconnect is passed to the radio`() {
+    fun `disconnect is passed to the radio and forgets it`() {
         link.state.value = RadioState.Connected
+        prefs.strings[PreferenceKeys.OFFGRID_RADIO_ADDRESS] = "AA:01"
 
         viewModel.onAction(RadioAction.OnClickDisconnect)
         idle()
 
         assertEquals(RadioState.Disconnected, state.radioState)
+        assertEquals("", prefs.strings[PreferenceKeys.OFFGRID_RADIO_ADDRESS])
     }
 
     @Test

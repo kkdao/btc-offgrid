@@ -89,6 +89,7 @@ class RadioViewModel(
             is RadioAction.OnClickFoundRadio -> connect(action.radio)
             RadioAction.OnClickDisconnect -> {
                 local.update { it.copy(pairingOffer = null) }
+                settings.setRadioAddress(null)
                 viewModelScope.launch { link.disconnect() }
             }
             is RadioAction.OnToggleExit -> {
@@ -206,6 +207,7 @@ class RadioViewModel(
                 regionMessage = "",
             )
         }
+        settings.setRadioAddress(radio.address)
         viewModelScope.launch { link.connect(radio) }
     }
 

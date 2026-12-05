@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
  * - Exit: the phone broadcasts transactions other phones send it by radio.
  * - Sender only: the phone does not start its own bitcoin node. Read once at app start.
  * - The exit a sender sends to, as a radio id.
+ * - The Bluetooth address of the radio last picked, connected to again when the app starts.
  *
  * An exit needs its node, so exit and sender only are never on together.
  *
@@ -98,6 +99,16 @@ class OffgridSettings(
                 if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
                 preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, on)
             }
+        }
+    }
+
+    /** The Bluetooth address of the radio last picked on the Radio tab, null after a disconnect. */
+    suspend fun radioAddress(): String? =
+        preferences.getString(PreferenceKeys.OFFGRID_RADIO_ADDRESS, "").ifEmpty { null }
+
+    fun setRadioAddress(address: String?) {
+        synchronized(lock) {
+            store { preferences.setString(PreferenceKeys.OFFGRID_RADIO_ADDRESS, address.orEmpty()) }
         }
     }
 
