@@ -116,7 +116,7 @@ fun ScreenRadioContent(
             }
             LinkPanel(uiState = uiState, onAction = onAction)
             RolePanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
-            if (!uiState.isExit) ExitPanel(uiState = uiState, onAction = onAction)
+            ExitPanel(uiState = uiState, onAction = onAction)
             LogPanel(lines = uiState.logLines)
         }
     }
@@ -328,7 +328,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
 
 /** A tappable line inside a panel: a darker box with a thin border. */
 @Composable
-private fun PanelRow(onClick: () -> Unit, tag: String, isLit: Boolean = false, content: @Composable RowScope.() -> Unit) {
+private fun PanelRow(onClick: (() -> Unit)?, tag: String, isLit: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val shape = MaterialTheme.shapes.small
     Row(
         modifier = Modifier
@@ -336,7 +336,7 @@ private fun PanelRow(onClick: () -> Unit, tag: String, isLit: Boolean = false, c
             .clip(shape)
             .background(if (isLit) TerminalColors.PhosphorDeep else TerminalColors.PanelHigh)
             .border(1.dp, if (isLit) TerminalColors.Phosphor else TerminalColors.Line, shape)
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
@@ -402,8 +402,11 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
 
 @Composable
 private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
-    TerminalPanel(title = stringResource(R.string.radio_exit_picker_title)) {
-        TerminalHint(stringResource(R.string.radio_exit_picker_hint))
+    // An exit picks no exit: it only shows whom its radio has heard.
+    val title = if (uiState.isExit) R.string.radio_heard_title else R.string.radio_exit_picker_title
+    val hint = if (uiState.isExit) R.string.radio_heard_hint else R.string.radio_exit_picker_hint
+    TerminalPanel(title = stringResource(title)) {
+        TerminalHint(stringResource(hint))
         if (uiState.nodes.isEmpty()) {
             Text(
                 stringResource(R.string.radio_no_nodes),
@@ -422,8 +425,8 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             ExitRow(
                 node = node,
                 nowSeconds = nowSeconds,
-                isSelected = node.id == uiState.exitId,
-                onClick = { onAction(RadioAction.OnPickExit(node.id)) },
+                isSelected = !uiState.isExit && node.id == uiState.exitId,
+                onClick = { onAction(RadioAction.OnPickExit(node.id)) }.takeUnless { uiState.isExit },
             )
         }
     }
@@ -433,14 +436,16 @@ private const val MILLIS_PER_SECOND = 1_000L
 private const val MILLIS_PER_MINUTE = 60_000L
 
 @Composable
-private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onClick: () -> Unit) {
+private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onClick: (() -> Unit)?) {
     PanelRow(onClick = onClick, tag = "radio_exit_item", isLit = isSelected) {
-        Text(
-            if (isSelected) "(*)" else "( )",
-            color = if (isSelected) TerminalColors.Phosphor else TerminalColors.TextFaint,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.semantics { selected = isSelected },
-        )
+        if (onClick != null) {
+            Text(
+                if (isSelected) "(*)" else "( )",
+                color = if (isSelected) TerminalColors.Phosphor else TerminalColors.TextFaint,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.semantics { selected = isSelected },
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(node.name, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
             val heard = node.heardText(nowSeconds)
