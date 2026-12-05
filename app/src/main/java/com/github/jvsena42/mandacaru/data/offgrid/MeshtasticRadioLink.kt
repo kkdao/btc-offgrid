@@ -350,6 +350,7 @@ class MeshtasticRadioLink(
         id = unsigned(node.num),
         name = nameOf(node),
         hasKey = node.user?.public_key?.size == PUBLIC_KEY_BYTES,
+        lastHeard = lastHeardOf(node.last_heard),
     )
 
     private fun nameOf(node: NodeInfo): String =
@@ -364,6 +365,9 @@ class MeshtasticRadioLink(
     companion object {
         private const val INCOMING_BUFFER = 64
         private const val PUBLIC_KEY_BYTES = 32
+
+        /** 2024-01-01, in seconds since 1970: no real "last heard" time is older than this app. */
+        private const val EARLIEST_REAL_TIME = 1_704_067_200L
         private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
         private val CLOSE_TIMEOUT = 10.seconds
@@ -394,6 +398,13 @@ class MeshtasticRadioLink(
         }
 
         /** The battery reading in [metrics], or null when the radio sent none. */
+        /**
+         * The radio's "last heard" time, or null when it cannot be a real date: a radio whose
+         * clock was never set counts from when it was switched on.
+         */
+        fun lastHeardOf(seconds: Int): Long? =
+            Integer.toUnsignedLong(seconds).takeIf { it >= EARLIEST_REAL_TIME }
+
         fun batteryOf(metrics: DeviceMetrics?): RadioBattery? {
             val percent = metrics?.battery_level
             val volts = metrics?.voltage?.takeIf { it > 0f }

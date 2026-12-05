@@ -134,6 +134,17 @@ class MeshtasticRadioLinkTest {
     }
 
     @Test
+    fun `a last heard time from a radio with no clock set is not shown as a date`() {
+        assertEquals(1_800_000_000L, MeshtasticRadioLink.lastHeardOf(1_800_000_000))
+        assertEquals(1_704_067_200L, MeshtasticRadioLink.lastHeardOf(1_704_067_200))
+        assertNull(MeshtasticRadioLink.lastHeardOf(1_704_067_199))
+        assertNull(MeshtasticRadioLink.lastHeardOf(0))
+        assertNull(MeshtasticRadioLink.lastHeardOf(3_600))
+        // A time past 2038 arrives as a negative 32 bit number.
+        assertEquals(2_500_000_000L, MeshtasticRadioLink.lastHeardOf(2_500_000_000L.toInt()))
+    }
+
+    @Test
     fun `no battery reading, or a voltage of zero, shows nothing`() {
         assertNull(MeshtasticRadioLink.batteryOf(null))
         assertNull(MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().build()))

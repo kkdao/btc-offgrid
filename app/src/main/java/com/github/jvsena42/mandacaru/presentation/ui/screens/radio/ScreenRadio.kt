@@ -421,6 +421,8 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     }
 }
 
+private const val MILLIS_PER_SECOND = 1_000L
+
 @Composable
 private fun ExitRow(node: RadioNode, isSelected: Boolean, onClick: () -> Unit) {
     PanelRow(onClick = onClick, tag = "radio_exit_item", isLit = isSelected) {
@@ -432,7 +434,12 @@ private fun ExitRow(node: RadioNode, isSelected: Boolean, onClick: () -> Unit) {
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(node.name, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
-            Text(radioIdText(node.id), color = TerminalColors.TextDim, style = MaterialTheme.typography.bodySmall)
+            val heard = node.heardText(System.currentTimeMillis() / MILLIS_PER_SECOND)
+            Text(
+                listOfNotNull(radioIdText(node.id), heard).joinToString("  "),
+                color = TerminalColors.TextDim,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Text(
             stringResource(if (node.hasKey) R.string.radio_key_known else R.string.radio_key_unknown),

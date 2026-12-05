@@ -139,8 +139,32 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
     }
 }
 
-/** [hasKey] is false until this radio has learned the other radio's public key. */
-data class RadioNode(val id: Long, val name: String, val hasKey: Boolean)
+/**
+ * [hasKey] is false until this radio has learned the other radio's public key. [lastHeard] is
+ * when this radio last heard it, in seconds since 1970, by this radio's clock; null when unknown.
+ */
+data class RadioNode(val id: Long, val name: String, val hasKey: Boolean, val lastHeard: Long? = null) {
+
+    /** For example "heard 5 min ago"; null when the time is unknown or ahead of [nowSeconds]. */
+    fun heardText(nowSeconds: Long): String? {
+        val ago = lastHeard?.let { nowSeconds - it }?.takeIf { it >= -CLOCK_SLACK_SECONDS } ?: return null
+        return when {
+            ago < MINUTE -> "heard just now"
+            ago < HOUR -> "heard ${ago / MINUTE} min ago"
+            ago < DAY -> "heard ${ago / HOUR} h ago"
+            else -> "heard ${ago / DAY} d ago"
+        }
+    }
+
+    private companion object {
+        const val MINUTE = 60L
+        const val HOUR = 60 * MINUTE
+        const val DAY = 24 * HOUR
+
+        /** The radio's clock and the phone's may differ a little. */
+        const val CLOCK_SLACK_SECONDS = 5 * MINUTE
+    }
+}
 
 /** [encrypted] is true when the radio says the message was encrypted to this radio's own key. */
 class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean)
