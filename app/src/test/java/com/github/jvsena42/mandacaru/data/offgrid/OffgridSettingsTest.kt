@@ -15,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OffgridSettingsTest {
@@ -67,6 +68,20 @@ class OffgridSettingsTest {
 
         assertFalse(settings.nodeOff.value)
         assertTrue(settings().nodeOff.value)
+    }
+
+    @Test
+    fun `the node off line is set even when the exit settings cannot be read`() = runTest {
+        prefs.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
+        val failingExitRead = object : PreferencesDataSource by prefs {
+            override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
+                throw IOException("unreadable")
+        }
+
+        val settings = OffgridSettings(failingExitRead, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        assertTrue(settings.nodeOff.value)
+        assertTrue(settings.isSenderOnly())
     }
 
     @Test

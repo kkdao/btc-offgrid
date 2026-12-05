@@ -69,12 +69,13 @@ class OffgridSettings(
 
     private suspend fun load() {
         val senderOnly = runSuspendCatching { preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false) }
+            // Shown before anyone acts on it, and whatever the reads below do.
+            .onSuccess { _nodeOff.value = it }
             .also { startedSenderOnly.completeWith(it) }
             .getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
         val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
         synchronized(lock) {
-            _nodeOff.value = senderOnly
             // Each stored value is taken unless that same value was chosen meanwhile.
             if (!isSenderOnlyChosen) _senderOnly.value = senderOnly
             if (!isExitModeChosen) _exitMode.value = exitMode && !_senderOnly.value
