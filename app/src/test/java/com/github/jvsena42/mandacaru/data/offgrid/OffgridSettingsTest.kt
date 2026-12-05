@@ -62,12 +62,35 @@ class OffgridSettingsTest {
     @Test
     fun `the node stays as it started until the next restart`() = runTest {
         val settings = settings()
-        assertFalse(settings.nodeOff.value)
+        assertEquals(false, settings.nodeOff.value)
 
         settings.setSenderOnly(true)
 
-        assertFalse(settings.nodeOff.value)
-        assertTrue(settings().nodeOff.value)
+        assertEquals(false, settings.nodeOff.value)
+        assertEquals(true, settings().nodeOff.value)
+    }
+
+    @Test
+    fun `whether the node is off is unknown until the setting is read`() = runTest {
+        prefs.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
+        val settings = OffgridSettings(prefs, CoroutineScope(StandardTestDispatcher(testScheduler)))
+
+        assertNull(settings.nodeOff.value)
+
+        testScheduler.advanceUntilIdle()
+        assertEquals(true, settings.nodeOff.value)
+    }
+
+    @Test
+    fun `a sender only setting that cannot be read leaves the node on`() = runTest {
+        val failingRead = object : PreferencesDataSource by prefs {
+            override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean): Boolean =
+                throw IOException("unreadable")
+        }
+
+        val settings = OffgridSettings(failingRead, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+
+        assertEquals(false, settings.nodeOff.value)
     }
 
     @Test
@@ -80,7 +103,7 @@ class OffgridSettingsTest {
 
         val settings = OffgridSettings(failingExitRead, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
-        assertTrue(settings.nodeOff.value)
+        assertEquals(true, settings.nodeOff.value)
         assertTrue(settings.isSenderOnly())
     }
 

@@ -39,10 +39,13 @@ class OffgridSettings(
     private val _senderOnly = MutableStateFlow(false)
     val senderOnly: StateFlow<Boolean> = _senderOnly.asStateFlow()
 
-    private val _nodeOff = MutableStateFlow(false)
+    private val _nodeOff = MutableStateFlow<Boolean?>(null)
 
-    /** True when this run started with sender only on: no bitcoin node runs on this phone. */
-    val nodeOff: StateFlow<Boolean> = _nodeOff.asStateFlow()
+    /**
+     * True when this run started with sender only on: no bitcoin node runs on this phone. Null until
+     * the setting is read, so nothing that needs the node is built before the answer is known.
+     */
+    val nodeOff: StateFlow<Boolean?> = _nodeOff.asStateFlow()
 
     private val _exitId = MutableStateFlow<Long?>(null)
     val exitId: StateFlow<Long?> = _exitId.asStateFlow()
@@ -70,7 +73,7 @@ class OffgridSettings(
     private suspend fun load() {
         val senderOnly = runSuspendCatching { preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false) }
             // Shown before anyone acts on it, and whatever the reads below do.
-            .onSuccess { _nodeOff.value = it }
+            .also { _nodeOff.value = it.getOrDefault(false) }
             .also { startedSenderOnly.completeWith(it) }
             .getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)

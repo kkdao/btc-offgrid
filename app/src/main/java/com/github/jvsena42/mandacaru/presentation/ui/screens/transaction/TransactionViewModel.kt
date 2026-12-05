@@ -46,7 +46,7 @@ class TransactionViewModel(
 
     init {
         viewModelScope.launch {
-            offgridSettings.nodeOff.collect { isNodeOff -> _uiState.update { it.copy(isNodeOff = isNodeOff) } }
+            offgridSettings.nodeOff.collect { isNodeOff -> _uiState.update { it.copy(isNodeOff = isNodeOff == true) } }
         }
     }
 

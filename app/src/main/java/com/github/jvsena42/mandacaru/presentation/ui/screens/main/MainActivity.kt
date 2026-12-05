@@ -216,7 +216,7 @@ class MainActivity : ComponentActivity() {
 private fun MandacaruRoot(
     showSplashOnStart: Boolean,
     restartApplication: () -> Unit,
-    nodeOff: StateFlow<Boolean>,
+    nodeOff: StateFlow<Boolean?>,
     mainViewModel: MainViewModel = koinViewModel(),
 ) {
     val isNodeOff by nodeOff.collectAsState()
@@ -342,7 +342,7 @@ private fun MainScreen(
     modifier: Modifier = Modifier,
     isSettingsBadgeVisible: Boolean = false,
     needsDescriptor: Boolean = false,
-    isNodeOff: Boolean = false,
+    isNodeOff: Boolean? = false,
     onOpenLogs: () -> Unit = {},
     torViewModel: TorSettingsViewModel = koinViewModel(),
 ) {
@@ -393,7 +393,7 @@ private fun MainScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
-            if (isNodeOff) {
+            if (isNodeOff == true) {
                 Text(
                     stringResource(R.string.node_off_banner),
                     style = MaterialTheme.typography.bodySmall,
@@ -459,16 +459,23 @@ private fun MainScreen(
                 when (pages[page]) {
                     // Both prompts anchor to the bottom of their own Scaffold, so they
                     // would sit on top of each other; the descriptor one waits its turn.
-                    // A phone that runs no node would only show node warnings on these two tabs.
-                    Destinations.NODE -> if (isNodeOff) NodeOffPage() else ScreenNode(
-                        restartApplication = restartApplication,
-                        bottomContentPadding = bottomBarPadding,
-                        needsDescriptor = needsDescriptor && !showNotificationPrompt,
-                        onAddDescriptor = onAddDescriptor,
-                    )
-                    Destinations.BLOCKCHAIN -> if (isNodeOff) NodeOffPage() else ScreenBlockchain(
-                        bottomContentPadding = bottomBarPadding,
-                    )
+                    // A phone that runs no node would only show node warnings on these two tabs,
+                    // and neither page is built before the app knows which kind of phone this is.
+                    Destinations.NODE -> when (isNodeOff) {
+                        null -> Unit
+                        true -> NodeOffPage()
+                        false -> ScreenNode(
+                            restartApplication = restartApplication,
+                            bottomContentPadding = bottomBarPadding,
+                            needsDescriptor = needsDescriptor && !showNotificationPrompt,
+                            onAddDescriptor = onAddDescriptor,
+                        )
+                    }
+                    Destinations.BLOCKCHAIN -> when (isNodeOff) {
+                        null -> Unit
+                        true -> NodeOffPage()
+                        false -> ScreenBlockchain(bottomContentPadding = bottomBarPadding)
+                    }
                     Destinations.TRANSACTION -> ScreenTransaction(
                         bottomContentPadding = bottomBarPadding,
                         needsDescriptor = needsDescriptor,
