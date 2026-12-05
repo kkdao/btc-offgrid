@@ -22,6 +22,8 @@ data class TransactionUiState(
     val radioProgress: String = "",
     val radioResult: String = "",
     val isRadioResultGood: Boolean = false,
+    /** No node runs on this phone, so only a send by radio can carry a transaction. */
+    val isNodeOff: Boolean = false,
 )
 
 /** Where a send by radio stands, for the confirm sheet. */

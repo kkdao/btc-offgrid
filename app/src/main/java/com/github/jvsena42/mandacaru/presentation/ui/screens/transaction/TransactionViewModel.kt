@@ -44,6 +44,12 @@ class TransactionViewModel(
     private var searchJob: Job? = null
     private var scanErrorJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            offgridSettings.nodeOff.collect { isNodeOff -> _uiState.update { it.copy(isNodeOff = isNodeOff) } }
+        }
+    }
+
     fun onAction(action: TransactionAction) {
         when (action) {
             is TransactionAction.OnSearchChanged -> {

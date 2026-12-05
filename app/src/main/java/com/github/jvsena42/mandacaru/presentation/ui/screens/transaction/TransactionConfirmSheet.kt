@@ -51,6 +51,7 @@ import java.util.Locale
 fun TransactionConfirmSheet(
     decoded: DecodedTransaction,
     isBroadcasting: Boolean,
+    canBroadcast: Boolean,
     radio: RadioSendUi,
     onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
@@ -67,6 +68,7 @@ fun TransactionConfirmSheet(
         TransactionConfirmContent(
             decoded = decoded,
             isBroadcasting = isBroadcasting,
+            canBroadcast = canBroadcast,
             radio = radio,
             onSendByRadio = onSendByRadio,
             onConfirm = onConfirm,
@@ -79,6 +81,7 @@ fun TransactionConfirmSheet(
 private fun TransactionConfirmContent(
     decoded: DecodedTransaction,
     isBroadcasting: Boolean,
+    canBroadcast: Boolean,
     radio: RadioSendUi,
     onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
@@ -129,14 +132,16 @@ private fun TransactionConfirmContent(
                 ) {
                     Text(stringResource(if (radio.result.isEmpty()) R.string.cancel else R.string.close))
                 }
-                Button(
-                    onClick = onConfirm,
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("button_confirm_broadcast"),
-                ) {
-                    Text(stringResource(R.string.broadcast))
+                if (canBroadcast) {
+                    Button(
+                        onClick = onConfirm,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("button_confirm_broadcast"),
+                    ) {
+                        Text(stringResource(R.string.broadcast))
+                    }
                 }
             }
             TerminalButton(
@@ -331,6 +336,7 @@ private fun TransactionConfirmContentPreview() {
                     transport = ScanTransport.UR,
                 ),
                 isBroadcasting = false,
+                canBroadcast = true,
                 radio = RadioSendUi(),
                 onSendByRadio = {},
                 onConfirm = {},
@@ -360,6 +366,7 @@ private fun TransactionConfirmContentRawTxPreview() {
                     transport = ScanTransport.BBQR,
                 ),
                 isBroadcasting = false,
+                canBroadcast = true,
                 radio = RadioSendUi(),
                 onSendByRadio = {},
                 onConfirm = {},

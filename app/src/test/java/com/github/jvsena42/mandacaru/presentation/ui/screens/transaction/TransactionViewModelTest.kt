@@ -67,6 +67,23 @@ class TransactionViewModelTest {
         Dispatchers.resetMain()
     }
 
+    @Test
+    fun `a phone started as sender only says its node is off`() {
+        preferences.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
+        val senderOnly = OffgridSettings(preferences, CoroutineScope(dispatcher))
+        val vm = TransactionViewModel(rpc, scanner, decoder, radio, senderOnly, radioLog, dispatcher)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isNodeOff)
+    }
+
+    @Test
+    fun `a phone that runs its node keeps Broadcast`() {
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isNodeOff)
+    }
+
     // --- broadcast validation (the VM-side guard before hitting the node) ---
 
     @Test

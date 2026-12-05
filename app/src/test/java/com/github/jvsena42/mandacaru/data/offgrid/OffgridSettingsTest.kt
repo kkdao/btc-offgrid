@@ -59,6 +59,17 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `the node stays as it started until the next restart`() = runTest {
+        val settings = settings()
+        assertFalse(settings.nodeOff.value)
+
+        settings.setSenderOnly(true)
+
+        assertFalse(settings.nodeOff.value)
+        assertTrue(settings().nodeOff.value)
+    }
+
+    @Test
     fun `sender only is read back after a restart`() = runTest {
         settings().setSenderOnly(true)
 

@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
  * What this phone does on the radio link, kept across restarts.
  *
  * - Exit: the phone broadcasts transactions other phones send it by radio.
- * - Sender only: the phone does not start its own bitcoin node. Read once at app start.
+ * - Sender only: the phone does not start its own bitcoin node. Read once at app start, so
+ *   [nodeOff] keeps the value this run started with.
  * - The exit a sender sends to, as a radio id.
  * - The Bluetooth address of the radio last picked, connected to again when the app starts.
  *
@@ -35,6 +36,11 @@ class OffgridSettings(
 
     private val _senderOnly = MutableStateFlow(false)
     val senderOnly: StateFlow<Boolean> = _senderOnly.asStateFlow()
+
+    private val _nodeOff = MutableStateFlow(false)
+
+    /** True when this run started with sender only on: no bitcoin node runs on this phone. */
+    val nodeOff: StateFlow<Boolean> = _nodeOff.asStateFlow()
 
     private val _exitId = MutableStateFlow<Long?>(null)
     val exitId: StateFlow<Long?> = _exitId.asStateFlow()
@@ -58,6 +64,7 @@ class OffgridSettings(
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
         val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
         synchronized(lock) {
+            _nodeOff.value = senderOnly
             // Each stored value is taken unless that same value was chosen meanwhile.
             if (!isSenderOnlyChosen) _senderOnly.value = senderOnly
             if (!isExitModeChosen) _exitMode.value = exitMode && !_senderOnly.value

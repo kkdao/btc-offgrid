@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -101,6 +102,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.KoinAndroidContext
@@ -155,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     MandacaruRoot(
                         showSplashOnStart = isColdStart,
                         restartApplication = { stopNodeAndRestart() },
+                        nodeOff = offgridSettings.nodeOff,
                     )
                 }
             }
@@ -210,8 +213,10 @@ class MainActivity : ComponentActivity() {
 private fun MandacaruRoot(
     showSplashOnStart: Boolean,
     restartApplication: () -> Unit,
+    nodeOff: StateFlow<Boolean>,
     mainViewModel: MainViewModel = koinViewModel(),
 ) {
+    val isNodeOff by nodeOff.collectAsState()
     var showSplash by remember { mutableStateOf(showSplashOnStart) }
     val isSettingsBadgeVisible by mainViewModel.isSettingsBadgeVisible.collectAsState()
     val needsDescriptor by mainViewModel.needsDescriptor.collectAsState()
@@ -239,6 +244,7 @@ private fun MandacaruRoot(
                             restartApplication = restartApplication,
                             isSettingsBadgeVisible = isSettingsBadgeVisible,
                             needsDescriptor = needsDescriptor,
+                            isNodeOff = isNodeOff,
                             onOpenLogs = { mainViewModel.navigateTo(AppRoute.DeveloperLogs) },
                         )
                     }
@@ -320,6 +326,7 @@ private fun MainScreen(
     modifier: Modifier = Modifier,
     isSettingsBadgeVisible: Boolean = false,
     needsDescriptor: Boolean = false,
+    isNodeOff: Boolean = false,
     onOpenLogs: () -> Unit = {},
     torViewModel: TorSettingsViewModel = koinViewModel(),
 ) {
@@ -369,6 +376,19 @@ private fun MainScreen(
 
     Scaffold(
         modifier = modifier,
+        topBar = {
+            if (isNodeOff) {
+                Text(
+                    stringResource(R.string.node_off_banner),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("node_off_banner"),
+                )
+            }
+        },
         snackbarHost = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),

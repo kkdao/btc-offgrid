@@ -261,6 +261,7 @@ fun ScreenTransactionContent(
             TransactionConfirmSheet(
                 decoded = decoded,
                 isBroadcasting = uiState.isBroadcasting,
+                canBroadcast = !uiState.isNodeOff,
                 radio = RadioSendUi(
                     isSending = uiState.isSendingByRadio,
                     progress = uiState.radioProgress,
@@ -447,58 +448,62 @@ internal fun BroadcastTransactionCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            OutlinedTextField(
-                value = uiState.rawTxHex,
-                enabled = !uiState.isBroadcasting,
-                onValueChange = { newText ->
-                    onAction(TransactionAction.OnRawTxChanged(newText.trim()))
-                },
-                label = { Text(stringResource(R.string.raw_tx_hint)) },
-                placeholder = { Text(stringResource(R.string.raw_tx_placeholder)) },
-                maxLines = 4,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = { onAction(TransactionAction.OnClickBroadcast) }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_rawtx")
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Outlined.Info,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            // With no node on this phone a pasted transaction has nowhere to go: scan or paste it
+            // through "Scan to broadcast" instead, which offers the radio.
+            if (!uiState.isNodeOff) {
+                OutlinedTextField(
+                    value = uiState.rawTxHex,
+                    enabled = !uiState.isBroadcasting,
+                    onValueChange = { newText ->
+                        onAction(TransactionAction.OnRawTxChanged(newText.trim()))
+                    },
+                    label = { Text(stringResource(R.string.raw_tx_hint)) },
+                    placeholder = { Text(stringResource(R.string.raw_tx_placeholder)) },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onAction(TransactionAction.OnClickBroadcast) }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_rawtx")
                 )
-                Text(
-                    stringResource(R.string.broadcast_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                    Text(
+                        stringResource(R.string.broadcast_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = { onAction(TransactionAction.OnClickBroadcast) },
+                    enabled = !uiState.isBroadcasting && uiState.rawTxHex.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("button_broadcast"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.broadcast))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Button(
-                onClick = { onAction(TransactionAction.OnClickBroadcast) },
-                enabled = !uiState.isBroadcasting && uiState.rawTxHex.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("button_broadcast"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(stringResource(R.string.broadcast))
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
                 onClick = { onAction(TransactionAction.OnClickScan) },
