@@ -96,8 +96,9 @@ has Bluetooth should work the same way.
    your signing device, tap **send by radio**. Wait for
    **The exit says it sent it.**
 
-Both phones must use the same bitcoin network (Settings, Network). An exit
-on mobile data only needs **Also use mobile data** turned on in Settings.
+Both phones must use the same bitcoin network (Settings, Network; if Network
+is hidden, turn on **Advanced features** in Settings). An exit on mobile data
+only needs **Also use mobile data** turned on in Settings.
 
 <table>
 <tr>
@@ -165,9 +166,9 @@ The APK is in `app/build/outputs/apk/debug/`.
 btc-offgrid is a fork of [Mandacaru](https://github.com/jvsena42/mandacaru), a
 bitcoin node for Android powered by [Floresta](https://github.com/vinteumorg/Floresta)
 and [Utreexo](https://dci.mit.edu/utreexo). The exit phone runs that node. On
-mainnet it starts from a built in snapshot (`assumeutreexo`) and uses
-Floresta's built in assume valid point; Mandacaru's README explains what those
-trust.
+mainnet it starts from a built in snapshot (`assumeutreexo`) unless you import
+one, and uses Floresta's built in assume valid point; Mandacaru's README
+explains what those trust.
 
 The country flag next to each peer is looked up on the phone, never online.
 IP Geolocation by [DB-IP](https://db-ip.com), licensed under
