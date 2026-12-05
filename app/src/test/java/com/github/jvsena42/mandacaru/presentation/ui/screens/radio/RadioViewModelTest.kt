@@ -404,7 +404,11 @@ class RadioViewModelTest {
 
         assertEquals(listOf(RADIO to "EU_868"), link.regionWrites)
         assertFalse(state.isSettingRegion)
-        assertEquals("Region EU_868 was sent to radio !a1b2c3d4, which may restart.", state.regionMessage)
+        assertEquals(
+            "Region EU_868 was sent to radio !a1b2c3d4, which may restart. " +
+                "Once it has reconnected, the region line shows the radio's own setting.",
+            state.regionMessage,
+        )
         assertTrue(log.lines.value.any { it.endsWith("Radio: region EU_868 for !a1b2c3d4 sent") })
     }
 
@@ -439,6 +443,22 @@ class RadioViewModelTest {
         idle()
 
         assertEquals("", state.regionMessage)
+    }
+
+    @Test
+    fun `a region result that comes after another radio was picked is not shown`() {
+        val answer = CompletableDeferred<RadioSettingResult>()
+        link.onSetRegion = { answer.await() }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("Other", "AA:02", -60)))
+        answer.complete(RadioSettingResult.SENT)
+        idle()
+
+        assertEquals("", state.regionMessage)
+        assertFalse(state.isSettingRegion)
+        assertTrue(log.lines.value.any { it.endsWith("Radio: region JP for !a1b2c3d4 sent") })
     }
 
     @Test

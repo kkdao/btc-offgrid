@@ -98,7 +98,13 @@ sealed interface RadioState {
 
 data class FoundRadio(val name: String?, val address: String, val rssi: Int?)
 
-/** [pairing] comes from the radio's own answer on this connection, never from what the app wrote. */
+/** The [OwnRadio.region] of a radio with no region set; such a radio does not send. */
+const val REGION_UNSET = "UNSET"
+
+/**
+ * [region] is null until the radio's settings have arrived. [pairing] comes from the radio's
+ * own answer on this connection, never from what the app wrote.
+ */
 data class OwnRadio(
     val id: Long,
     val name: String,

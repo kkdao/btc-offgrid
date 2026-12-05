@@ -45,6 +45,7 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
@@ -215,16 +216,16 @@ private fun OwnRadioDetails(own: OwnRadio) {
             value = "${own.name} ${radioIdText(own.id)}",
             modifier = Modifier.testTag("radio_own_name"),
         )
-        if (own.region != null) {
-            TerminalField(
-                label = stringResource(R.string.radio_field_region),
-                value = own.region,
-                modifier = Modifier.testTag("radio_own_region"),
-            )
-        } else {
+        if (own.region == REGION_UNSET) {
             TerminalHint(
                 stringResource(R.string.radio_region_unset),
                 color = TerminalColors.Red,
+                modifier = Modifier.testTag("radio_own_region"),
+            )
+        } else {
+            TerminalField(
+                label = stringResource(R.string.radio_field_region),
+                value = own.region ?: stringResource(R.string.radio_region_not_read),
                 modifier = Modifier.testTag("radio_own_region"),
             )
         }

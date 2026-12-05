@@ -115,12 +115,15 @@ class RadioViewModel(
     /** Sets the region the user picked; one write at a time. */
     private fun setRegion(radioId: Long, region: String) {
         if (local.value.isSettingRegion) return
+        val address = local.value.connectedAddress
         local.update { it.copy(isSettingRegion = true, regionMessage = "") }
         viewModelScope.launch {
             val result = runSuspendCatching { link.setRegion(radioId, region) }
                 .getOrDefault(RadioSettingResult.NOT_CONFIRMED)
             log.add("Radio: region $region for ${radioIdText(radioId)} ${resultText(result)}")
-            local.update { it.copy(isSettingRegion = false, regionMessage = regionMessage(result, radioId, region)) }
+            // Shown only while the user stays with that radio, like a pairing result.
+            val text = regionMessage(result, radioId, region).takeIf { address == local.value.connectedAddress }.orEmpty()
+            local.update { it.copy(isSettingRegion = false, regionMessage = text) }
         }
     }
 
@@ -228,7 +231,9 @@ class RadioViewModel(
         fun regionMessage(result: RadioSettingResult, radioId: Long, region: String): String {
             val radio = radioIdText(radioId)
             return when (result) {
-                RadioSettingResult.SENT -> "Region $region was sent to radio $radio, which may restart."
+                RadioSettingResult.SENT ->
+                    "Region $region was sent to radio $radio, which may restart. " +
+                        "Once it has reconnected, the region line shows the radio's own setting."
                 RadioSettingResult.NOT_SENT ->
                     "No change was sent to radio $radio: it is not the radio connected now, " +
                         "or its radio settings could not be read."

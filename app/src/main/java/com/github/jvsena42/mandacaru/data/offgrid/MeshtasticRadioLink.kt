@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
@@ -300,7 +301,7 @@ class MeshtasticRadioLink(
             var logged: String? = null
             combine(current.ownNode, current.configBundle, bluetooth, ::toOwnRadio).distinctUntilChanged().collect { own ->
                 _ownRadio.value = own
-                val line = own?.let { "Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}" }
+                val line = own?.let { "Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${regionText(it.region)}" }
                 if (line != null && line != logged) log.add(line)
                 logged = line
             }
@@ -336,11 +337,10 @@ class MeshtasticRadioLink(
     /** [bluetooth] is the radio's own answer on this connection, never the library's copy. */
     private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?): OwnRadio? {
         node ?: return null
-        val region = config?.configs?.firstNotNullOfOrNull { it.lora }?.region?.takeIf { it != RegionCode.UNSET }
         return OwnRadio(
             id = unsigned(node.num),
             name = nameOf(node),
-            region = region?.name,
+            region = regionOf(config?.configs?.firstNotNullOfOrNull { it.lora }),
             pairing = pairingOf(bluetooth),
             battery = batteryOf(node.device_metrics),
         )
@@ -382,6 +382,16 @@ class MeshtasticRadioLink(
         )
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /** The region in the radio settings [lora]; null while they have not arrived. */
+        fun regionOf(lora: LoRaConfig?): String? = lora?.region?.name
+
+        /** How the log names a region. */
+        fun regionText(region: String?): String = when (region) {
+            null -> "not read yet"
+            REGION_UNSET -> "not set"
+            else -> region
+        }
 
         /** The battery reading in [metrics], or null when the radio sent none. */
         fun batteryOf(metrics: DeviceMetrics?): RadioBattery? {

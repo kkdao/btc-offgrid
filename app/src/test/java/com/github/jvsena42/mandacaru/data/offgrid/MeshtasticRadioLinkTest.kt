@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
+import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -138,6 +139,19 @@ class MeshtasticRadioLinkTest {
         assertNull(MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().build()))
         assertNull(MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().voltage(0f).build()))
         assertEquals(RadioBattery(101, null), MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().battery_level(101).voltage(0f).build()))
+    }
+
+    @Test
+    fun `a region not read yet is told apart from one that is not set`() {
+        val unset = LoRaConfig.Builder().region(RegionCode.UNSET).build()
+        val japan = LoRaConfig.Builder().region(RegionCode.JP).build()
+
+        assertNull(MeshtasticRadioLink.regionOf(null))
+        assertEquals(REGION_UNSET, MeshtasticRadioLink.regionOf(unset))
+        assertEquals("JP", MeshtasticRadioLink.regionOf(japan))
+        assertEquals("not read yet", MeshtasticRadioLink.regionText(null))
+        assertEquals("not set", MeshtasticRadioLink.regionText(REGION_UNSET))
+        assertEquals("JP", MeshtasticRadioLink.regionText("JP"))
     }
 
     @Test

@@ -255,6 +255,7 @@
     <string name="radio_field_name">name</string>
     <string name="radio_field_region">region</string>
     <string name="radio_region_unset">Region not set: the radio will not send until you change it below.</string>
+    <string name="radio_region_not_read">not read from the radio yet</string>
     <string name="radio_region_change">change region</string>
     <string name="radio_region_close">close the list</string>
     <string name="radio_region_hint">Pick the region of the country you are in now. Another country\'s region may be against the law there. The radio may restart.</string>
