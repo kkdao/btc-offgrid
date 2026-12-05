@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
@@ -28,6 +29,7 @@ import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Config.LoRaConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.Data
+import org.meshtastic.proto.DeviceMetrics
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
@@ -121,6 +123,21 @@ class MeshtasticRadioLinkTest {
         val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
 
         assertEquals(RadioSettingResult.NOT_SENT, link.setPairingCode(0xA1B2C3D4L, 482_913))
+    }
+
+    @Test
+    fun `the radio's battery reading is handed on as it was sent`() {
+        val metrics = DeviceMetrics.Builder().battery_level(62).voltage(3.8f).build()
+
+        assertEquals(RadioBattery(62, 3.8f), MeshtasticRadioLink.batteryOf(metrics))
+    }
+
+    @Test
+    fun `no battery reading, or a voltage of zero, shows nothing`() {
+        assertNull(MeshtasticRadioLink.batteryOf(null))
+        assertNull(MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().build()))
+        assertNull(MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().voltage(0f).build()))
+        assertEquals(RadioBattery(101, null), MeshtasticRadioLink.batteryOf(DeviceMetrics.Builder().battery_level(101).voltage(0f).build()))
     }
 
     @Test

@@ -104,7 +104,34 @@ data class OwnRadio(
     val name: String,
     val region: String?,
     val pairing: Pairing = Pairing.NOT_REPORTED,
+    val battery: RadioBattery? = null,
 )
+
+/**
+ * The radio's own battery reading. The radio works [percent] out from [volts] alone, so it
+ * reads high right after charging. A [percent] above 100 is the radio's way of saying it is
+ * charging or has no battery.
+ */
+data class RadioBattery(val percent: Int?, val volts: Float?) {
+    val isOnPower: Boolean get() = percent != null && percent > FULL_PERCENT
+    val isLow: Boolean get() = percent != null && percent <= LOW_PERCENT
+
+    /** For example "62% (3.80 V)", "charging or no battery (4.21 V)" or "3.80 V". */
+    fun text(): String {
+        val level = when {
+            percent == null -> null
+            isOnPower -> "charging or no battery"
+            else -> "$percent%"
+        }
+        val voltage = volts?.let { String.format(Locale.ROOT, "%.2f V", it) }
+        return if (level != null && voltage != null) "$level ($voltage)" else level ?: voltage.orEmpty()
+    }
+
+    private companion object {
+        const val FULL_PERCENT = 100
+        const val LOW_PERCENT = 20
+    }
+}
 
 /** [hasKey] is false until this radio has learned the other radio's public key. */
 data class RadioNode(val id: Long, val name: String, val hasKey: Boolean)

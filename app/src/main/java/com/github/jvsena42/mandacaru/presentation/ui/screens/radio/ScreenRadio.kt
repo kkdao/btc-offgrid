@@ -235,6 +235,20 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 modifier = Modifier.testTag("radio_own_pairing"),
             )
         }
+        own.battery?.let {
+            TerminalField(
+                label = stringResource(R.string.radio_field_battery),
+                value = it.text(),
+                modifier = Modifier.testTag("radio_own_battery"),
+            )
+            if (it.isLow) {
+                TerminalHint(
+                    stringResource(R.string.radio_battery_low),
+                    color = TerminalColors.Red,
+                    modifier = Modifier.testTag("radio_battery_low"),
+                )
+            }
+        }
     }
 }
 

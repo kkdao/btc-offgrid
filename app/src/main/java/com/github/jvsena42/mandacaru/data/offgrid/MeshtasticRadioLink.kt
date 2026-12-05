@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -46,6 +47,7 @@ import org.meshtastic.proto.AdminMessage
 import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Config.LoRaConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
+import org.meshtastic.proto.DeviceMetrics
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
 import org.meshtastic.proto.PortNum
@@ -294,9 +296,13 @@ class MeshtasticRadioLink(
             }
         }
         launch {
+            // The battery reading changes often, so the line is logged only when it reads differently.
+            var logged: String? = null
             combine(current.ownNode, current.configBundle, bluetooth, ::toOwnRadio).distinctUntilChanged().collect { own ->
                 _ownRadio.value = own
-                own?.let { log.add("Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}") }
+                val line = own?.let { "Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${it.region ?: "not set"}" }
+                if (line != null && line != logged) log.add(line)
+                logged = line
             }
         }
         launch {
@@ -336,6 +342,7 @@ class MeshtasticRadioLink(
             name = nameOf(node),
             region = region?.name,
             pairing = pairingOf(bluetooth),
+            battery = batteryOf(node.device_metrics),
         )
     }
 
@@ -375,6 +382,13 @@ class MeshtasticRadioLink(
         )
 
         fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+
+        /** The battery reading in [metrics], or null when the radio sent none. */
+        fun batteryOf(metrics: DeviceMetrics?): RadioBattery? {
+            val percent = metrics?.battery_level
+            val volts = metrics?.voltage?.takeIf { it > 0f }
+            return if (percent == null && volts == null) null else RadioBattery(percent, volts)
+        }
 
         /** How a radio set up like [bluetooth] pairs; [Pairing.NOT_REPORTED] while it has not said. */
         fun pairingOf(bluetooth: BluetoothConfig?): Pairing = when (bluetooth?.mode) {
