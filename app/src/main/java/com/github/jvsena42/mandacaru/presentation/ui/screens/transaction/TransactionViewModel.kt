@@ -11,6 +11,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.logTxid
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
@@ -114,7 +115,7 @@ class TransactionViewModel(
                 return@launch
             }
             val on = network.name.lowercase()
-            radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes, $on) to ${radioIdText(exit)}")
+            radioLog.add("Sender: sending ${logTxid(decoded.txid)} (${rawTx.size} bytes, $on) to ${radioIdText(exit)}")
             val report = OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
                 val text = radioStepText(step)
                 radioLog.add("Sender: $text")

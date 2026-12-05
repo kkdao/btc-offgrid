@@ -8,6 +8,11 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private const val LOG_TXID_CHARS = 8
+
+/** [txid] cut short for the log, which users copy and share: enough to recognise, not to look up. */
+fun logTxid(txid: String): String = txid.take(LOG_TXID_CHARS) + "…"
+
 /** The last [MAX_LINES] things that happened on the radio link, in plain words, for the screen. */
 class RadioLog(
     private val nowMs: () -> Long = System::currentTimeMillis,
