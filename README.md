@@ -1,229 +1,171 @@
-# btc-offgrid
-
-A fork of [Mandacaru](https://github.com/jvsena42/mandacaru) for sending a signed bitcoin
-transaction with no internet: the phone scans the signed QR from a signing device and
-passes the transaction over a [Meshtastic](https://meshtastic.org) radio to a second phone
-that is online and broadcasts it.
-
-Work in progress. The radio link is not built yet, and everything below this line still
-describes Mandacaru, the app this fork starts from.
-
----
-
-# Mandacaru 🌵
-
-A lightweight Bitcoin validator node for Android, powered by [Utreexo](https://dci.mit.edu/utreexo) and [Floresta](https://github.com/vinteumorg/Floresta).
-
-Run a validating Bitcoin node directly on your phone with minimal storage requirements thanks to Utreexo's compact accumulator design. Mandacaru uses `assumeutreexo` by default — see [the note below](#a-note-on-validation-assumeutreexo-is-enabled-by-default) for what that means for the trust model.
-
-## Features
-
-- ⚡ **Lightweight**: Uses Utreexo to dramatically reduce storage requirements
-- 🔒 **Self-sovereign**: Validate Bitcoin transactions directly on your device
-- 🌐 **Multi-network**: Support for Bitcoin Mainnet, Testnet, Testnet4, Signet, and Regtest
-- 🔍 **Transaction & Broadcast**: Search transactions and broadcast raw transactions
-- 🧱 **Blockchain Explorer**: Search blocks by height or hash, view headers and chain status
-- 👥 **P2P Networking**: Connect, disconnect, and ping Bitcoin peers
-- 💼 **Wallet Integration**: Load descriptors and track your Bitcoin addresses
-- 🔌 **Electrum Server**: Built-in Electrum server for wallet pairing
-- 📊 **Real-time Sync**: Monitor blockchain synchronization progress
-- 🩺 **Diagnostics**: Monitor node uptime and memory usage
-- 🎨 **Modern UI**: Beautiful Material Design 3 interface with dark/light themes
-
-## Screenshots
-
 <div align="center">
 
-### Node Information
-<table>
-  <tr>
-    <td><img src="screenshots/node_light.png" alt="Node Screen Light" width="250"/></td>
-    <td><img src="screenshots/node_dark.png" alt="Node Screen Dark" width="250"/></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Light Theme</em></td>
-    <td align="center"><em>Dark Theme</em></td>
-  </tr>
-</table>
+# btc-offgrid 📡
 
-### Transactions
-<table>
-  <tr>
-    <td><img src="screenshots/transactions_light.png" alt="Transactions Screen Light" width="250"/></td>
-    <td><img src="screenshots/transactions_dark.png" alt="Transactions Screen Dark" width="250"/></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Light Theme</em></td>
-    <td align="center"><em>Dark Theme</em></td>
-  </tr>
-</table>
+**Send a signed bitcoin transaction with no internet, by radio.**
 
-### Blockchain
-<table>
-  <tr>
-    <td><img src="screenshots/blockchain_light.png" alt="Blockchain Screen Light" width="250"/></td>
-    <td><img src="screenshots/blockchain_dark.png" alt="Blockchain Screen Dark" width="250"/></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Light Theme</em></td>
-    <td align="center"><em>Dark Theme</em></td>
-  </tr>
-</table>
+*No internet here. Internet somewhere else. A radio in between.*
 
-### Settings & Configuration
-<table>
-  <tr>
-    <td><img src="screenshots/settings_light.png" alt="Settings Screen Light" width="250"/></td>
-    <td><img src="screenshots/settings_dark.png" alt="Settings Screen Dark" width="250"/></td>
-  </tr>
-  <tr>
-    <td align="center"><em>Light Theme</em></td>
-    <td align="center"><em>Dark Theme</em></td>
-  </tr>
-</table>
+[How it works](#how-it-works) &nbsp;·&nbsp;
+[What you need](#what-you-need) &nbsp;·&nbsp;
+[Get started](#get-started) &nbsp;·&nbsp;
+[Tested so far](#tested-so-far) &nbsp;·&nbsp;
+[Roadmap](#roadmap)
 
 </div>
 
-## What is Utreexo?
+> [!CAUTION]
+> **Early test software.** It has worked on real radios once. Do not trust it
+> with meaningful funds yet.
 
-Utreexo is a dynamic hash-based accumulator that allows Bitcoin nodes to validate the blockchain without storing the full UTXO set. This reduces storage requirements from tens of gigabytes to about 260 MB on mainnet, making it practical to run a validating node on mobile devices.
+## How it works
 
-## A note on validation: `assumeutreexo` is enabled by default
+Your phone scans the signed transaction from your signing device and hands it
+to a small [Meshtastic](https://meshtastic.org) radio by Bluetooth. The radio
+sends it to a second radio, plugged into a phone that does have internet: the
+**exit**. The exit broadcasts it and answers with the transaction id.
 
-Mandacaru ships with `assumeutreexo` turned on. At startup the node trusts a hardcoded Utreexo state snapshot (the accumulator roots at a specific block height) and begins full validation from that point forward — verifying every new block, transaction, signature, and consensus rule from the snapshot height onward.
-
-What this means in practice:
-- **Fast startup**: the node skips re-validating ancient history and is usable in minutes instead of days.
-- **Full validation going forward**: from the snapshot height on, Mandacaru is a fully validating Bitcoin node — no trusted third party for new blocks.
-- **A trust assumption about pre-snapshot history**: you are trusting that the bundled snapshot matches Bitcoin's true historical chain state. This is the same trade-off as Bitcoin Core's `assumeutxo` and `assumevalid`.
-
-### Even with `assumeutreexo`, a bad accumulator is detectable
-
-Under Utreexo, every transaction input in every new block must come with an inclusion proof against the current accumulator state. If the bundled snapshot were wrong — wrong roots, wrong height, doctored to hide or invent UTXOs — those proofs simply would not verify as honest peers relay real blocks: signatures would check out but inclusion proofs would fail, and Mandacaru would reject the chain rather than follow it.
-
-In other words, a bad snapshot doesn't silently corrupt the node's view of Bitcoin; it makes the node unable to follow the real chain at all. The worst plausible failure mode is a stuck or refusing node, not a node that quietly accepts invalid history. This is what makes the `assumeutreexo` trade-off reasonable in practice: you accept faster startup in exchange for a trust assumption that is self-checking against the live network.
-
-If you want zero trust assumptions, a from-genesis IBD (initial block download) without `assumeutreexo` is not currently exposed in the UI.
-
-## Installation
-
-### Requirements
-- Android 10 (API 29) or higher
-- ARM64 device (`arm64-v8a`) or x86_64 (`x86_64`, e.g. emulators)
-- Internet connection
-
-### Releases
-Download the latest APK from [GitHub Releases](https://github.com/jvsena42/mandacaru/releases).
-
-> ℹ️ The APK ships native libraries for **`arm64-v8a`** (physical devices) and **`x86_64`** (emulators/CI). 32-bit ABIs (`x86`, `armeabi-v7a`) are not supported.
-
-> ℹ️ **Why no iOS?** The node needs to keep running after you leave the app to stay connected to peers and keep syncing. Android allows this with a foreground service; iOS suspends apps seconds after they leave the screen and only grants short, system-scheduled background windows. An iOS node would only sync while the app is open, which doesn't justify rewriting the UI.
-
-### Obtainium
-[Obtainium](https://github.com/ImranR98/Obtainium) installs and auto-updates apps directly from their GitHub releases — no Play Store or F-Droid required.
-
-**One tap:** with Obtainium installed, open this link on your device to pre-fill the app:
-
-```
-obtainium://app/{"id":"com.github.jvsena42.mandacaru","url":"https://github.com/jvsena42/mandacaru","author":"jvsena42","name":"Mandacaru"}
+```mermaid
+flowchart LR
+  S[Signing device] -- QR --> P[Phone with no internet]
+  P -- Bluetooth --> R1((Radio))
+  R1 -. LoRa radio .-> R2((Radio))
+  R2 -- Bluetooth --> E[Exit phone with internet]
+  E --> N[bitcoin network]
 ```
 
-**Manual:** in Obtainium, tap **Add App**, paste `https://github.com/jvsena42/mandacaru` into the *App Source URL* field, then tap **Add**.
+<table>
+<tr>
+<td align="center"><img src="docs/readme/sender-radio.png" alt="Radio tab on the sender: connected, exit picked, key known" width="250"></td>
+<td align="center"><img src="docs/readme/send-by-radio.png" alt="Signed transaction scanned, with the send by radio button" width="250"></td>
+<td align="center"><img src="docs/readme/exit-says-sent.png" alt="The exit says it sent it" width="250"></td>
+</tr>
+<tr>
+<td align="center">Connect your radio, pick the exit</td>
+<td align="center">Scan the signed QR, tap <b>send by radio</b></td>
+<td align="center">The exit answers</td>
+</tr>
+</table>
 
-### From Source
-1. Clone the repository:
+<sub>Screens drawn from the app's code, with example data.</sub>
+
+## What you need
+
+- **Two Android phones**, Android 10 or newer, 64 bit. One of them needs
+  internet: that one is the exit.
+- **Two Meshtastic radios with Bluetooth**, one for each phone.
+- **A signing device** that shows the signed transaction as a QR code.
+
+| Radio | Price | Tested | Good to know |
+|---|---|---|---|
+| [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic) | about US$50 | ✅ yes | Screen and battery built in. Meshtastic already on it |
+| [Seeed XIAO ESP32S3 & Wio-SX1262 kit](https://www.seeedstudio.com/Wio-SX1262-with-XIAO-ESP32S3-p-5982.html) | US$10.90 | not yet | Cheapest. Bare boards: no screen, battery or case |
+| [Heltec Mesh Node T114](https://heltec.org/project/mesh-node-t114/) | US$17.90 to 33.70 | not yet | Screen and case are options. No battery |
+| [Heltec WiFi LoRa 32 V3](https://heltec.org/project/wifi-lora-32-v3/) | US$17.90 to 19.90 | not yet | Small screen. No battery or case |
+| [Heltec WiFi LoRa 32 V4](https://heltec.org/project/wifi-lora-32-v4/) | US$19.90 to 26.90 | not yet | Screen is an option. No battery or case |
+| [LILYGO T-Beam](https://lilygo.cc/products/t-beam-meshtastic) | from about US$31 | not yet | No screen or case. Needs one 18650 cell, sold without it. Meshtastic lists it as community supported |
+| [Seeed SenseCAP T1000-E](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html) | US$39.90 | not yet | Card sized, IP65, battery built in. No screen |
+| [LILYGO T-Deck Plus](https://lilygo.cc/products/t-deck-plus) | about US$70 | not yet | Screen, keyboard and battery. Its own screen app holds the radio's only phone link: start it in Bluetooth mode to pair |
+
+Prices from each maker's store, December 2026. Some come without Meshtastic:
+install it with Meshtastic's web flasher first. A radio with no screen pairs
+with the code `123456`. Any radio on
+[Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/) that
+has Bluetooth should work the same way.
+
+> [!IMPORTANT]
+> Buy the radio for the band your country uses, and set the region on the
+> Radio tab to the country you are in. In Japan, use a radio with the 技適 mark.
+
+## Get started
+
+1. **Install the app on both phones.** There is no release yet:
+   [build it from source](#build-from-source).
+2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
+   yours. When Android asks for a pairing code, type the one on the radio's
+   screen. A radio with no screen starts with `123456`.
+3. **On the phone with internet**, turn on **This phone is an exit**.
+4. **On the phone with no internet**, turn on **Sender only** if you like
+   (no bitcoin node runs on it then). Leave both radios on near each other
+   for a minute, then pick the exit under **exit to send to**. Wait until it
+   says **key known**.
+5. **Send.** Transactions tab, **Scan to broadcast**, scan the signed QR from
+   your signing device, tap **send by radio**. Wait for
+   **The exit says it sent it.**
+
+<table>
+<tr>
+<td align="center"><img src="docs/readme/exit-radio.png" alt="Radio tab on the exit phone with the radios it has heard" width="250"></td>
+</tr>
+<tr>
+<td align="center">The exit phone, with the radios it has heard</td>
+</tr>
+</table>
+
+> [!NOTE]
+> "The exit says it sent it" means the exit's node took the transaction.
+> That node does not check signatures, or that the coins are still unspent,
+> so the bitcoin network can still refuse a bad one. Check the transaction id
+> once you are back online.
+
+## Tested so far
+
+- **On real radios, December 2026:** two LILYGO T-Echo 920 MHz radios, a
+  Huawei P20 as the exit on Wi-Fi and a Huawei P40 with no internet. A real,
+  already confirmed transaction went across in two radio messages, and the
+  P40 showed **The exit says it sent it.**
+- **Not tried yet:** a new, unconfirmed transaction, distance between the
+  radios, and any radio other than the T-Echo.
+
+## Roadmap
+
+**Built:**
+
+- [x] Send a signed transaction by radio to an exit phone
+- [x] The exit answers with the transaction id, and the sender checks it
+- [x] Sender only: no bitcoin node on the phone with no internet
+- [x] Reconnect to the last radio when the app opens
+- [x] Radio battery, region and pairing code on the Radio tab
+
+**Not built yet:**
+
+- [ ] Find exits by radio, without picking one by hand
+- [ ] Pair with a private exit by scanning a QR
+- [ ] Direct mode: two radios only, no mesh
+- [ ] A range check button
+- [ ] Connect the radio by USB cable instead of Bluetooth
+- [ ] Waits that follow the radio's speed setting
+- [ ] Keep an exit running past Android 15's six hour limit
+- [ ] Proof, sent back by radio, that the transaction confirmed
+- [ ] Build transactions offline inside the app
+- [ ] Test more radios from the list above
+- [ ] A release APK
+
+## Build from source
+
+You need JDK 17 and the Android SDK.
+
 ```bash
-git clone https://github.com/jvsena42/mandacaru.git
-cd mandacaru
-```
-
-2. Build the project:
-```bash
+git clone https://github.com/kkdao/btc-offgrid.git
+cd btc-offgrid
 ./gradlew assembleDebug
 ```
 
-3. Install on your device:
-```bash
-./gradlew installDebug
-```
+The APK is in `app/build/outputs/apk/debug/`.
 
-## Usage
+## Built on Mandacaru
 
-### Getting Started
-1. Launch the app and enable notifications when prompted
-2. Add a wallet descriptor to track your addresses (in Settings > Descriptors)
-3. Copy the Electrum server address (in Settings), then configure your wallet to use it as an Electrum server
+btc-offgrid is a fork of [Mandacaru](https://github.com/jvsena42/mandacaru), a
+bitcoin node for Android powered by [Floresta](https://github.com/vinteumorg/Floresta)
+and [Utreexo](https://dci.mit.edu/utreexo). The exit phone runs that node. It
+starts from a built in snapshot (`assumeutreexo`) and fully checks every new
+block from there; Mandacaru's README explains what that trusts.
 
-### Node Info Screen
-Monitor your node's status:
-- **Sync Progress**: Current blockchain synchronization percentage
-- **Network Info**: Connected network, peer count, and difficulty
-- **Peers** (expandable): View connected peers with their country flag, connect to new nodes, disconnect, or ping
-- **Diagnostics** (expandable): Node uptime and memory usage
-
-### Transaction Screen
-Search and broadcast transactions:
-- Enter a transaction ID (txid) to look up transaction details
-- Broadcast a raw transaction to the network
-- View complete transaction details and confirmations
-
-### Blockchain Screen
-Explore the blockchain:
-- **Block Search**: Look up blocks by height or hash
-- **Chain Status**: View block count, best block hash, and validated blocks
-- **Block Headers**: View detailed block header information
-
-### Settings Screen
-Configure your node:
-- **Electrum Address**: Copy the local Electrum server address to pair with your wallet
-- **Descriptors**: Add or list wallet descriptors to track your addresses
-- **Network**: Switch between Bitcoin networks (requires app restart)
-- **Node**: Connect directly to specific Bitcoin nodes
-- **About**: App version and project information
-- **Donate**: Email for a fresh on-chain bitcoin address
-
-## Architecture
-
-Built with modern Android development practices:
-- **Kotlin**: 100% Kotlin codebase
-- **Jetpack Compose**: Declarative UI framework
-- **Material Design 3**: Modern, adaptive design system
-- **HorizontalPager + BottomNavigationBar**: Swipeable screen navigation
-- **MVVM Architecture**: Clean separation of concerns
-- **Coroutines & Flow**: Async operations and reactive streams
-- **DataStore**: Persistent preferences
-- **Koin**: Lightweight dependency injection
-- **OkHttp**: Network communication
-- **JSON-RPC**: Bitcoin Core compatible RPC interface
-
-## Peer geolocation data
-
-The country flag next to each peer is resolved **entirely on-device** — a peer's IP address is
-never sent to any geolocation service. The app downloads the
-[DB-IP Lite Country](https://db-ip.com/db/download/ip-to-country-lite) database (~4 MB, over WiFi,
-refreshed at most once a month) and reads it locally with
-[maxmind-db](https://github.com/maxmind/MaxMind-DB-Reader-java). Until that download completes,
-peers simply show no flag.
-
+The country flag next to each peer is looked up on the phone, never online.
 IP Geolocation by [DB-IP](https://db-ip.com), licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-## Contributing
-
-If you'd like to open a pull request, please read
-[CONTRIBUTING.md](CONTRIBUTING.md) first.
-
-I maintain Mandacaru alone, on my free time, so reviews may take a while — thank you for
-your patience.
-
-## Related Projects
-
-- [Floresta Wallet](https://github.com/jvsena42/floresta_app) - A wallet client running Floresta
-- [Floresta Core](https://github.com/vinteumorg/Floresta) - The underlying Floresta implementation
-
-## Support the Project
-
-If you find this project useful, consider supporting development:
+## Support
 
 Email `diybitcoin@protonmail.com` for a fresh on-chain bitcoin address.
 
@@ -235,13 +177,3 @@ btc-offgrid is free software under the GNU General Public License, version 3: se
 It is built on Mandacaru, which is MIT licensed, Copyright (c) 2025 João Victor Sena. That
 notice is kept in [LICENSE-MIT](LICENSE-MIT) and still applies to the code that came from
 Mandacaru.
-
-## Acknowledgments
-
-- Built on top of [Floresta](https://github.com/vinteumorg/Floresta)
-- Implements [Utreexo](https://dci.mit.edu/utreexo) accumulator design
-- Inspired by the Bitcoin community's commitment to decentralization
-
----
-
-Made with ⚡ for the Bitcoin network
