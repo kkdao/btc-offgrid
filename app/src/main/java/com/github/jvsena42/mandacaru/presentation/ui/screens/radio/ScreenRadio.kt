@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,6 +70,7 @@ import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import org.koin.androidx.compose.koinViewModel
+import kotlinx.coroutines.delay
 
 @Composable
 fun ScreenRadio(
@@ -106,7 +107,6 @@ fun ScreenRadioContent(
                 .widthIn(max = layout.maxContentWidth)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
                 .padding(horizontal = layout.horizontalPadding)
                 .padding(top = 16.dp, bottom = bottomContentPadding + 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -191,7 +191,8 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 isEnabled = !uiState.isScanning,
                 modifier = Modifier.testTag("radio_scan"),
             )
-            if (isLinked) {
+            // Also after a failed try, so a saved radio that is gone can be forgotten.
+            if (uiState.radioState !is RadioState.Disconnected) {
                 TerminalButton(
                     text = stringResource(R.string.radio_disconnect),
                     onClick = { onAction(RadioAction.OnClickDisconnect) },
@@ -411,9 +412,16 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 modifier = Modifier.testTag("radio_no_nodes"),
             )
         }
+        val nowSeconds by produceState(System.currentTimeMillis() / MILLIS_PER_SECOND) {
+            while (true) {
+                delay(MILLIS_PER_MINUTE)
+                value = System.currentTimeMillis() / MILLIS_PER_SECOND
+            }
+        }
         uiState.nodes.forEach { node ->
             ExitRow(
                 node = node,
+                nowSeconds = nowSeconds,
                 isSelected = node.id == uiState.exitId,
                 onClick = { onAction(RadioAction.OnPickExit(node.id)) },
             )
@@ -422,9 +430,10 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
 }
 
 private const val MILLIS_PER_SECOND = 1_000L
+private const val MILLIS_PER_MINUTE = 60_000L
 
 @Composable
-private fun ExitRow(node: RadioNode, isSelected: Boolean, onClick: () -> Unit) {
+private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onClick: () -> Unit) {
     PanelRow(onClick = onClick, tag = "radio_exit_item", isLit = isSelected) {
         Text(
             if (isSelected) "(*)" else "( )",
@@ -434,7 +443,7 @@ private fun ExitRow(node: RadioNode, isSelected: Boolean, onClick: () -> Unit) {
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(node.name, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
-            val heard = node.heardText(System.currentTimeMillis() / MILLIS_PER_SECOND)
+            val heard = node.heardText(nowSeconds)
             Text(
                 listOfNotNull(radioIdText(node.id), heard).joinToString("  "),
                 color = TerminalColors.TextDim,
