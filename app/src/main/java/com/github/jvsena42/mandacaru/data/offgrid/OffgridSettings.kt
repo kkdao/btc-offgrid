@@ -9,7 +9,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,11 +70,13 @@ class OffgridSettings(
     }
 
     private suspend fun load() {
-        val senderOnly = runSuspendCatching { preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false) }
-            // Shown before anyone acts on it, and whatever the reads below do.
-            .also { _nodeOff.value = it.getOrDefault(false) }
-            .also { startedSenderOnly.completeWith(it) }
-            .getOrThrow()
+        val read = runSuspendCatching { preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false) }
+        // One answer for the screen and for starting the node, set before the reads below and
+        // whatever they do. A setting that cannot be read counts as off: the node runs.
+        val startedOff = read.getOrDefault(false)
+        _nodeOff.value = startedOff
+        startedSenderOnly.complete(startedOff)
+        val senderOnly = read.getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
         val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
         synchronized(lock) {

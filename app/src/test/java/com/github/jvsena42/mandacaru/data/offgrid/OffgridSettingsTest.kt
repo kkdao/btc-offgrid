@@ -91,6 +91,7 @@ class OffgridSettingsTest {
         val settings = OffgridSettings(failingRead, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
 
         assertEquals(false, settings.nodeOff.value)
+        assertFalse(settings.isSenderOnly())
     }
 
     @Test
