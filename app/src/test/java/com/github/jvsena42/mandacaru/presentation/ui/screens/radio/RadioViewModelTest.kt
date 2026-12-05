@@ -68,7 +68,7 @@ class RadioViewModelTest {
     private val state get() = viewModel.uiState.value
 
     @Test
-    fun `a scan lists each radio once, with its latest signal`() {
+    fun `a scan lists each radio once, in the order first seen, with its latest signal`() {
         link.foundRadios = listOf(
             FoundRadio("T-Echo", "AA:01", -80),
             FoundRadio("T-Beam", "AA:02", -70),
@@ -78,8 +78,8 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnClickScan)
         idle()
 
-        assertEquals(listOf("AA:02", "AA:01"), state.foundRadios.map { it.address })
-        assertEquals(-60, state.foundRadios.last().rssi)
+        assertEquals(listOf("AA:01", "AA:02"), state.foundRadios.map { it.address })
+        assertEquals(-60, state.foundRadios.first().rssi)
         assertFalse(state.isScanning)
         assertEquals("", state.scanMessage)
     }

@@ -188,8 +188,11 @@ class RadioViewModel(
     }
 
     private fun addFound(radio: FoundRadio) {
+        // A radio seen again keeps its row, so the list does not move under the owner's finger.
         local.update { state ->
-            state.copy(foundRadios = state.foundRadios.filterNot { it.address == radio.address } + radio)
+            val list = state.foundRadios
+            val row = list.indexOfFirst { it.address == radio.address }
+            state.copy(foundRadios = if (row < 0) list + radio else list.toMutableList().also { it[row] = radio })
         }
     }
 
