@@ -409,8 +409,10 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     TerminalPanel(title = stringResource(title)) {
         TerminalHint(stringResource(hint))
         if (uiState.nodes.isEmpty()) {
+            // A radio that is not connected has no list to show yet.
+            val empty = if (uiState.radioState is RadioState.Connected) R.string.radio_no_nodes else R.string.radio_no_nodes_unlinked
             Text(
-                stringResource(R.string.radio_no_nodes),
+                stringResource(empty),
                 color = TerminalColors.Amber,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.testTag("radio_no_nodes"),

@@ -274,7 +274,7 @@
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>
     <string name="radio_sender_only_switch">Sender only</string>
-    <string name="node_off_page">No bitcoin node runs on this phone, so there is nothing to show here. To run one, turn off Sender only on the Radio tab.</string>
+    <string name="node_off_page">No bitcoin node runs on this phone, so there is nothing to show here. To run one, turn off Sender only on the Radio tab, then restart the app.</string>
     <string name="node_off_banner">Sender only: the bitcoin node is off on this phone. Send transactions by radio from Transactions.</string>
     <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone. Applies after a restart.</string>
     <string name="radio_restart">restart the app now</string>
@@ -283,6 +283,7 @@
     <string name="radio_heard_hint">Radios this radio has heard, directly or through other radios.</string>
     <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the one connected to the exit phone.</string>
     <string name="radio_no_nodes">No other radio heard yet. Leave both radios switched on near each other for a minute.</string>
+    <string name="radio_no_nodes_unlinked">Connect a radio to see the radios it has heard.</string>
     <string name="radio_key_known">key known</string>
     <string name="radio_key_unknown">key not known yet</string>
     <string name="radio_log_title">log</string>
