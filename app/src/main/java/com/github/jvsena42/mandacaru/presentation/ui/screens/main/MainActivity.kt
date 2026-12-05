@@ -60,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +86,7 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.presentation.service.FlorestaService
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalHint
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.ScreenBlockchain
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.ScreenDeveloperLogs
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.ScreenNode
@@ -95,6 +97,7 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSet
 import com.github.jvsena42.mandacaru.presentation.ui.screens.splash.SplashScreen
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.ScreenTransaction
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
+import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import com.github.jvsena42.mandacaru.presentation.utils.rememberNotificationPermissionState
 import com.github.jvsena42.mandacaru.presentation.utils.restartApplication
@@ -321,6 +324,19 @@ private fun EnableNotificationsSnackbar(
 }
 
 @Composable
+private fun NodeOffPage() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(TerminalColors.Screen)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        TerminalHint(stringResource(R.string.node_off_page), modifier = Modifier.testTag("node_off_page"))
+    }
+}
+
+@Composable
 private fun MainScreen(
     restartApplication: () -> Unit,
     modifier: Modifier = Modifier,
@@ -443,13 +459,14 @@ private fun MainScreen(
                 when (pages[page]) {
                     // Both prompts anchor to the bottom of their own Scaffold, so they
                     // would sit on top of each other; the descriptor one waits its turn.
-                    Destinations.NODE -> ScreenNode(
+                    // A phone that runs no node would only show node warnings on these two tabs.
+                    Destinations.NODE -> if (isNodeOff) NodeOffPage() else ScreenNode(
                         restartApplication = restartApplication,
                         bottomContentPadding = bottomBarPadding,
                         needsDescriptor = needsDescriptor && !showNotificationPrompt,
                         onAddDescriptor = onAddDescriptor,
                     )
-                    Destinations.BLOCKCHAIN -> ScreenBlockchain(
+                    Destinations.BLOCKCHAIN -> if (isNodeOff) NodeOffPage() else ScreenBlockchain(
                         bottomContentPadding = bottomBarPadding,
                     )
                     Destinations.TRANSACTION -> ScreenTransaction(

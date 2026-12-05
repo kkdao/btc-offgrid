@@ -274,6 +274,7 @@
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>
     <string name="radio_sender_only_switch">Sender only</string>
+    <string name="node_off_page">No bitcoin node runs on this phone, so there is nothing to show here. To run one, turn off Sender only on the Radio tab.</string>
     <string name="node_off_banner">Sender only: the bitcoin node is off on this phone. Send transactions by radio from Transactions.</string>
     <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone. Applies after a restart.</string>
     <string name="radio_restart">restart the app now</string>
