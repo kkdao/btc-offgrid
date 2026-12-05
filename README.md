@@ -22,8 +22,8 @@
 
 Your phone scans the signed transaction from your signing device and hands it
 to a small [Meshtastic](https://meshtastic.org) radio by Bluetooth. The radio
-sends it to a second radio, plugged into a phone that does have internet: the
-**exit**. The exit broadcasts it and answers with the transaction id.
+sends it to a second radio, paired by Bluetooth with a phone that does have
+internet: the **exit**. The exit broadcasts it and answers with the transaction id.
 
 ```mermaid
 flowchart LR
@@ -69,7 +69,7 @@ flowchart LR
 
 Prices from each maker's store, December 2026. Some come without Meshtastic:
 install it with Meshtastic's web flasher first. A radio with no screen pairs
-with the code `123456`. Any radio on
+with `123456` unless someone changed it. Any radio on
 [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/) that
 has Bluetooth should work the same way.
 
@@ -83,15 +83,21 @@ has Bluetooth should work the same way.
    [build it from source](#build-from-source).
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
-   screen. A radio with no screen starts with `123456`.
-3. **On the phone with internet**, turn on **This phone is an exit**.
-4. **On the phone with no internet**, turn on **Sender only** if you like
-   (no bitcoin node runs on it then). Leave both radios on near each other
-   for a minute, then pick the exit under **exit to send to**. Wait until it
-   says **key known**.
+   screen, or the one you set for it. A radio with no screen uses `123456`
+   unless someone changed it.
+3. **Pick a role for each phone.** On the phone with internet, turn on
+   **This phone is an exit**. On the phone with no internet, turn on
+   **Sender only** if you like (no bitcoin node runs on it then). If the
+   Radio tab shows **restart the app now**, tap it.
+4. **Let the radios meet.** Leave both on near each other for a minute. On
+   the sender, pick the exit under **exit to send to**. Wait until each phone
+   shows **key known** for the other radio: the exit needs it too, to answer.
 5. **Send.** Transactions tab, **Scan to broadcast**, scan the signed QR from
    your signing device, tap **send by radio**. Wait for
    **The exit says it sent it.**
+
+Both phones must use the same bitcoin network (Settings, Network). An exit
+on mobile data only needs **Also use mobile data** turned on in Settings.
 
 <table>
 <tr>
@@ -103,8 +109,9 @@ has Bluetooth should work the same way.
 </table>
 
 > [!NOTE]
-> "The exit says it sent it" means the exit's node took the transaction.
-> That node does not check signatures, or that the coins are still unspent,
+> "The exit says it sent it" means the exit you picked reports that its node
+> took the transaction and gave back the same transaction id. That node does
+> not check signatures, or that the coins are still unspent,
 > so the bitcoin network can still refuse a bad one. Check the transaction id
 > once you are back online.
 
@@ -157,9 +164,10 @@ The APK is in `app/build/outputs/apk/debug/`.
 
 btc-offgrid is a fork of [Mandacaru](https://github.com/jvsena42/mandacaru), a
 bitcoin node for Android powered by [Floresta](https://github.com/vinteumorg/Floresta)
-and [Utreexo](https://dci.mit.edu/utreexo). The exit phone runs that node. It
-starts from a built in snapshot (`assumeutreexo`) and fully checks every new
-block from there; Mandacaru's README explains what that trusts.
+and [Utreexo](https://dci.mit.edu/utreexo). The exit phone runs that node. On
+mainnet it starts from a built in snapshot (`assumeutreexo`) and uses
+Floresta's built in assume valid point; Mandacaru's README explains what those
+trust.
 
 The country flag next to each peer is looked up on the phone, never online.
 IP Geolocation by [DB-IP](https://db-ip.com), licensed under
