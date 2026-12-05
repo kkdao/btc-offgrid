@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -183,7 +184,7 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 trackColor = TerminalColors.Line,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TerminalButton(
                 text = stringResource(R.string.radio_scan),
                 onClick = onScan,
@@ -308,7 +309,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.testTag("radio_pairing_offer"),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TerminalButton(
                 text = stringResource(R.string.radio_pairing_confirm),
                 onClick = { onAction(RadioAction.OnConfirmPairingCode(radioId, offer)) },
