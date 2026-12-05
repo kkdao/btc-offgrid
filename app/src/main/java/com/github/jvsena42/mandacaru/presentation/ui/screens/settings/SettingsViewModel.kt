@@ -6,15 +6,21 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.common.CoroutineDispatchers
 import com.github.jvsena42.mandacaru.data.AppUpdateRepository
-import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
+import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.WalletDescriptorRepository
-import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.domain.floresta.WalletBirthday
 import com.github.jvsena42.mandacaru.domain.geoip.isPeerFlagsEnabled
+import com.github.jvsena42.mandacaru.domain.logs.LogRedactor
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
+import com.github.jvsena42.mandacaru.domain.model.getElectrumPort
+import com.github.jvsena42.mandacaru.domain.model.getNetwork
+import com.github.jvsena42.mandacaru.domain.model.getRpcPort
 import com.github.jvsena42.mandacaru.domain.scan.DescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.DescriptorScanState
 import com.github.jvsena42.mandacaru.domain.settings.ElectrumPortInput
@@ -24,17 +30,11 @@ import com.github.jvsena42.mandacaru.domain.settings.getCustomElectrumPort
 import com.github.jvsena42.mandacaru.domain.settings.getSelectedNetwork
 import com.github.jvsena42.mandacaru.domain.settings.isAdvancedFeaturesEnabled
 import com.github.jvsena42.mandacaru.domain.settings.parseElectrumPort
-import com.github.jvsena42.mandacaru.common.CoroutineDispatchers
-import com.github.jvsena42.mandacaru.presentation.utils.DescriptorUtils
+import com.github.jvsena42.mandacaru.domain.wallet.DescriptorUtils
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlow
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlowImpl
 import com.github.jvsena42.mandacaru.presentation.utils.PeerAddressValidator
-import com.github.jvsena42.mandacaru.presentation.utils.WalletBirthday
-import com.github.jvsena42.mandacaru.presentation.utils.getElectrumPort
-import com.github.jvsena42.mandacaru.presentation.utils.getNetwork
-import com.github.jvsena42.mandacaru.presentation.utils.getRpcPort
 import com.github.jvsena42.mandacaru.presentation.utils.removeSpaces
-import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import com.florestad.Network as FlorestaNetwork
@@ -498,13 +499,13 @@ class SettingsViewModel(
             }
             florestaRpc.loadDescriptor(descriptor)
                 .collect { result ->
-                    result.onSuccess { data ->
+                    result.onSuccess { _ ->
                         onSuccess()
                         _uiState.update { it.copy(snackBarMessage = "Descriptor loaded successfully") }
                         walletDescriptorRepository.refresh()
-                        Log.d(TAG, "loadDescriptorString: Success: $data")
+                        Log.d(TAG, "loadDescriptorString: success")
                     }.onFailure { error ->
-                        Log.d(TAG, "loadDescriptorString: Fail: ${error.message}")
+                        Log.d(TAG, "loadDescriptorString: failed")
                         _uiState.update { it.copy(snackBarMessage = error.message.toString()) }
                     }
 
@@ -621,7 +622,7 @@ class SettingsViewModel(
 
             val cacheDir = File(context.cacheDir, "logs").apply { mkdirs() }
             val cachedLog = File(cacheDir, "debug.log")
-            logFile.copyTo(cachedLog, overwrite = true)
+            LogRedactor.copyRedacted(logFile, cachedLog)
 
             val uri = FileProvider.getUriForFile(
                 context,

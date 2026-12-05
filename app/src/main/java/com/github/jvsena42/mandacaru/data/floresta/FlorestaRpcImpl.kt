@@ -8,6 +8,7 @@ import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
+import com.github.jvsena42.mandacaru.domain.logs.LogRedactor
 import com.github.jvsena42.mandacaru.domain.model.Constants
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.RpcMethods
@@ -36,13 +37,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-
-/**
- * What of a request may go to the Android log. A signed transaction is left out: until it is
- * broadcast it is the user's alone, and a broadcast that failed would leave it lying there.
- */
-internal fun loggableRpcText(method: String, text: String): String =
-    if (method == RpcMethods.SEND_RAW_TRANSACTION.method) "${text.length} characters, not logged" else text
 
 class FlorestaRpcImpl(
     private val gson: Gson,
@@ -151,8 +145,6 @@ class FlorestaRpcImpl(
         vararg params: Any,
         node: RunningNode? = null,
     ): Flow<Result<T>> = flow {
-        Log.d(TAG, "${method.method}: ${loggableRpcText(method.method, params.joinToString())}")
-
         val result = withContext(Dispatchers.IO) {
             val endpoint = node?.let { "http://127.0.0.1:${it.rpcPort}" } ?: getRpcHost()
             // Read once: the header sent is the one checked. A cookie that is there but cannot
@@ -183,7 +175,7 @@ class FlorestaRpcImpl(
                 )
             },
             onFailure = { e ->
-                Log.e(TAG, "${method.method} failure: ${e.message}")
+                Log.e(TAG, "${method.method} failure: ${LogRedactor.redact(e.message.orEmpty())}")
                 Result.failure(e)
             }
         )
@@ -207,8 +199,6 @@ class FlorestaRpcImpl(
             put("id", 1)
         }.toString()
 
-        Log.d(TAG, "Request: ${loggableRpcText(method, jsonRpcRequest)}")
-
         val requestBody = jsonRpcRequest.toRequestBody("application/json".toMediaTypeOrNull())
         val request = okhttp3.Request.Builder()
             .url(endpoint)
@@ -222,7 +212,7 @@ class FlorestaRpcImpl(
                 throw NodeNotReadyException("Node RPC rejected the credentials (is the node still starting?)")
             }
             val body = response.body.string()
-            Log.d(TAG, "Response ($method): $body")
+            Log.d(TAG, "$method: HTTP ${response.code}")
             val json = JSONObject(body)
 
             if (json.has("error")) {
@@ -233,8 +223,6 @@ class FlorestaRpcImpl(
             }
             json
         }
-    }.onFailure { e ->
-        Log.e(TAG, "RPC request error:", e)
     }
 
     /**
