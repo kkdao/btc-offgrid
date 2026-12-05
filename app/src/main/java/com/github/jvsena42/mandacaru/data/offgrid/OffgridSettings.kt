@@ -4,10 +4,12 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +47,12 @@ class OffgridSettings(
     private val _exitId = MutableStateFlow<Long?>(null)
     val exitId: StateFlow<Long?> = _exitId.asStateFlow()
 
+    /**
+     * Sender only as stored when this run started. Read once, by the first job in the queue, so
+     * every caller gets the same answer and no later choice is taken for it.
+     */
+    private val startedSenderOnly = CompletableDeferred<Boolean>()
+
     private val lock = Any()
     private var isExitModeChosen = false
     private var isSenderOnlyChosen = false
@@ -60,7 +68,9 @@ class OffgridSettings(
     }
 
     private suspend fun load() {
-        val senderOnly = isSenderOnly()
+        val senderOnly = runSuspendCatching { preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false) }
+            .also { startedSenderOnly.completeWith(it) }
+            .getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
         val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
         synchronized(lock) {
@@ -72,7 +82,8 @@ class OffgridSettings(
         }
     }
 
-    suspend fun isSenderOnly(): Boolean = preferences.getBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
+    /** Whether this run started as sender only, so started no node; a later choice applies after a restart. */
+    suspend fun isSenderOnly(): Boolean = startedSenderOnly.await()
 
     /** The network this phone's setting names, which its radio sends are meant for; null if unknown here. */
     suspend fun network(): OffgridNetwork? =

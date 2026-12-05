@@ -70,6 +70,19 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `whether the node starts is answered from the start value for the whole run`() = runTest {
+        val settings = settings()
+        settings.setSenderOnly(true)
+
+        assertFalse(settings.isSenderOnly())
+
+        val restarted = settings()
+        restarted.setSenderOnly(false)
+
+        assertTrue(restarted.isSenderOnly())
+    }
+
+    @Test
     fun `sender only is read back after a restart`() = runTest {
         settings().setSenderOnly(true)
 
