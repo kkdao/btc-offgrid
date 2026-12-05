@@ -79,7 +79,8 @@ has Bluetooth should work the same way.
 
 ## Get started
 
-1. **Install the app on both phones.** There is no release yet:
+1. **Install the app on both phones.** Download the APK from
+   [Releases](https://github.com/kkdao/btc-offgrid/releases) and open it, or
    [build it from source](#build-from-source).
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
@@ -134,6 +135,7 @@ only needs **Also use mobile data** turned on in Settings.
 - [x] Sender only: no bitcoin node on the phone with no internet
 - [x] Reconnect to the last radio when the app opens
 - [x] Radio battery, region and pairing code on the Radio tab
+- [x] A test release APK
 
 **Not built yet:**
 
@@ -147,7 +149,6 @@ only needs **Also use mobile data** turned on in Settings.
 - [ ] Proof, sent back by radio, that the transaction confirmed
 - [ ] Build transactions offline inside the app
 - [ ] Test more radios from the list above
-- [ ] A release APK
 
 ## Build from source
 

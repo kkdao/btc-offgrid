@@ -8,7 +8,7 @@ val localProperties = Properties().apply {
 
 fun signingProperty(key: String): String? = localProperties.getProperty(key) ?: System.getenv(key)
 
-val appVersionName = "0.17.1"
+val appVersionName = "0.1.0-beta.1"
 
 plugins {
     alias(libs.plugins.android.application)
