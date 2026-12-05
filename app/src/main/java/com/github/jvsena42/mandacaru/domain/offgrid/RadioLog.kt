@@ -8,12 +8,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private const val LOG_TXID_CHARS = 8
-
-/** [txid] cut short for the log, which users copy and share: enough to recognise, not to look up. */
-fun logTxid(txid: String): String = txid.take(LOG_TXID_CHARS) + "…"
-
-/** The last [MAX_LINES] things that happened on the radio link, in plain words, for the screen. */
+/**
+ * The last [MAX_LINES] things that happened on the radio link, in plain words, for the screen.
+ *
+ * Users copy and share this log, so no line keeps a txid or a transaction: any run of hex as
+ * long as a txid, wherever the text came from, is cut to its first characters.
+ */
 class RadioLog(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
@@ -23,11 +23,14 @@ class RadioLog(
 
     fun add(text: String) {
         val time = TIME_FORMAT.format(Instant.ofEpochMilli(nowMs()).atZone(zone))
-        _lines.update { (it + "$time $text").takeLast(MAX_LINES) }
+        val safe = LONG_HEX.replace(text) { it.value.take(SHOWN_HEX_CHARS) + "…" }
+        _lines.update { (it + "$time $safe").takeLast(MAX_LINES) }
     }
 
     companion object {
         const val MAX_LINES = 50
+        private const val SHOWN_HEX_CHARS = 8
+        private val LONG_HEX = Regex("[0-9a-fA-F]{64,}")
         private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
 }

@@ -66,7 +66,7 @@ class ExitRunner(
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
-        is OffgridMessage.Sent -> "sent, txid ${logTxid(decoded.txid.toHexString())}"
+        is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Failed ->
             when (decoded.error) {
                 RelayError.OUTCOME_UNKNOWN -> "could not confirm whether the node took the transaction"
