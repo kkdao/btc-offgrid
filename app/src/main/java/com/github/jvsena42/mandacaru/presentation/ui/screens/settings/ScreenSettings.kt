@@ -848,8 +848,8 @@ private fun ScreenSettings(
                 // Donate Section
                 item {
                     val clipboardManager = LocalClipboardManager.current
-                    val donateAddress = "jvsena42@blink.sv"
-                    val copiedMessage = stringResource(R.string.lightning_address_copied)
+                    val donateEmail = "diybitcoin@protonmail.com"
+                    val copiedMessage = stringResource(R.string.donate_email_copied)
 
                     SectionCard(
                         title = stringResource(R.string.donate),
@@ -860,7 +860,7 @@ private fun ScreenSettings(
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = stringResource(R.string.lightning_address),
+                                text = stringResource(R.string.donate_email_prompt),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -869,7 +869,7 @@ private fun ScreenSettings(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        clipboardManager.setText(AnnotatedString(donateAddress))
+                                        clipboardManager.setText(AnnotatedString(donateEmail))
                                         scope.launch {
                                             snackBarHostState.showSnackbar(message = copiedMessage)
                                         }
@@ -885,7 +885,7 @@ private fun ScreenSettings(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = donateAddress,
+                                        text = donateEmail,
                                         fontFamily = FontFamily.Monospace,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium

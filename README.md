@@ -180,7 +180,7 @@ Configure your node:
 - **Network**: Switch between Bitcoin networks (requires app restart)
 - **Node**: Connect directly to specific Bitcoin nodes
 - **About**: App version and project information
-- **Donate**: Support the project via Lightning
+- **Donate**: Email for a fresh on-chain bitcoin address
 
 ## Architecture
 
@@ -225,7 +225,7 @@ your patience.
 
 If you find this project useful, consider supporting development:
 
-**Lightning**: `jvsena42@blink.sv`
+Email `diybitcoin@protonmail.com` for a fresh on-chain bitcoin address.
 
 ## License
 
