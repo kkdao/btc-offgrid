@@ -4,7 +4,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
-import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
@@ -203,7 +203,7 @@ class RadioViewModelTest {
 
     @Test
     fun `an unconfirmed pairing code says either setting may be in use`() {
-        link.onSetPairingCode = { PairingCodeResult.NOT_CONFIRMED }
+        link.onSetPairingCode = { RadioSettingResult.NOT_CONFIRMED }
         offerAndConfirm()
 
         val message = state.pairingMessage
@@ -286,13 +286,13 @@ class RadioViewModelTest {
 
     @Test
     fun `a second tap while the code is being set sends it once`() {
-        val answer = CompletableDeferred<PairingCodeResult>()
+        val answer = CompletableDeferred<RadioSettingResult>()
         link.onSetPairingCode = { answer.await() }
         offerAndConfirm()
         assertTrue(state.isSettingPairingCode)
 
         viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
-        answer.complete(PairingCodeResult.SENT)
+        answer.complete(RadioSettingResult.SENT)
         idle()
 
         assertEquals(listOf(RADIO to CODE), link.pairingCodes)
@@ -321,7 +321,7 @@ class RadioViewModelTest {
 
     @Test
     fun `no new offer while a code is being set, and the late result stays with its radio`() {
-        val answer = CompletableDeferred<PairingCodeResult>()
+        val answer = CompletableDeferred<RadioSettingResult>()
         link.onSetPairingCode = { answer.await() }
         offerAndConfirm()
 
@@ -333,7 +333,7 @@ class RadioViewModelTest {
         assertNull(state.pairingCodeOffer)
         assertEquals(1, codesMade)
 
-        answer.complete(PairingCodeResult.SENT)
+        answer.complete(RadioSettingResult.SENT)
         idle()
 
         assertEquals("the first radio's code is not shown beside the other one", "", state.pairingMessage)
@@ -344,7 +344,7 @@ class RadioViewModelTest {
 
     @Test
     fun `nothing sent says so`() {
-        link.onSetPairingCode = { PairingCodeResult.NOT_SENT }
+        link.onSetPairingCode = { RadioSettingResult.NOT_SENT }
         offerAndConfirm()
 
         val message = state.pairingMessage
@@ -390,6 +390,65 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnConfirmPairingCode(OTHER_RADIO, 111_111))
         idle()
         assertEquals(listOf(OTHER_RADIO to 111_111), link.pairingCodes)
+    }
+
+    @Test
+    fun `the screen lists the regions the radio can be set to`() {
+        assertEquals(link.regions, state.regions)
+    }
+
+    @Test
+    fun `a picked region goes to that radio and the screen says it was sent`() {
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "EU_868"))
+        idle()
+
+        assertEquals(listOf(RADIO to "EU_868"), link.regionWrites)
+        assertFalse(state.isSettingRegion)
+        assertEquals("Region EU_868 was sent to radio !a1b2c3d4, which may restart.", state.regionMessage)
+        assertTrue(log.lines.value.any { it.endsWith("Radio: region EU_868 for !a1b2c3d4 sent") })
+    }
+
+    @Test
+    fun `a second pick while a region is being set sends nothing`() {
+        val answer = CompletableDeferred<RadioSettingResult>()
+        link.onSetRegion = { answer.await() }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        idle()
+        assertTrue(state.isSettingRegion)
+
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "US"))
+        idle()
+        answer.complete(RadioSettingResult.SENT)
+        idle()
+
+        assertEquals(listOf(RADIO to "JP"), link.regionWrites)
+        assertFalse(state.isSettingRegion)
+    }
+
+    @Test
+    fun `a region nothing was sent for says so, and picking a radio clears it`() {
+        link.onSetRegion = { RadioSettingResult.NOT_SENT }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        idle()
+        assertEquals(
+            "No change was sent to radio !a1b2c3d4: it is not the radio connected now, or its radio settings could not be read.",
+            state.regionMessage,
+        )
+
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("Other", "AA:02", -60)))
+        idle()
+
+        assertEquals("", state.regionMessage)
+    }
+
+    @Test
+    fun `a region write that throws counts as not confirmed`() {
+        link.onSetRegion = { error("link lost") }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        idle()
+
+        assertFalse(state.isSettingRegion)
+        assertEquals("Radio !a1b2c3d4 did not confirm region JP: it may use it, or still the earlier region.", state.regionMessage)
     }
 
     private companion object {

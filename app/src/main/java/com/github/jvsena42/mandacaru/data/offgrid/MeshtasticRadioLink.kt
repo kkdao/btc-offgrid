@@ -5,7 +5,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
-import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
@@ -44,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
 import org.meshtastic.proto.AdminMessage
 import org.meshtastic.proto.Config.BluetoothConfig
+import org.meshtastic.proto.Config.LoRaConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
@@ -63,6 +64,7 @@ import org.meshtastic.sdk.SendOutcome
 import org.meshtastic.sdk.nodeMap
 import org.meshtastic.sdk.send
 import org.meshtastic.sdk.setBluetoothConfig
+import org.meshtastic.sdk.setLoraConfig
 import org.meshtastic.sdk.transport.ble.BleResilience
 import org.meshtastic.sdk.transport.ble.BleScanner
 import org.meshtastic.sdk.transport.ble.BleTransport
@@ -164,9 +166,8 @@ class MeshtasticRadioLink(
      * The library first reads the radio's Bluetooth settings and sends nothing when that fails,
      * so whether the new settings were built tells a change never sent from one that may have left.
      */
-    override suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult {
-        val current = client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
-            ?: return PairingCodeResult.NOT_SENT
+    override suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult {
+        val current = connectedTo(radioId) ?: return RadioSettingResult.NOT_SENT
         var built = false
         val result = runSuspendCatching {
             current.admin.setBluetoothConfig {
@@ -174,8 +175,31 @@ class MeshtasticRadioLink(
                 withOwnCode(this, code)
             }
         }.getOrNull()
-        return pairingResultOf(built, result)
+        return settingResultOf(built, result)
     }
+
+    override val regions: List<String> = REGIONS.map { it.name }
+
+    /**
+     * Sets [region] on the connected radio, when it is [radioId]. Like the pairing code, the
+     * library reads the radio's own radio settings first and changes only the region in them.
+     */
+    override suspend fun setRegion(radioId: Long, region: String): RadioSettingResult {
+        val code = REGIONS.firstOrNull { it.name == region } ?: return RadioSettingResult.NOT_SENT
+        val current = connectedTo(radioId) ?: return RadioSettingResult.NOT_SENT
+        var built = false
+        val result = runSuspendCatching {
+            current.admin.setLoraConfig {
+                built = true
+                withRegion(this, code)
+            }
+        }.getOrNull()
+        return settingResultOf(built, result)
+    }
+
+    /** The client, while it is connected to the radio [radioId]. */
+    private fun connectedTo(radioId: Long): RadioClient? =
+        client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
 
     /**
      * Sends one private message and waits for the other radio's own acknowledgement. The library
@@ -361,12 +385,18 @@ class MeshtasticRadioLink(
                 if (bluetooth.fixed_pin == DEFAULT_PAIRING_CODE) Pairing.DEFAULT_CODE else Pairing.OWN_CODE
         }
 
-        /** How a pairing code write ended: [built] says whether the library got as far as building it. */
-        fun pairingResultOf(built: Boolean, result: AdminResult<Unit>?): PairingCodeResult = when {
-            !built -> PairingCodeResult.NOT_SENT
-            result is AdminResult.Success -> PairingCodeResult.SENT
-            else -> PairingCodeResult.NOT_CONFIRMED
+        /** How a settings write ended: [built] says whether the library got as far as building it. */
+        fun settingResultOf(built: Boolean, result: AdminResult<Unit>?): RadioSettingResult = when {
+            !built -> RadioSettingResult.NOT_SENT
+            result is AdminResult.Success -> RadioSettingResult.SENT
+            else -> RadioSettingResult.NOT_CONFIRMED
         }
+
+        /** Every region a radio can be set to; UNSET would stop it sending. */
+        private val REGIONS = RegionCode.entries.filter { it != RegionCode.UNSET }
+
+        /** [current] with [region] as its region; the rest kept. */
+        fun withRegion(current: LoRaConfig, region: RegionCode): LoRaConfig = current.newBuilder().region(region).build()
 
         /** [current] with Bluetooth on and [code] as its fixed pairing code; the rest kept. */
         fun withOwnCode(current: BluetoothConfig, code: Int): BluetoothConfig =

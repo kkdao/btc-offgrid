@@ -22,5 +22,9 @@ data class RadioUiState(
     val pairingCodeOffer: Int? = null,
     val isSettingPairingCode: Boolean = false,
     val pairingMessage: String = "",
+    /** The regions the user can pick for the connected radio. */
+    val regions: List<String> = emptyList(),
+    val isSettingRegion: Boolean = false,
+    val regionMessage: String = "",
     val logLines: List<String> = emptyList(),
 )

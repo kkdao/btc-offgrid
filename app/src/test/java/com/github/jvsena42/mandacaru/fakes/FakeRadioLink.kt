@@ -2,7 +2,7 @@ package com.github.jvsena42.mandacaru.fakes
 
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -31,7 +31,10 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     val sent = mutableListOf<Pair<Long, ByteArray>>()
     var onSend: suspend (to: Long, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
     val pairingCodes = mutableListOf<Pair<Long, Int>>()
-    var onSetPairingCode: suspend (code: Int) -> PairingCodeResult = { PairingCodeResult.SENT }
+    var onSetPairingCode: suspend (code: Int) -> RadioSettingResult = { RadioSettingResult.SENT }
+    override val regions = listOf("JP", "EU_868", "US")
+    val regionWrites = mutableListOf<Pair<Long, String>>()
+    var onSetRegion: suspend (region: String) -> RadioSettingResult = { RadioSettingResult.SENT }
 
     suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true) {
         messages.emit(RadioMessage(from, bytes, encrypted))
@@ -53,8 +56,13 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
         return onSend(to, bytes)
     }
 
-    override suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult {
+    override suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult {
         pairingCodes.add(radioId to code)
         return onSetPairingCode(code)
+    }
+
+    override suspend fun setRegion(radioId: Long, region: String): RadioSettingResult {
+        regionWrites.add(radioId to region)
+        return onSetRegion(region)
     }
 }

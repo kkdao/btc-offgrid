@@ -27,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,7 +164,13 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 modifier = Modifier.testTag("radio_status"),
             )
         }
-        uiState.ownRadio?.let { OwnRadioDetails(it) }
+        uiState.ownRadio?.let {
+            OwnRadioDetails(it)
+            RegionPicker(it, uiState, onAction)
+        }
+        if (uiState.regionMessage.isNotEmpty()) {
+            TerminalHint(uiState.regionMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_region_message"))
+        }
         if (uiState.ownRadio?.pairing?.isEasy == true) PairingCodePanel(uiState, onAction)
         if (uiState.pairingMessage.isNotEmpty()) {
             TerminalHint(uiState.pairingMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_pairing_message"))
@@ -225,6 +234,31 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 value = stringResource(it),
                 modifier = Modifier.testTag("radio_own_pairing"),
             )
+        }
+    }
+}
+
+/** A button that opens the list of regions; picking one sets it on the connected radio. */
+@Composable
+private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TerminalButton(
+            text = stringResource(if (isOpen) R.string.radio_region_close else R.string.radio_region_change),
+            onClick = { isOpen = !isOpen },
+            isEnabled = !uiState.isSettingRegion,
+            modifier = Modifier.testTag("radio_region_change"),
+        )
+        if (!isOpen) return@Column
+        TerminalHint(stringResource(R.string.radio_region_hint))
+        uiState.regions.forEach { region ->
+            val onPick = {
+                isOpen = false
+                onAction(RadioAction.OnPickRegion(own.id, region))
+            }
+            PanelRow(onClick = onPick, tag = "radio_region_item", isLit = region == own.region) {
+                Text(region, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
 }

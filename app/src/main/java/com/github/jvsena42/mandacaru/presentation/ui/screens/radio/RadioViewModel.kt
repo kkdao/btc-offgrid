@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
-import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
@@ -45,6 +45,8 @@ class RadioViewModel(
         val pairingResult: PairingResult? = null,
         /** The Bluetooth address last connected to from this screen. */
         val connectedAddress: String? = null,
+        val isSettingRegion: Boolean = false,
+        val regionMessage: String = "",
     )
 
     private val local = MutableStateFlow(Local())
@@ -73,6 +75,9 @@ class RadioViewModel(
             isSettingPairingCode = local.isSettingPairingCode,
             // Picking another radio drops a result, so it only ever shows beside its own radio.
             pairingMessage = local.pairingResult?.text.orEmpty(),
+            regions = link.regions,
+            isSettingRegion = local.isSettingRegion,
+            regionMessage = local.regionMessage,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
 
@@ -103,6 +108,19 @@ class RadioViewModel(
             RadioAction.OnClickNewPairingCode -> offerPairingCode()
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
+            is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+        }
+    }
+
+    /** Sets the region the user picked; one write at a time. */
+    private fun setRegion(radioId: Long, region: String) {
+        if (local.value.isSettingRegion) return
+        local.update { it.copy(isSettingRegion = true, regionMessage = "") }
+        viewModelScope.launch {
+            val result = runSuspendCatching { link.setRegion(radioId, region) }
+                .getOrDefault(RadioSettingResult.NOT_CONFIRMED)
+            log.add("Radio: region $region for ${radioIdText(radioId)} ${resultText(result)}")
+            local.update { it.copy(isSettingRegion = false, regionMessage = regionMessage(result, radioId, region)) }
         }
     }
 
@@ -117,7 +135,7 @@ class RadioViewModel(
         local.update { it.copy(isSettingPairingCode = true) }
         viewModelScope.launch {
             val result = runSuspendCatching { link.setPairingCode(offer.radioId, offer.code) }
-                .getOrDefault(PairingCodeResult.NOT_CONFIRMED)
+                .getOrDefault(RadioSettingResult.NOT_CONFIRMED)
             log.add("Radio: new pairing code for ${radioIdText(offer.radioId)} ${resultText(result)}")
             val text = pairingMessage(result, offer.radioId, offer.code)
             local.update { now ->
@@ -143,10 +161,10 @@ class RadioViewModel(
         local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode(), it.connectedAddress), pairingResult = null) }
     }
 
-    private fun resultText(result: PairingCodeResult): String = when (result) {
-        PairingCodeResult.SENT -> "sent"
-        PairingCodeResult.NOT_SENT -> "not sent, the radio was not connected or its settings could not be read"
-        PairingCodeResult.NOT_CONFIRMED -> "not confirmed by the radio"
+    private fun resultText(result: RadioSettingResult): String = when (result) {
+        RadioSettingResult.SENT -> "sent"
+        RadioSettingResult.NOT_SENT -> "not sent, the radio was not connected or its settings could not be read"
+        RadioSettingResult.NOT_CONFIRMED -> "not confirmed by the radio"
     }
 
     private fun scan() {
@@ -182,6 +200,7 @@ class RadioViewModel(
                 // A result names its code: picking another radio drops it, reconnecting the same keeps it.
                 pairingResult = it.pairingResult?.takeIf { result -> result.address == radio.address },
                 connectedAddress = radio.address,
+                regionMessage = "",
             )
         }
         viewModelScope.launch { link.connect(radio) }
@@ -189,19 +208,32 @@ class RadioViewModel(
 
     companion object {
         /** What the screen says after a pairing code was tried; the only place the code is shown again. */
-        fun pairingMessage(result: PairingCodeResult, radioId: Long, code: Int): String {
+        fun pairingMessage(result: RadioSettingResult, radioId: Long, code: Int): String {
             val radio = radioIdText(radioId)
             return when (result) {
-                PairingCodeResult.SENT ->
+                RadioSettingResult.SENT ->
                     "The new pairing code $code was sent to radio $radio, which may restart. Keep the code. " +
                         "Once it is connected again, this tab reads the radio's settings: \"custom fixed code\" " +
                         "and no red warning mean it no longer pairs with 123456."
-                PairingCodeResult.NOT_SENT ->
+                RadioSettingResult.NOT_SENT ->
                     "No change was sent to radio $radio: it is not the radio connected now, " +
                         "or its Bluetooth settings could not be read."
-                PairingCodeResult.NOT_CONFIRMED ->
+                RadioSettingResult.NOT_CONFIRMED ->
                     "Radio $radio did not confirm the new pairing code $code. Keep the code: " +
                         "the radio may use it, or still the earlier setting."
+            }
+        }
+
+        /** What the screen says after a region was tried. */
+        fun regionMessage(result: RadioSettingResult, radioId: Long, region: String): String {
+            val radio = radioIdText(radioId)
+            return when (result) {
+                RadioSettingResult.SENT -> "Region $region was sent to radio $radio, which may restart."
+                RadioSettingResult.NOT_SENT ->
+                    "No change was sent to radio $radio: it is not the radio connected now, " +
+                        "or its radio settings could not be read."
+                RadioSettingResult.NOT_CONFIRMED ->
+                    "Radio $radio did not confirm region $region: it may use it, or still the earlier region."
             }
         }
 

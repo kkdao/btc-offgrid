@@ -2,7 +2,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
-import com.github.jvsena42.mandacaru.domain.offgrid.PairingCodeResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
@@ -25,6 +25,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.meshtastic.proto.Config.BluetoothConfig
+import org.meshtastic.proto.Config.LoRaConfig
+import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
@@ -103,22 +105,57 @@ class MeshtasticRadioLinkTest {
 
     @Test
     fun `a write the library never built was not sent`() {
-        assertEquals(PairingCodeResult.NOT_SENT, MeshtasticRadioLink.pairingResultOf(false, null))
-        assertEquals(PairingCodeResult.NOT_SENT, MeshtasticRadioLink.pairingResultOf(false, AdminResult.Success(Unit)))
+        assertEquals(RadioSettingResult.NOT_SENT, MeshtasticRadioLink.settingResultOf(false, null))
+        assertEquals(RadioSettingResult.NOT_SENT, MeshtasticRadioLink.settingResultOf(false, AdminResult.Success(Unit)))
     }
 
     @Test
     fun `a built write is sent on success and unconfirmed otherwise`() {
-        assertEquals(PairingCodeResult.SENT, MeshtasticRadioLink.pairingResultOf(true, AdminResult.Success(Unit)))
-        assertEquals(PairingCodeResult.NOT_CONFIRMED, MeshtasticRadioLink.pairingResultOf(true, AdminResult.Timeout))
-        assertEquals(PairingCodeResult.NOT_CONFIRMED, MeshtasticRadioLink.pairingResultOf(true, null))
+        assertEquals(RadioSettingResult.SENT, MeshtasticRadioLink.settingResultOf(true, AdminResult.Success(Unit)))
+        assertEquals(RadioSettingResult.NOT_CONFIRMED, MeshtasticRadioLink.settingResultOf(true, AdminResult.Timeout))
+        assertEquals(RadioSettingResult.NOT_CONFIRMED, MeshtasticRadioLink.settingResultOf(true, null))
     }
 
     @Test
     fun `a pairing code is not sent with no radio connected`() = runTest {
         val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
 
-        assertEquals(PairingCodeResult.NOT_SENT, link.setPairingCode(0xA1B2C3D4L, 482_913))
+        assertEquals(RadioSettingResult.NOT_SENT, link.setPairingCode(0xA1B2C3D4L, 482_913))
+    }
+
+    @Test
+    fun `the new region keeps every other radio setting`() {
+        val before = LoRaConfig.Builder()
+            .use_preset(true)
+            .modem_preset(LoRaConfig.ModemPreset.LONG_FAST)
+            .hop_limit(3)
+            .tx_enabled(true)
+            .tx_power(13)
+            .region(RegionCode.UNSET)
+            .build()
+
+        val after = MeshtasticRadioLink.withRegion(before, RegionCode.JP)
+
+        assertEquals(RegionCode.JP, after.region)
+        assertTrue(after.use_preset && after.tx_enabled)
+        assertEquals(LoRaConfig.ModemPreset.LONG_FAST, after.modem_preset)
+        assertEquals(3, after.hop_limit)
+        assertEquals(13, after.tx_power)
+    }
+
+    @Test
+    fun `every region but unset can be picked`() = runTest {
+        val regions = MeshtasticRadioLink(RadioLog(), backgroundScope).regions
+
+        assertTrue(regions.containsAll(listOf("JP", "EU_868", "US", "PH_915", "TH")))
+        assertFalse(regions.contains("UNSET"))
+    }
+
+    @Test
+    fun `a region is not sent with no radio connected`() = runTest {
+        val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
+
+        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(0xA1B2C3D4L, "JP"))
     }
 
     @Test

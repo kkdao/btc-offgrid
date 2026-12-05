@@ -38,21 +38,31 @@ interface RadioLink {
      * Asks the radio [radioId] to pair over Bluetooth with [code] from now on. Nothing is sent
      * unless that radio is the one connected.
      */
-    suspend fun setPairingCode(radioId: Long, code: Int): PairingCodeResult
+    suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult
+
+    /** The regions a radio can be set to, by name, for example JP or EU_868. */
+    val regions: List<String>
+
+    /**
+     * Asks the radio [radioId] to use [region], one of [regions], from now on. Nothing is sent
+     * unless that radio is the one connected.
+     */
+    suspend fun setRegion(radioId: Long, region: String): RadioSettingResult
 }
 
-enum class PairingCodeResult {
+/** How a write of one radio setting ended. */
+enum class RadioSettingResult {
     /**
      * Sent, and the library reported no failure. That is not proof: it also reports success
      * when the link drops right after the write. Only the radio's own settings, read again on
-     * its next connection ([OwnRadio.pairing]), show what it pairs with.
+     * its next connection, show what it uses.
      */
     SENT,
 
     /** Nothing was sent: that radio was not the one connected, or its settings could not be read. */
     NOT_SENT,
 
-    /** The radio did not confirm: it may pair with the old setting or the new code. */
+    /** The radio did not confirm: it may use the old setting or the new one. */
     NOT_CONFIRMED,
 }
 
