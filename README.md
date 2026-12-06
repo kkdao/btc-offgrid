@@ -4,8 +4,6 @@
 
 **Send a signed bitcoin transaction with no internet, by radio.**
 
-*No internet here. Internet somewhere else. A radio in between.*
-
 [How it works](#how-it-works) &nbsp;·&nbsp;
 [What you need](#what-you-need) &nbsp;·&nbsp;
 [Get started](#get-started) &nbsp;·&nbsp;
