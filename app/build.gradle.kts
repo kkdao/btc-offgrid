@@ -73,8 +73,33 @@ android {
     }
 }
 
+// The app shows both license texts in Settings > About > License, so every
+// copy of the APK carries them. They are copied from the repo root at build
+// time so there is one source for each.
+abstract class CopyLicensesTask : DefaultTask() {
+    @get:InputFiles
+    abstract val licenseFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val target = outputDir.get().asFile.resolve("licenses")
+        target.deleteRecursively()
+        target.mkdirs()
+        licenseFiles.forEach { it.copyTo(target.resolve(it.name)) }
+    }
+}
+
+val copyLicenses = tasks.register<CopyLicensesTask>("copyLicenses") {
+    licenseFiles.from(rootProject.file("LICENSE"), rootProject.file("LICENSE-MIT"))
+}
+
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyLicensesTask::outputDir)
+
         // AGP 9 removed the legacy applicationVariants output API; the APK file
         // name is now set through the internal VariantOutputImpl.
         variant.outputs.forEach { output ->

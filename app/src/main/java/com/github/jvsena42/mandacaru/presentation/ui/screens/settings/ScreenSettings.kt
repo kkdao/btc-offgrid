@@ -34,7 +34,9 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -905,6 +907,7 @@ private fun ScreenSettings(
                 // About Section
                 item {
                     val uriHandler = LocalUriHandler.current
+                    var showLicense by remember { mutableStateOf(false) }
 
                     SectionCard(
                         title = stringResource(R.string.about),
@@ -943,10 +946,12 @@ private fun ScreenSettings(
                                 text = stringResource(R.string.license),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable {
-                                    uriHandler.openUri("https://github.com/kkdao/btc-offgrid/blob/main/LICENSE")
-                                }
+                                modifier = Modifier.clickable { showLicense = true }
                             )
+
+                            if (showLicense) {
+                                LicenseDialog(onDismiss = { showLicense = false })
+                            }
 
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -1192,6 +1197,50 @@ private fun BirthdayRestartConfirmDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+private val LICENSE_ASSETS = listOf("licenses/LICENSE-MIT", "licenses/LICENSE")
+
+// Joins the hard wrapped lines of each paragraph so the text flows on a phone
+// screen; the files inside the APK stay byte for byte as in the repo.
+internal fun reflowLicense(text: String): String =
+    text.trim()
+        .split(Regex("\\n\\s*\\n"))
+        .joinToString("\n\n") { paragraph ->
+            paragraph.lines().joinToString(" ") { it.trim() }
+        }
+
+@Composable
+private fun LicenseDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val licenses = remember {
+        LICENSE_ASSETS.map { path ->
+            reflowLicense(context.assets.open(path).bufferedReader().use { it.readText() })
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.license)) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = stringResource(R.string.license_summary),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                licenses.forEach { license ->
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(text = license, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.close))
             }
         },
     )
