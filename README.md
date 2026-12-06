@@ -51,9 +51,16 @@ flowchart LR
 
 - **Two Android phones**, Android 10 or newer, 64 bit. One of them needs
   internet: that one is the exit.
-- **Two [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic)
-  radios**, about US$50 each, with screen, battery and Meshtastic built in.
-  The only radio tested so far.
+- **Two Meshtastic radios**, one for each phone.
+  - Tested: [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic),
+    about US$50, with screen, battery and Meshtastic built in.
+  - Not tested yet, but on
+    [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/):
+    [LILYGO T-Beam](https://lilygo.cc/products/t-beam-meshtastic) from about
+    US$31 (no screen, needs one 18650 cell),
+    [LILYGO T-Deck Plus](https://lilygo.cc/products/t-deck-plus) about US$70,
+    and [Seeed SenseCAP T1000-E](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html)
+    US$39.90 (battery, no screen).
 - **A signing device** that shows the signed transaction as a QR code.
 
 > [!IMPORTANT]
@@ -67,7 +74,8 @@ flowchart LR
    [build it from source](#build-from-source).
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
-   screen, or the one you set for it.
+   screen, or the one you set for it. A radio with no screen uses `123456`
+   unless someone changed it.
 3. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the phone with no internet, turn on
    **Sender only** if you like (no bitcoin node runs on it then). If the
@@ -130,7 +138,7 @@ only needs **Also use mobile data** turned on in Settings.
 - [ ] Keep an exit running past Android 15's six hour limit
 - [ ] Proof, sent back by radio, that the transaction confirmed
 - [ ] Build transactions offline inside the app
-- [ ] Test other Meshtastic radios
+- [ ] Test the T-Beam, T-Deck Plus and T1000-E
 
 ## Build from source
 
