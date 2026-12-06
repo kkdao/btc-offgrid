@@ -51,25 +51,10 @@ flowchart LR
 
 - **Two Android phones**, Android 10 or newer, 64 bit. One of them needs
   internet: that one is the exit.
-- **Two Meshtastic radios with Bluetooth**, one for each phone.
+- **Two [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic)
+  radios**, about US$50 each, with screen, battery and Meshtastic built in.
+  The only radio tested so far.
 - **A signing device** that shows the signed transaction as a QR code.
-
-| Radio | Price | Tested | Good to know |
-|---|---|---|---|
-| [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic) | about US$50 | ✅ yes | Screen and battery built in. Meshtastic already on it |
-| [Seeed XIAO ESP32S3 & Wio-SX1262 kit](https://www.seeedstudio.com/Wio-SX1262-with-XIAO-ESP32S3-p-5982.html) | US$10.90 | not yet | Cheapest. Bare boards: no screen, battery or case |
-| [Heltec Mesh Node T114](https://heltec.org/project/mesh-node-t114/) | US$17.90 to 33.70 | not yet | Screen and case are options. No battery |
-| [Heltec WiFi LoRa 32 V3](https://heltec.org/project/wifi-lora-32-v3/) | US$17.90 to 19.90 | not yet | Small screen. No battery or case |
-| [Heltec WiFi LoRa 32 V4](https://heltec.org/project/wifi-lora-32-v4/) | US$19.90 to 26.90 | not yet | Screen is an option. No battery or case |
-| [LILYGO T-Beam](https://lilygo.cc/products/t-beam-meshtastic) | from about US$31 | not yet | No screen or case. Needs one 18650 cell, sold without it. Meshtastic lists it as community supported |
-| [Seeed SenseCAP T1000-E](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html) | US$39.90 | not yet | Card sized, IP65, battery built in. No screen |
-| [LILYGO T-Deck Plus](https://lilygo.cc/products/t-deck-plus) | about US$70 | not yet | Screen, keyboard and battery. Its own screen app holds the radio's only phone link: start it in Bluetooth mode to pair |
-
-Prices from each maker's store, December 2026. Some come without Meshtastic:
-install it with Meshtastic's web flasher first. A radio with no screen pairs
-with `123456` unless someone changed it. Any radio on
-[Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/) that
-has Bluetooth should work the same way.
 
 > [!IMPORTANT]
 > Buy the radio for the band your country uses, and set the region on the
@@ -82,8 +67,7 @@ has Bluetooth should work the same way.
    [build it from source](#build-from-source).
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
-   screen, or the one you set for it. A radio with no screen uses `123456`
-   unless someone changed it.
+   screen, or the one you set for it.
 3. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the phone with no internet, turn on
    **Sender only** if you like (no bitcoin node runs on it then). If the
@@ -146,7 +130,7 @@ only needs **Also use mobile data** turned on in Settings.
 - [ ] Keep an exit running past Android 15's six hour limit
 - [ ] Proof, sent back by radio, that the transaction confirmed
 - [ ] Build transactions offline inside the app
-- [ ] Test more radios from the list above
+- [ ] Test other Meshtastic radios
 
 ## Build from source
 
