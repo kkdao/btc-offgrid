@@ -18,11 +18,14 @@ class MainViewModel(
     private val appUpdateRepository: AppUpdateRepository,
     private val geoIpDatabaseRepository: GeoIpDatabaseRepository,
     walletDescriptorRepository: WalletDescriptorRepository,
+    /** An exit only broadcasts what other phones send it, so it is never asked for a wallet. */
+    exitMode: StateFlow<Boolean>,
 ) : ViewModel() {
 
-    val needsDescriptor: StateFlow<Boolean> = walletDescriptorRepository.status
-        .map { it.needsDescriptor }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val needsDescriptor: StateFlow<Boolean> =
+        combine(walletDescriptorRepository.status, exitMode) { status, isExit ->
+            status.needsDescriptor && !isExit
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val isSettingsBadgeVisible: StateFlow<Boolean> = combine(
         appUpdateRepository.updateStatus.map { it.isBadgeVisible },

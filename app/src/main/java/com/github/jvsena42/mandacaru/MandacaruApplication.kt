@@ -126,6 +126,7 @@ val presentationModule = module {
             appUpdateRepository = get(),
             geoIpDatabaseRepository = get(),
             walletDescriptorRepository = get(),
+            exitMode = get<OffgridSettings>().exitMode,
         )
     }
     viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get()) }

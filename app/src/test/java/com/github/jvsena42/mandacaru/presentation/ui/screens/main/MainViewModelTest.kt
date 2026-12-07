@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.fakes.FakeGeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.fakes.FakeWalletDescriptorRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -26,6 +27,7 @@ class MainViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private lateinit var appUpdateRepository: FakeAppUpdateRepository
     private lateinit var walletDescriptorRepository: FakeWalletDescriptorRepository
+    private val exitMode = MutableStateFlow(false)
 
     @Before
     fun setUp() {
@@ -44,6 +46,7 @@ class MainViewModelTest {
             appUpdateRepository = appUpdateRepository,
             geoIpDatabaseRepository = FakeGeoIpDatabaseRepository(),
             walletDescriptorRepository = walletDescriptorRepository,
+            exitMode = exitMode,
         )
         dispatcher.scheduler.runCurrent()
         return vm
@@ -105,5 +108,30 @@ class MainViewModelTest {
 
         assertFalse(vm.needsDescriptor.value)
         assertFalse(vm.isSettingsBadgeVisible.value)
+    }
+
+    @Test
+    fun `an exit phone is never asked for a descriptor`() {
+        val vm = buildViewModel()
+        exitMode.value = true
+        walletDescriptorRepository.status.value = WalletDescriptorStatus(isKnown = true)
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(vm.needsDescriptor.value)
+        assertFalse(vm.isSettingsBadgeVisible.value)
+    }
+
+    @Test
+    fun `turning exit off brings the descriptor prompt back`() {
+        val vm = buildViewModel()
+        exitMode.value = true
+        walletDescriptorRepository.status.value = WalletDescriptorStatus(isKnown = true)
+        dispatcher.scheduler.runCurrent()
+
+        exitMode.value = false
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(vm.needsDescriptor.value)
+        assertTrue(vm.isSettingsBadgeVisible.value)
     }
 }
