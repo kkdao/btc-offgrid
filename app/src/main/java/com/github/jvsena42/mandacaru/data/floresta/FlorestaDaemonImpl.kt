@@ -53,10 +53,7 @@ class FlorestaDaemonImpl(
             val pendingSnapshot = preferencesDataSource
                 .getString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
                 .takeIf { it.isNotEmpty() }
-            val network = preferencesDataSource.getString(
-                PreferenceKeys.CURRENT_NETWORK,
-                FlorestaNetwork.BITCOIN.name
-            ).toFlorestaNetwork()
+            val network = pickedNetwork()
             val filtersStartHeight = filtersStartHeightFor(network)
             val userAgent = "/Floresta:${Constants.FLORESTA_VERSION}/"
             val builtinSnapshotJson = builtinSnapshotFor(network)
@@ -161,6 +158,13 @@ class FlorestaDaemonImpl(
 
     override fun rpcCookieFile(): File? = runningDataDir?.let { File(it, RPC_COOKIE_FILE) }
 
+    override suspend fun logFile(): File = File(runningDataDir ?: dataDirFor(pickedNetwork()), LOG_FILE)
+
+    private suspend fun pickedNetwork(): FlorestaNetwork = preferencesDataSource.getString(
+        PreferenceKeys.CURRENT_NETWORK,
+        FlorestaNetwork.BITCOIN.name
+    ).toFlorestaNetwork()
+
     override suspend fun dumpUtreexoState(): Result<String> = withContext(Dispatchers.IO) {
         val d = daemon
         if (!isRunning || d == null) {
@@ -175,11 +179,7 @@ class FlorestaDaemonImpl(
                 IllegalStateException("Daemon is still running; call stop() first")
             )
         }
-        val network = preferencesDataSource.getString(
-            PreferenceKeys.CURRENT_NETWORK,
-            FlorestaNetwork.BITCOIN.name
-        ).toFlorestaNetwork()
-        val base = File(dataDirFor(network))
+        val base = File(dataDirFor(pickedNetwork()))
         listOf("chaindata", "cfilter_headers.dat").forEach { sub ->
             val dir = File(base, sub)
             val size = if (dir.exists()) dirSize(dir) else 0L
@@ -247,5 +247,6 @@ class FlorestaDaemonImpl(
     companion object {
         private const val TAG = "FlorestaDaemonImpl"
         private const val RPC_COOKIE_FILE = ".cookie"
+        private const val LOG_FILE = "debug.log"
     }
 }

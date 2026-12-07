@@ -119,6 +119,7 @@ val presentationModule = module {
             descriptorScanner = get(),
             walletDescriptorRepository = get(),
             context = androidContext(),
+            logFile = get<FlorestaDaemon>()::logFile,
         )
     }
     viewModel {
@@ -130,7 +131,7 @@ val presentationModule = module {
         )
     }
     viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get()) }
-    viewModel { DeveloperLogsViewModel(context = androidContext()) }
+    viewModel { DeveloperLogsViewModel(context = androidContext(), logFile = get<FlorestaDaemon>()::logFile) }
     viewModel {
         TransactionViewModel(
             florestaRpc = get(),

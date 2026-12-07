@@ -70,6 +70,7 @@ class SettingsViewModelTest {
             descriptorScanner = descriptorScanner,
             walletDescriptorRepository = walletDescriptorRepository,
             context = mock(Context::class.java),
+            logFile = { null },
             dispatchers = CoroutineDispatchers(io = dispatcher, default = dispatcher),
         )
         // runCurrent (not advanceUntilIdle): observeRescanState is an infinite delay loop

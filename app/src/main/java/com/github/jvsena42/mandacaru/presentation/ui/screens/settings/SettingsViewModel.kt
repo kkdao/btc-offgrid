@@ -16,7 +16,7 @@ import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.WalletDescriptorRepository
 import com.github.jvsena42.mandacaru.domain.floresta.WalletBirthday
 import com.github.jvsena42.mandacaru.domain.geoip.isPeerFlagsEnabled
-import com.github.jvsena42.mandacaru.domain.logs.LogRedactor
+import com.github.jvsena42.mandacaru.domain.logs.LogExport
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
 import com.github.jvsena42.mandacaru.domain.model.getElectrumPort
 import com.github.jvsena42.mandacaru.domain.model.getNetwork
@@ -57,6 +57,8 @@ class SettingsViewModel(
     private val descriptorScanner: DescriptorQrScanner,
     private val walletDescriptorRepository: WalletDescriptorRepository,
     @field:SuppressLint("StaticFieldLeak") private val context: Context,
+    /** The running network's node log; mainnet and signet each keep their own. */
+    private val logFile: suspend () -> File?,
     private val dispatchers: CoroutineDispatchers = CoroutineDispatchers(),
 ) : ViewModel(), EventFlow<SettingsEvents> by EventFlowImpl() {
 
@@ -612,17 +614,15 @@ class SettingsViewModel(
 
     private fun exportLogs() {
         viewModelScope.launch(dispatchers.io) {
-            val logFile = File(context.filesDir, "debug.log")
-            if (!logFile.exists()) {
+            val logFile = logFile()
+            if (logFile == null || !logFile.exists()) {
                 _uiState.update {
                     it.copy(snackBarMessage = context.getString(R.string.log_file_not_found))
                 }
                 return@launch
             }
 
-            val cacheDir = File(context.cacheDir, "logs").apply { mkdirs() }
-            val cachedLog = File(cacheDir, "debug.log")
-            LogRedactor.copyRedacted(logFile, cachedLog)
+            val cachedLog = LogExport.copyForSharing(logFile, File(context.cacheDir, "logs"))
 
             val uri = FileProvider.getUriForFile(
                 context,

@@ -23,6 +23,12 @@ interface FlorestaDaemon {
     /** The JSON-RPC cookie the running node wrote, or null while it isn't running. */
     fun rpcCookieFile(): File?
 
+    /**
+     * The node's log for the network it runs on, or the network picked in Settings while it
+     * is stopped. Each network keeps its own log, so this is never another network's.
+     */
+    suspend fun logFile(): File? = null
+
     suspend fun dumpUtreexoState(): Result<String>
 
     /** Must be called after [stop] has returned. Wipes chaindata + cfilters, preserves the wallet DB. */
