@@ -88,9 +88,8 @@ flowchart LR
    your signing device, tap **send by radio**. Wait for
    **The exit says it sent it.**
 
-Both phones must use the same bitcoin network (Settings, Network; if Network
-is hidden, turn on **Advanced features** in Settings). An exit on mobile data
-only needs **Also use mobile data** turned on in Settings.
+Both phones must use the same bitcoin network (Settings, Network). An exit
+on mobile data only needs **Also use mobile data** turned on in Settings.
 
 <table>
 <tr>
@@ -113,8 +112,8 @@ only needs **Also use mobile data** turned on in Settings.
 Signet coins have no value, so it is a safe first test. You need a laptop
 with [Sparrow](https://sparrowwallet.com) as well as the two phones.
 
-1. On both phones, Settings, Network, **Signet** (turn on **Advanced
-   features** first if Network is hidden). Let the exit finish syncing.
+1. On both phones, Settings, Network, **Signet**. Let the exit finish
+   syncing.
 2. In Sparrow, Tools, **Restart In**, **Signet**. Add your signing device
    as a wallet and get coins from a signet faucet such as
    [bitcoinsignetfaucet.com](https://bitcoinsignetfaucet.com).

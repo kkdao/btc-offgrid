@@ -6,7 +6,7 @@ import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 
 /**
  * Advanced features are off for released builds and on everywhere else, so development
- * builds surface the network selector, peer flags and developer tools without a manual
+ * builds surface the Electrum port editor, peer flags and developer tools without a manual
  * opt-in on every fresh install.
  */
 val ADVANCED_FEATURES_ENABLED_BY_DEFAULT = BuildConfig.DEBUG

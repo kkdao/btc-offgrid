@@ -233,7 +233,7 @@ the status, the switches and the log can be asserted.
 | `tab_extended_key`         | "Extended key" tab inside the share sheet (see popup caveat) |
 | `button_copy_descriptor`    | Copy button on the share sheet's Descriptor tab |
 | `button_copy_extended_key`  | Copy button on the share sheet's Extended-key tab |
-| `input_network`             | network selector field — inside the Network section, only when advanced features are on |
+| `input_network`             | network selector field — inside the Network section, always shown |
 | `input_electrum_port`       | Electrum server port field (empty = network default) — inside the Network section, only when advanced features are on |
 | `button_apply_electrum_port`| saves the Electrum port and restarts the app; disabled until the field differs from the saved value |
 | `toggle_mobile_data`        | "Also use mobile data" switch          |
@@ -243,7 +243,7 @@ the status, the switches and the log can be asserted.
 | `input_tor_proxy`           | Tor SOCKS5 proxy field (`IPv4:port`, empty = `127.0.0.1:9050`) — visible while a Tor mode other than Off is selected |
 | `button_apply_tor`          | probes the proxy whenever a Tor mode is selected (mode switch or proxy edit), saves and restarts the app; disabled until the Tor settings differ from the saved ones |
 | `toggle_peer_flags`         | "Peer country flags" switch — inside its own expandable section, only when advanced features are on |
-| `toggle_advanced_features`  | "Advanced features" switch (gates the Network, Tor, Peer country flags and Developer Tools sections; Tor stays visible while it is on) |
+| `toggle_advanced_features`  | "Advanced features" switch (gates the Electrum port field, Tor, Peer country flags and Developer Tools sections; Tor stays visible while it is on) |
 | `button_view_logs`          | "View logs" (opens the full-screen log viewer) |
 | `button_export_logs`        | "Export" (share the full debug.log) — inside Developer Tools |
 
@@ -276,7 +276,7 @@ switches it is **on** by default. Turning it off stops the monthly database down
 `toggle_advanced_features` defaults to **on in debug builds and off in release builds**, so on the
 debug build journeys run against, the gated sections are visible without touching it — but a
 journey that depends on them should still confirm the switch is on (it persists across restarts,
-so a previous run may have turned it off). The **Network**, **Peer country flags** and **Developer
+so a previous run may have turned it off). The **Peer country flags** and **Developer
 Tools** sections only render while the toggle is on. Expand
 "Developer Tools" by text, then tap `button_view_logs` to open `ScreenDeveloperLogs` — a
 full-screen Nav3 destination in the root subtree, so its tags surface normally (the popup
@@ -284,8 +284,8 @@ caveat does **not** apply). There: `button_back_logs` returns to Settings, `butt
 copies the displayed tail, and the share action reuses `button_export_logs`. Each log line
 is colored by level (ERROR/WARN/INFO/DEBUG/TRACE).
 
-The **Network** section only renders while `toggle_advanced_features` is on, so turn advanced
-features on first, then expand "Network" by text before `input_network` surfaces. Tapping
+The **Network** section is always shown; expand "Network" by text before `input_network`
+surfaces. Tapping
 `input_network` opens the network dropdown. Its options are **targeted by text**
 (`BITCOIN`, `SIGNET`, `TESTNET`, `REGTEST`, `TESTNET4`) — see the popup caveat below.
 
