@@ -40,6 +40,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +52,7 @@ import kotlin.time.Duration.Companion.seconds
 import com.florestad.Network as FlorestaNetwork
 
 
+@Suppress("LongParameterList")
 class SettingsViewModel(
     private val florestaRpc: FlorestaRpc,
     private val preferencesDataSource: PreferencesDataSource,
@@ -59,6 +63,8 @@ class SettingsViewModel(
     @field:SuppressLint("StaticFieldLeak") private val context: Context,
     /** The running network's node log; mainnet and signet each keep their own. */
     private val logFile: suspend () -> File?,
+    /** Whether this phone is an exit, which is never asked for a wallet. */
+    private val exitMode: Flow<Boolean> = flowOf(false),
     private val dispatchers: CoroutineDispatchers = CoroutineDispatchers(),
 ) : ViewModel(), EventFlow<SettingsEvents> by EventFlowImpl() {
 
@@ -403,14 +409,16 @@ class SettingsViewModel(
 
     private fun observeDescriptors() {
         viewModelScope.launch {
-            walletDescriptorRepository.status.collect { status ->
-                _uiState.update {
-                    it.copy(
-                        descriptors = status.descriptors,
-                        needsDescriptor = status.needsDescriptor,
-                    )
+            // An exit only broadcasts for other phones, so it is never asked for a wallet.
+            combine(walletDescriptorRepository.status, exitMode) { status, isExit -> status to isExit }
+                .collect { (status, isExit) ->
+                    _uiState.update {
+                        it.copy(
+                            descriptors = status.descriptors,
+                            needsDescriptor = status.needsDescriptor && !isExit,
+                        )
+                    }
                 }
-            }
         }
     }
 

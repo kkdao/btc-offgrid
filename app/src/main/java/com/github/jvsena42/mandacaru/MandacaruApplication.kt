@@ -121,6 +121,7 @@ val presentationModule = module {
             walletDescriptorRepository = get(),
             context = androidContext(),
             logFile = get<FlorestaDaemon>()::logFile,
+            exitMode = get<OffgridSettings>().exitMode,
         )
     }
     viewModel {

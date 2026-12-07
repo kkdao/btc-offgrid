@@ -61,6 +61,8 @@ class SettingsViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val exitMode = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     private fun buildViewModel(): SettingsViewModel {
         val vm = SettingsViewModel(
             florestaRpc = rpc,
@@ -71,6 +73,7 @@ class SettingsViewModelTest {
             walletDescriptorRepository = walletDescriptorRepository,
             context = mock(Context::class.java),
             logFile = { null },
+            exitMode = exitMode,
             dispatchers = CoroutineDispatchers(io = dispatcher, default = dispatcher),
         )
         // runCurrent (not advanceUntilIdle): observeRescanState is an infinite delay loop
@@ -105,6 +108,21 @@ class SettingsViewModelTest {
         dispatcher.scheduler.runCurrent()
 
         assertEquals("", vm.uiState.value.snackBarMessage)
+    }
+
+    @Test
+    fun `an exit with no wallet gets no descriptor badge, and turning exit off brings it back`() {
+        exitMode.value = true
+        val vm = buildViewModel()
+        walletDescriptorRepository.status.value = WalletDescriptorStatus(isKnown = true)
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(false, vm.uiState.value.needsDescriptor)
+
+        exitMode.value = false
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(true, vm.uiState.value.needsDescriptor)
     }
 
     @Test
