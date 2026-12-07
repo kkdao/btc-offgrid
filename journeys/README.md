@@ -1,6 +1,6 @@
 # Agentic journey tests
 
-This directory holds **journey** tests for Mandacaru: XML files of natural-language
+This directory holds **journey** tests for btc-offgrid: XML files of natural-language
 `<action>` steps that an AI agent (via the `android-cli` skill) executes and verifies
 against the running app on a device.
 

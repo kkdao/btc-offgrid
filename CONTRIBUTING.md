@@ -1,13 +1,7 @@
-# Contributing to Mandacaru 🌵
+# Contributing to btc-offgrid
 
 This guide is for **external contributors** and describes the basic practices expected of
 any pull request.
-
-> **A note on maintenance.** Mandacaru is a personal project — I maintain it alone, on my
-> free time. I review and land contributions whenever I can, so **reviews may take a long
-> time**. That's expected; thank you for your patience. For anything non-trivial, please
-> open an issue to discuss it *before* you build it — it saves everyone's time and avoids
-> work that can't be merged.
 
 ## Before you start
 

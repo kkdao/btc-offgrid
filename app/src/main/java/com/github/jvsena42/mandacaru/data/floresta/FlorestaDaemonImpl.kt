@@ -5,7 +5,6 @@ import com.florestad.AssumeUtreexoValue
 import com.florestad.AssumeValidArg
 import com.florestad.Config
 import com.florestad.Florestad
-import com.github.jvsena42.mandacaru.BuildConfig
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
@@ -59,8 +58,7 @@ class FlorestaDaemonImpl(
                 FlorestaNetwork.BITCOIN.name
             ).toFlorestaNetwork()
             val filtersStartHeight = filtersStartHeightFor(network)
-            val userAgent =
-                "/Floresta:${Constants.FLORESTA_VERSION}/mandacaru:${BuildConfig.VERSION_NAME}/"
+            val userAgent = "/Floresta:${Constants.FLORESTA_VERSION}/"
             val builtinSnapshotJson = builtinSnapshotFor(network)
             val startupSnapshotJson: String? = pendingSnapshot ?: builtinSnapshotJson
             val snapshotSource = when {
