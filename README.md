@@ -8,13 +8,13 @@
 [What you need](#what-you-need) &nbsp;·&nbsp;
 [Get started](#get-started) &nbsp;·&nbsp;
 [Tested so far](#tested-so-far) &nbsp;·&nbsp;
+[Limits today](#limits-today) &nbsp;·&nbsp;
 [Roadmap](#roadmap)
 
 </div>
 
 > [!CAUTION]
-> **Early test software.** It has worked on real radios once. Do not trust it
-> with meaningful funds yet.
+> **Early test software.** Do not trust it with meaningful funds yet.
 
 ## How it works
 
@@ -75,7 +75,8 @@ flowchart LR
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
    screen, or the one you set for it. A radio with no screen uses `123456`
-   unless someone changed it.
+   unless someone changed it. On Android 10 and 11, turn on Location too, or
+   the scan finds nothing.
 3. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the phone with no internet, turn on
    **Sender only** if you like (no bitcoin node runs on it then). If the
@@ -107,14 +108,59 @@ only needs **Also use mobile data** turned on in Settings.
 > so the bitcoin network can still refuse a bad one. Check the transaction id
 > once you are back online.
 
+## Try it on signet
+
+Signet coins have no value, so it is a safe first test. You need a laptop
+with [Sparrow](https://sparrowwallet.com) as well as the two phones.
+
+1. On both phones, Settings, Network, **Signet** (turn on **Advanced
+   features** first if Network is hidden). Let the exit finish syncing.
+2. In Sparrow, Tools, **Restart In**, **Signet**. Add your signing device
+   as a wallet and get coins from a signet faucet such as
+   [bitcoinsignetfaucet.com](https://bitcoinsignetfaucet.com).
+3. Once Sparrow shows the coins, turn off the laptop's internet. In
+   Sparrow, **Create Transaction**, and type the fee in sats in **Fee**. A
+   small fee is fine on signet: the test below paid 15 sats.
+4. **Finalize Transaction for Signing**, **Show QR**. Scan it with your
+   signing device and sign.
+5. In Sparrow, **Scan QR** and scan the signed QR back from the signing
+   device, then **Show Transaction as QR**.
+6. On the sender phone, Transactions tab, **Scan to broadcast**, scan
+   Sparrow's QR, tap **send by radio**.
+
+Sparrow's finished transaction does not carry the amounts it spends, so the
+sender phone shows no fee for it.
+
 ## Tested so far
 
 - **On real radios, December 2026:** two LILYGO T-Echo 920 MHz radios, a
   Huawei P20 as the exit on Wi-Fi and a Huawei P40 with no internet. A real,
   already confirmed transaction went across in two radio messages, and the
   P40 showed **The exit says it sent it.**
-- **Not tried yet:** a new, unconfirmed transaction, distance between the
-  radios, and any radio other than the T-Echo.
+- **On signet, December 2026:** a new transaction built in Sparrow with no
+  internet, signed on a signing device and sent by radio as above.
+  It was confirmed in signet block 334198:
+  [e1453328…5489d0b](https://mempool.space/signet/tx/e1453328e6302f4b488ac659a71d0152f40291212b3fef9fbec6b6f3e5489d0b).
+- **Not tried yet:** scanning the signing device's QR straight into the
+  sender phone, which shows the fee; distance between the radios; a message
+  passed through other radios on the way to the exit; and any radio other
+  than the T-Echo.
+
+## Limits today
+
+- **Someone at the end needs internet.** The bitcoin network runs over the
+  internet, so a transaction only counts once it reaches an exit that has
+  it. Everyone else can be offline.
+- **The exit has to be within reach.** A radio reaches a limited distance,
+  which depends on the land and the antennas, and the radios pass a message
+  on through only a few other radios. An outage across a whole town or
+  country can leave every exit out of reach.
+- **The app cannot build a transaction yet.** You make it in a wallet such
+  as Sparrow, which needs to have seen your coins while it was online.
+- **Nothing is kept for later.** If no exit answers, the send fails and you
+  try again when one can be reached.
+- **A payment is not final until it reaches the network.** Until then, the
+  same coins could still be spent somewhere else.
 
 ## Roadmap
 
@@ -137,7 +183,17 @@ only needs **Also use mobile data** turned on in Settings.
 - [ ] Waits that follow the radio's speed setting
 - [ ] Keep an exit running past Android 15's six hour limit
 - [ ] Proof, sent back by radio, that the transaction confirmed
-- [ ] Build transactions offline inside the app
+- [ ] Build transactions offline inside the app, from the coins it saw
+      while online, signet included
+- [ ] Keep track of spent coins and change after an offline send, so you
+      can send again with no internet
+- [ ] Hold a transaction when no exit can be reached, and send it as soon
+      as one can
+- [ ] Hand a signed transaction to someone nearby by radio, so they can
+      check it pays them before anyone has internet
+- [ ] Test a message passed through several radios to a far exit
+- [ ] Long range radio, such as shortwave, to reach an exit in another
+      region or country
 - [ ] Test the T-Beam, T-Deck Plus and T1000-E
 
 ## Build from source
