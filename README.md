@@ -151,6 +151,10 @@ sender phone shows no fee for it.
 - **Someone at the end needs internet.** The bitcoin network runs over the
   internet, so a transaction only counts once it reaches an exit that has
   it. Everyone else can be offline.
+- **Your wallet needs internet once, before.** It has to see your coins
+  while it is online. After that, an outage of any length is fine, as long
+  as an exit with internet is within reach. Until your internet is back,
+  only the exit can see whether the transaction confirmed.
 - **The exit has to be within reach.** A radio reaches a limited distance,
   which depends on the land and the antennas, and the radios pass a message
   on through only a few other radios. An outage across a whole town or
@@ -182,7 +186,10 @@ sender phone shows no fee for it.
 - [ ] Connect the radio by USB cable instead of Bluetooth
 - [ ] Waits that follow the radio's speed setting
 - [ ] Keep an exit running past Android 15's six hour limit
-- [ ] Proof, sent back by radio, that the transaction confirmed
+- [ ] The exit tells you by radio when your transaction confirms, or when
+      a payment to you does, with proof from the block it is in
+- [ ] Get the current fee rate from the exit by radio, since offline it
+      is only a guess
 - [ ] Build transactions offline inside the app, from the coins it saw
       while online, signet included
 - [ ] Keep track of spent coins and change after an offline send, so you
