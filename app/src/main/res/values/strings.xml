@@ -235,7 +235,7 @@
     <string name="confirm_fee_rate">Fee rate</string>
     <string name="confirm_virtual_size">Virtual size</string>
     <string name="confirm_fee_unavailable">Unavailable</string>
-    <string name="confirm_fee_unavailable_hint">A raw transaction doesn\'t include input amounts, so the fee can\'t be derived. Use a PSBT to see the fee.</string>
+    <string name="confirm_fee_unavailable_hint">This doesn\'t carry the amounts it spends, so the fee can\'t be shown. It still sends as it is. A signed PSBT that includes those amounts shows the fee.</string>
     <string name="value_sats">%1$s sats</string>
     <string name="value_sat_vb">%1$s sat/vB</string>
     <string name="value_vbytes">%1$s vBytes</string>
