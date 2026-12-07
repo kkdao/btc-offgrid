@@ -215,7 +215,10 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
         uiState.foundRadios.forEach { radio ->
             FoundRadioRow(radio = radio, onClick = { onAction(RadioAction.OnClickFoundRadio(radio)) })
         }
-        TerminalHint(stringResource(R.string.radio_pin_note))
+        // Android asks for a code only when pairing a radio picked from this list.
+        if (uiState.foundRadios.isNotEmpty() && !isConnected) {
+            TerminalHint(stringResource(R.string.radio_pin_note), modifier = Modifier.testTag("radio_pin_note"))
+        }
     }
 }
 
