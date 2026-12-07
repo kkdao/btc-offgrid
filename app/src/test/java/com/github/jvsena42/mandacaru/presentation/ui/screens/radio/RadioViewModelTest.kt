@@ -173,6 +173,51 @@ class RadioViewModelTest {
         assertTrue(state.scanMessage.contains("Bluetooth permission"))
     }
 
+    @Test
+    fun `Location off asks for it and scans nothing`() {
+        link.foundRadios = listOf(FoundRadio("T-Echo", "AA:01", -80))
+
+        viewModel.onAction(RadioAction.OnLocationOff)
+        idle()
+
+        assertTrue(state.isLocationOff)
+        assertFalse(state.isScanning)
+        assertTrue(state.foundRadios.isEmpty())
+    }
+
+    @Test
+    fun `Location turned on in Settings drops the prompt without a scan`() {
+        viewModel.onAction(RadioAction.OnLocationOff)
+        idle()
+
+        viewModel.onAction(RadioAction.OnLocationOn)
+        idle()
+
+        assertFalse(state.isLocationOff)
+        assertFalse(state.isScanning)
+    }
+
+    @Test
+    fun `a refused permission replaces the Location prompt`() {
+        viewModel.onAction(RadioAction.OnLocationOff)
+        viewModel.onAction(RadioAction.OnBluetoothPermissionDenied)
+        idle()
+
+        assertFalse(state.isLocationOff)
+        assertTrue(state.scanMessage.contains("Bluetooth permission"))
+    }
+
+    @Test
+    fun `scanning again after Location is on drops the prompt`() {
+        viewModel.onAction(RadioAction.OnLocationOff)
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickScan)
+        idle()
+
+        assertFalse(state.isLocationOff)
+    }
+
     private fun offerAndConfirm() {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))

@@ -75,8 +75,9 @@ flowchart LR
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
    screen, or the one you set for it. A radio with no screen uses `123456`
-   unless someone changed it. On Android 10 and 11, turn on Location too, or
-   the scan finds nothing.
+   unless someone changed it. On Android 10 and 11, Location must be on to
+   find a radio: if it is off, tap **turn on location**, turn it on, then
+   come back and scan again.
 3. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the phone with no internet, turn on
    **Sender only** if you like (no bitcoin node runs on it then). If the

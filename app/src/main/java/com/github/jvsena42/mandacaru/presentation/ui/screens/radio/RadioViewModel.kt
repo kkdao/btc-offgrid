@@ -39,6 +39,7 @@ class RadioViewModel(
         val isScanning: Boolean = false,
         val foundRadios: List<FoundRadio> = emptyList(),
         val scanMessage: String = "",
+        val isLocationOff: Boolean = false,
         val needsRestart: Boolean = false,
         val pairingOffer: PairingOffer? = null,
         val isSettingPairingCode: Boolean = false,
@@ -69,6 +70,7 @@ class RadioViewModel(
             isScanning = local.isScanning,
             foundRadios = local.foundRadios,
             scanMessage = local.scanMessage,
+            isLocationOff = local.isLocationOff,
             needsRestart = local.needsRestart,
             // An offer shows only beside the radio it was made for.
             pairingCodeOffer = local.pairingOffer?.takeIf { it.radioId == radio.ownRadio?.id }?.code,
@@ -85,7 +87,11 @@ class RadioViewModel(
         when (action) {
             RadioAction.OnClickScan -> scan()
             RadioAction.OnBluetoothPermissionDenied ->
-                local.update { it.copy(scanMessage = "Without the Bluetooth permission the app cannot find a radio.") }
+                local.update {
+                    it.copy(scanMessage = "Without the Bluetooth permission the app cannot find a radio.", isLocationOff = false)
+                }
+            RadioAction.OnLocationOff -> local.update { it.copy(isLocationOff = true, scanMessage = "") }
+            RadioAction.OnLocationOn -> local.update { it.copy(isLocationOff = false) }
             is RadioAction.OnClickFoundRadio -> connect(action.radio)
             RadioAction.OnClickDisconnect -> {
                 local.update { it.copy(pairingOffer = null) }
@@ -173,7 +179,7 @@ class RadioViewModel(
 
     private fun scan() {
         scanJob?.cancel()
-        local.update { it.copy(isScanning = true, foundRadios = emptyList(), scanMessage = "") }
+        local.update { it.copy(isScanning = true, foundRadios = emptyList(), scanMessage = "", isLocationOff = false) }
         scanJob = viewModelScope.launch {
             val result = runSuspendCatching {
                 withTimeoutOrNull(scanMs) { link.scan().collect(::addFound) }

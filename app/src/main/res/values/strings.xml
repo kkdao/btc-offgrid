@@ -244,6 +244,8 @@
     <string name="radio_title">radio</string>
     <string name="radio_connection_title">link</string>
     <string name="radio_scan">scan for radios</string>
+    <string name="radio_location_off">Location is off. On this phone Android needs it on to find a radio. Turn it on, come back and tap scan again.</string>
+    <string name="radio_location_turn_on">turn on location</string>
     <string name="radio_disconnect">disconnect</string>
     <string name="radio_connect">connect &gt;</string>
     <string name="radio_unnamed">Radio with no name</string>

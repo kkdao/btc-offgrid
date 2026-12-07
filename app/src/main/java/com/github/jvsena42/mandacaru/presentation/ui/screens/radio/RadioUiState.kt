@@ -13,6 +13,8 @@ data class RadioUiState(
     val isScanning: Boolean = false,
     val foundRadios: List<FoundRadio> = emptyList(),
     val scanMessage: String = "",
+    /** Location is off on a phone that needs it on to find a radio. */
+    val isLocationOff: Boolean = false,
     val nodes: List<RadioNode> = emptyList(),
     val exitId: Long? = null,
     val isExit: Boolean = false,

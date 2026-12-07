@@ -5,6 +5,10 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 sealed interface RadioAction {
     data object OnClickScan : RadioAction
     data object OnBluetoothPermissionDenied : RadioAction
+    /** Scan was tapped on Android 10 or 11 with Location off, where a scan finds nothing. */
+    data object OnLocationOff : RadioAction
+    /** Location is on again, for example after the user came back from its settings. */
+    data object OnLocationOn : RadioAction
     data class OnClickFoundRadio(val radio: FoundRadio) : RadioAction
     data object OnClickDisconnect : RadioAction
     data class OnToggleExit(val isExit: Boolean) : RadioAction

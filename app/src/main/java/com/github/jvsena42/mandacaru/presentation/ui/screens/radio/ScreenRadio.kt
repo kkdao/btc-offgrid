@@ -2,6 +2,9 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.location.LocationManager
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +46,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
@@ -141,14 +149,14 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { granted ->
         if (granted.values.all { it }) {
-            currentOnAction(RadioAction.OnClickScan)
+            currentOnAction(scanOrLocationOff(context))
         } else {
             currentOnAction(RadioAction.OnBluetoothPermissionDenied)
         }
     }
     val onScan = {
         if (hasBluetoothPermissions(context)) {
-            onAction(RadioAction.OnClickScan)
+            onAction(scanOrLocationOff(context))
         } else {
             permissionLauncher.launch(bluetoothPermissions())
         }
@@ -203,6 +211,7 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             }
         }
         if (uiState.scanMessage.isNotEmpty()) TerminalHint(uiState.scanMessage, color = TerminalColors.Amber)
+        if (uiState.isLocationOff) LocationOffPrompt(onLocationOn = { onAction(RadioAction.OnLocationOn) })
         uiState.foundRadios.forEach { radio ->
             FoundRadioRow(radio = radio, onClick = { onAction(RadioAction.OnClickFoundRadio(radio)) })
         }
@@ -502,6 +511,51 @@ private fun bluetoothPermissions(): Array<String> =
     } else {
         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
+
+/**
+ * Android 10 and 11 find no radio while Location is off, and an app cannot switch it on,
+ * so the scan waits for the user to turn it on in Settings.
+ */
+private fun scanOrLocationOff(context: Context): RadioAction =
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isLocationOn(context)) {
+        RadioAction.OnLocationOff
+    } else {
+        RadioAction.OnClickScan
+    }
+
+private fun isLocationOn(context: Context): Boolean {
+    val manager = context.getSystemService(LocationManager::class.java) ?: return true
+    return LocationManagerCompat.isLocationEnabled(manager)
+}
+
+@Composable
+private fun LocationOffPrompt(onLocationOn: () -> Unit) {
+    val context = LocalContext.current
+    // Coming back from the Location settings: drop the prompt once Location is on.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnLocationOn by rememberUpdatedState(onLocationOn)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && isLocationOn(context)) currentOnLocationOn()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    TerminalHint(
+        stringResource(R.string.radio_location_off),
+        color = TerminalColors.Amber,
+        modifier = Modifier.testTag("radio_location_off"),
+    )
+    TerminalButton(
+        text = stringResource(R.string.radio_location_turn_on),
+        onClick = {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        },
+        modifier = Modifier.testTag("radio_location_turn_on"),
+    )
+}
 
 private fun hasBluetoothPermissions(context: Context): Boolean =
     bluetoothPermissions().all {
