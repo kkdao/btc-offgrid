@@ -58,6 +58,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import com.github.jvsena42.mandacaru.domain.offgrid.recentFirst
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.clip
@@ -420,9 +421,21 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     val hint = if (uiState.isExit) R.string.radio_heard_hint else R.string.radio_exit_picker_hint
     TerminalPanel(title = stringResource(title)) {
         TerminalHint(stringResource(hint))
-        if (uiState.nodes.isEmpty()) {
+        val nowSeconds by produceState(System.currentTimeMillis() / MILLIS_PER_SECOND) {
+            while (true) {
+                delay(MILLIS_PER_MINUTE)
+                value = System.currentTimeMillis() / MILLIS_PER_SECOND
+            }
+        }
+        val keepId = uiState.exitId.takeUnless { uiState.isExit }
+        val nodes = uiState.nodes.recentFirst(nowSeconds, keepId)
+        if (nodes.isEmpty()) {
             // A radio that is not connected has no list to show yet.
-            val empty = if (uiState.radioState is RadioState.Connected) R.string.radio_no_nodes else R.string.radio_no_nodes_unlinked
+            val empty = when {
+                uiState.radioState !is RadioState.Connected -> R.string.radio_no_nodes_unlinked
+                uiState.nodes.isNotEmpty() -> R.string.radio_no_nodes_recent
+                else -> R.string.radio_no_nodes
+            }
             Text(
                 stringResource(empty),
                 color = TerminalColors.Amber,
@@ -430,13 +443,7 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 modifier = Modifier.testTag("radio_no_nodes"),
             )
         }
-        val nowSeconds by produceState(System.currentTimeMillis() / MILLIS_PER_SECOND) {
-            while (true) {
-                delay(MILLIS_PER_MINUTE)
-                value = System.currentTimeMillis() / MILLIS_PER_SECOND
-            }
-        }
-        uiState.nodes.forEach { node ->
+        nodes.forEach { node ->
             ExitRow(
                 node = node,
                 nowSeconds = nowSeconds,

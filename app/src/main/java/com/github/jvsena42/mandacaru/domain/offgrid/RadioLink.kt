@@ -145,9 +145,12 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
  */
 data class RadioNode(val id: Long, val name: String, val hasKey: Boolean, val lastHeard: Long? = null) {
 
+    /** When it was last heard, or null when unknown or too far ahead of [nowSeconds] to trust. */
+    fun heardAt(nowSeconds: Long): Long? = lastHeard?.takeIf { nowSeconds - it >= -CLOCK_SLACK_SECONDS }
+
     /** For example "heard 5 min ago"; null when the time is unknown or ahead of [nowSeconds]. */
     fun heardText(nowSeconds: Long): String? {
-        val ago = lastHeard?.let { nowSeconds - it }?.takeIf { it >= -CLOCK_SLACK_SECONDS } ?: return null
+        val ago = heardAt(nowSeconds)?.let { nowSeconds - it } ?: return null
         return when {
             ago < MINUTE -> "heard just now"
             ago < HOUR -> "heard ${ago / MINUTE} min ago"
@@ -165,6 +168,21 @@ data class RadioNode(val id: Long, val name: String, val hasKey: Boolean, val la
         const val CLOCK_SLACK_SECONDS = 5 * MINUTE
     }
 }
+
+/**
+ * The radios to list: newest first, without those last heard more than a day before [nowSeconds].
+ * The radio [keepId] (the picked exit) always stays, and so does a radio whose time is unknown,
+ * since a radio without a set clock reports no times at all. A time far ahead of the phone's
+ * counts as unknown, so a wrong clock cannot put a radio at the top.
+ */
+fun List<RadioNode>.recentFirst(nowSeconds: Long, keepId: Long?): List<RadioNode> =
+    filter { node ->
+        val heard = node.heardAt(nowSeconds)
+        node.id == keepId || heard == null || nowSeconds - heard <= RECENT_SECONDS
+    }.sortedWith(compareByDescending<RadioNode, Long?>(nullsFirst()) { it.heardAt(nowSeconds) })
+
+/** How long a radio stays in the lists after it was last heard: one day. */
+const val RECENT_SECONDS = 24 * 60 * 60L
 
 /** [encrypted] is true when the radio says the message was encrypted to this radio's own key. */
 class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean)

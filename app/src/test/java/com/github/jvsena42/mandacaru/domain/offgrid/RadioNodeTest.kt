@@ -19,6 +19,36 @@ class RadioNodeTest {
         assertEquals("heard 3 d ago", heardAgo(3 * 86_400))
     }
 
+    private fun node(id: Long, ago: Long?) = RadioNode(id, "Radio $id", hasKey = true, lastHeard = ago?.let { NOW - it })
+
+    @Test
+    fun `radios are listed newest first and those older than a day are left out`() {
+        val nodes = listOf(node(1, 3_600), node(2, 60), node(3, 60 * 86_400), node(4, 86_400))
+
+        assertEquals(listOf(2L, 1L, 4L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+    }
+
+    @Test
+    fun `the picked exit stays even when it was heard long ago`() {
+        val nodes = listOf(node(1, 60), node(3, 60 * 86_400))
+
+        assertEquals(listOf(1L, 3L), nodes.recentFirst(NOW, keepId = 3).map { it.id })
+    }
+
+    @Test
+    fun `a radio with no known time stays, listed last`() {
+        val nodes = listOf(node(1, null), node(2, 60))
+
+        assertEquals(listOf(2L, 1L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+    }
+
+    @Test
+    fun `a radio dated far ahead is listed with the unknown times, not at the top`() {
+        val nodes = listOf(node(1, 60), node(2, -10 * 365 * 86_400L), node(3, null))
+
+        assertEquals(listOf(1L, 2L, 3L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+    }
+
     @Test
     fun `a radio clock a little ahead still reads as just now`() {
         assertEquals("heard just now", heardAgo(-300))

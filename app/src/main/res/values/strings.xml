@@ -286,6 +286,7 @@
     <string name="radio_heard_hint">Radios this radio has heard, directly or through other radios.</string>
     <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the one connected to the exit phone.</string>
     <string name="radio_no_nodes">No other radio heard yet. Leave both radios switched on near each other for a minute.</string>
+    <string name="radio_no_nodes_recent">No radio heard in the last day. Leave both radios switched on near each other for a minute.</string>
     <string name="radio_no_nodes_unlinked">Connect a radio to see the radios it has heard.</string>
     <string name="radio_key_known">key known</string>
     <string name="radio_key_unknown">key not known yet</string>
