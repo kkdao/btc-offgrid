@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import androidx.compose.runtime.Stable
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -29,4 +30,6 @@ data class RadioUiState(
     val isSettingRegion: Boolean = false,
     val regionMessage: String = "",
     val logLines: List<String> = emptyList(),
+    /** What this exit's node took from other phones since the app started, newest first. */
+    val exitSends: List<ExitSends.Sent> = emptyList(),
 )

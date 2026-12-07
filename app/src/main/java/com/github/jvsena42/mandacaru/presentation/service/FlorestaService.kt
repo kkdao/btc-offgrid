@@ -39,11 +39,13 @@ import com.github.jvsena42.mandacaru.domain.floresta.isLikelyStalled
 import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.PeerInfoResult
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -67,6 +69,7 @@ class FlorestaService : Service() {
     private val offgridSettings: OffgridSettings by inject()
     private val exitRunner: ExitRunner by inject()
     private val radioLog: RadioLog by inject()
+    private val exitSends: ExitSends by inject()
     private val isStopping = AtomicBoolean(false)
     private val exitProcessOnDestroy = AtomicBoolean(false)
     private var notificationPollingJob: Job? = null
@@ -100,6 +103,11 @@ class FlorestaService : Service() {
         super.onCreate()
         createNotificationChannel()
         startInForeground(createNotification())
+        ExitSentNotifier.createChannel(this)
+        // Subscribed here and now, before onStartCommand can start the exit: sends are not replayed.
+        ioScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            exitSends.new.collect { ExitSentNotifier.notify(this@FlorestaService, it) }
+        }
     }
 
     /**

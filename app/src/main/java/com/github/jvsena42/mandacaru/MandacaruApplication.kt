@@ -33,6 +33,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.UtreexoBridgeAutoConnect
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.reconnectLastRadio
@@ -143,7 +144,7 @@ val presentationModule = module {
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }
-    viewModel { RadioViewModel(link = get(), settings = get(), log = get()) }
+    viewModel { RadioViewModel(link = get(), settings = get(), log = get(), sends = get()) }
 }
 
 val dataModule = module {
@@ -195,6 +196,7 @@ val dataModule = module {
     factory<DescriptorQrScanner> { DefaultDescriptorQrScanner() }
     single<TransactionDecoder> { BdkTransactionDecoder() }
     single { RadioLog() }
+    single { ExitSends() }
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
     single {
@@ -208,6 +210,7 @@ val dataModule = module {
                 nowMs = SystemClock::elapsedRealtime,
             ),
             log = get(),
+            sends = get(),
         )
     }
 }

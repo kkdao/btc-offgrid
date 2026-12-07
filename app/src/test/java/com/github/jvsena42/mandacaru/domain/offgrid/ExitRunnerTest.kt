@@ -41,7 +41,8 @@ class ExitRunnerTest {
             decodeFailure?.let { Result.failure(it) } ?: Result.success(decoded(payload.toHexString()))
     }
     private val log = RadioLog(nowMs = { 0L })
-    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { 0L }, log)
+    private val sends = ExitSends(nowMs = { 0L })
+    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { 0L }, log, sends)
     private val sender = OffgridSender(senderRadio, OffgridNetwork.BITCOIN)
 
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
@@ -70,6 +71,26 @@ class ExitRunnerTest {
 
         assertEquals(Report.ExitSaysSent, report)
         assertEquals(listOf(rawTx.toHexString()), rpc.sentRawTransactions)
+    }
+
+    @Test
+    fun `a transaction the exit sends is listed once with its full id and sender`() = runTest {
+        startExit()
+
+        sender.send(exitId, rawTx, txid)
+        sender.send(exitId, rawTx, txid)
+
+        assertEquals(listOf(ExitSends.Sent(TXID, senderId, 0L)), sends.list.value)
+    }
+
+    @Test
+    fun `a transaction the exit refuses is not listed as sent`() = runTest {
+        decodeFailure = UnsignedTransactionException("This transaction isn't fully signed.")
+        startExit()
+
+        sender.send(exitId, rawTx, txid)
+
+        assertTrue(sends.list.value.isEmpty())
     }
 
     @Test

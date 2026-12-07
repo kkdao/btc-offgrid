@@ -18,6 +18,7 @@ class ExitRunner(
     private val link: RadioLink,
     private val relay: ExitRelay,
     private val log: RadioLog,
+    private val sends: ExitSends = ExitSends(),
 ) {
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
@@ -32,6 +33,8 @@ class ExitRunner(
             val answer = relay.answer(message.from, message.bytes) ?: return@collect
             val reply = answer.bytes
             log.add("Exit: answer for $from: ${describe(reply)}")
+            // Only the first answer: a sender asking again gets the same answer, not a new send.
+            if (answer.isFirst) sentTxid(reply)?.let { sends.add(it, message.from) }
             // A first answer is never dropped: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
             val hasPlace = answer.isFirst || extraAnswers.tryAcquire()
@@ -75,6 +78,10 @@ class ExitRunner(
             }
         else -> "unreadable"
     }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun sentTxid(reply: ByteArray): String? =
+        (OffgridCodec.decode(reply) as? OffgridMessage.Sent)?.txid?.toHexString()
 
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4

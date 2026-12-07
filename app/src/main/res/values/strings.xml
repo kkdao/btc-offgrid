@@ -244,6 +244,17 @@
     <string name="radio_title">radio</string>
     <string name="radio_connection_title">link</string>
     <string name="radio_scan">scan for radios</string>
+    <string name="exit_sent_channel">Sent by this exit</string>
+    <string name="exit_sent_channel_description">Shows each transaction this exit sent for another phone</string>
+    <string name="exit_sent_title">Sent a transaction for another phone</string>
+    <string name="exit_sent_text">From radio %1$s. Transaction id: %2$s</string>
+    <string name="exit_sent_copy">Copy id</string>
+    <string name="exit_sent_clip_label">Transaction id</string>
+    <string name="exit_sent_copied">Transaction id copied</string>
+    <string name="radio_exit_sends_title">sent by this exit</string>
+    <string name="radio_exit_sends_hint">Up to the last 20 transactions this phone sent for other phones since the app started.</string>
+    <string name="radio_exit_sends_empty">Nothing sent yet.</string>
+    <string name="radio_exit_sends_copy">copy id</string>
     <string name="radio_location_off">Location is off. On this phone Android needs it on to find a radio. Turn it on, come back and tap scan again.</string>
     <string name="radio_location_turn_on">turn on location</string>
     <string name="radio_disconnect">disconnect</string>

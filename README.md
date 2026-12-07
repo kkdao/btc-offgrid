@@ -87,7 +87,8 @@ flowchart LR
    shows **key known** for the other radio: the exit needs it too, to answer.
 5. **Send.** Transactions tab, **Scan to broadcast**, scan the signed QR from
    your signing device, tap **send by radio**. Wait for
-   **The exit says it sent it.**
+   **The exit says it sent it.** The exit lists the transaction on its
+   Radio tab and, if notifications are on, shows its id in a notification.
 
 Both phones must use the same bitcoin network (Settings, Network). An exit
 on mobile data only needs **Also use mobile data** turned on in Settings.

@@ -51,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
@@ -81,6 +82,9 @@ import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import org.koin.androidx.compose.koinViewModel
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun ScreenRadio(
@@ -127,6 +131,7 @@ fun ScreenRadioContent(
             LinkPanel(uiState = uiState, onAction = onAction)
             RolePanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
             ExitPanel(uiState = uiState, onAction = onAction)
+            if (uiState.isExit) ExitSendsPanel(sends = uiState.exitSends)
             LogPanel(lines = uiState.logLines)
         }
     }
@@ -484,6 +489,43 @@ private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onCl
         )
     }
 }
+
+/** What this exit sent for other phones, each with its full transaction id to copy. */
+@Composable
+private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
+    val clipboard = LocalClipboardManager.current
+    TerminalPanel(title = stringResource(R.string.radio_exit_sends_title)) {
+        TerminalHint(stringResource(R.string.radio_exit_sends_hint))
+        if (sends.isEmpty()) {
+            Text(
+                stringResource(R.string.radio_exit_sends_empty),
+                color = TerminalColors.TextDim,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("radio_exit_sends_empty"),
+            )
+        }
+        sends.forEach { sent ->
+            PanelRow(onClick = null, tag = "radio_exit_send_item") {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "${SEND_TIME.format(Instant.ofEpochMilli(sent.atMs).atZone(ZoneId.systemDefault()))}  ${radioIdText(sent.from)}",
+                        color = TerminalColors.TextDim,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(sent.txid, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodySmall)
+                }
+                TerminalButton(
+                    text = stringResource(R.string.radio_exit_sends_copy),
+                    onClick = { clipboard.setText(AnnotatedString(sent.txid)) },
+                    kind = TerminalButtonKind.OUTLINE,
+                    modifier = Modifier.testTag("radio_exit_send_copy"),
+                )
+            }
+        }
+    }
+}
+
+private val SEND_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 private fun LogPanel(lines: List<String>) {

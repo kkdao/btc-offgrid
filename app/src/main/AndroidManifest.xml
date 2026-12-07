@@ -78,6 +78,10 @@
             android:permission="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
             android:foregroundServiceType="dataSync|connectedDevice"
             android:exported="false" />
+
+        <receiver
+            android:name=".presentation.service.CopyTxidReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

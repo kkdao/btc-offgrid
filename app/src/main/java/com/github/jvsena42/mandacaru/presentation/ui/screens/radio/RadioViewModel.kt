@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
@@ -24,6 +25,7 @@ class RadioViewModel(
     private val link: RadioLink,
     private val settings: OffgridSettings,
     private val log: RadioLog,
+    private val sends: ExitSends = ExitSends(),
     private val scanMs: Long = SCAN_MS,
     private val newPairingCode: () -> Int = { randomPairingCode() },
 ) : ViewModel() {
@@ -61,8 +63,9 @@ class RadioViewModel(
         RadioUiState(isExit = isExit, isSenderOnly = isSenderOnly, exitId = exitId)
     }
 
-    val uiState: StateFlow<RadioUiState> = combine(radio, chosen, log.lines, local) { radio, chosen, lines, local ->
+    val uiState: StateFlow<RadioUiState> = combine(radio, chosen, log.lines, local, sends.list) { radio, chosen, lines, local, sent ->
         radio.copy(
+            exitSends = sent,
             isExit = chosen.isExit,
             isSenderOnly = chosen.isSenderOnly,
             exitId = chosen.exitId,
