@@ -184,6 +184,23 @@ the grey "Only transactions from your loaded wallet descriptors can be found" hi
 of the lookup card while no descriptor is loaded, and reverts to that hint once one is. It
 navigates to Settings exactly like the Node banner.
 
+#### Send card (`transaction/SendCard.kt`)
+
+Shown above the broadcast card unless the phone is an exit with no wallet. The form shows only
+once the wallet can be used (a single key descriptor with a change path).
+
+| resource-id                 | element                                              |
+|----------------------------|------------------------------------------------------|
+| `text_send_wallet`         | the wallet's coins, or why it can't be used yet      |
+| `input_send_address`       | "Address to pay" (an address or a payment request)   |
+| `input_send_amount`        | "Amount in sats"                                     |
+| `input_send_fee_rate`      | "Fee rate in sat/vB"                                 |
+| `button_send_build`        | "Build the transaction"                              |
+| `text_send_error`          | why nothing was built                                |
+| `button_send_show_qr`      | "Show the QR for the signer", once built             |
+| `button_send_scan_signed`  | "Scan the signed transaction", once built            |
+| `button_send_start_over`   | "Start over", once built                             |
+
 #### Confirm sheet (`transaction/TransactionConfirmSheet.kt`)
 
 Opens after a signed transaction is scanned.

@@ -1,0 +1,26 @@
+<journey name="Send with no internet">
+    <description>
+        Needs a phone on signet whose node has a single key wallet descriptor loaded and has read
+        one confirmed coin of 5,000 sats or more, so a 1,000 sat payment at 2 sat/vB leaves change. Builds a transaction from the saved coins with Wi-Fi and
+        mobile data off, checks the summary, shows the QR, and checks that a missing address is
+        refused.
+    </description>
+    <actions>
+        <action>Launch the app and wait for the splash screen to dismiss (poll until nav_node is present)</action>
+        <action>Turn off Wi-Fi and mobile data with adb shell svc wifi disable and adb shell svc data disable</action>
+        <action>Tap the Transactions navigation item (nav_transaction)</action>
+        <action>Verify text_send_wallet shows an amount in sats, a number of coins and a block height</action>
+        <action>Tap Build the transaction (button_send_build) with the address empty</action>
+        <action>Verify text_send_error says to type, paste or scan the address to pay, and no Show the QR for the signer button appears</action>
+        <action>Type "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx" into input_send_address</action>
+        <action>Type "1000" into input_send_amount</action>
+        <action>Type "2" into input_send_fee_rate</action>
+        <action>Tap Build the transaction (button_send_build)</action>
+        <action>Verify the card lists "Pay 1,000 sats to" with that address, a change line back to this wallet, and a fee line with about 2.0 sat/vB once signed</action>
+        <action>Tap Show the QR for the signer (button_send_show_qr)</action>
+        <action>Verify a QR code is shown; if the transaction needs more than one part, it changes every moment while the sheet is open</action>
+        <action>Close the sheet, then tap Start over (button_send_start_over)</action>
+        <action>Verify the form is back and the address field is still filled</action>
+        <action>Turn Wi-Fi and mobile data back on with adb shell svc wifi enable and adb shell svc data enable</action>
+    </actions>
+</journey>

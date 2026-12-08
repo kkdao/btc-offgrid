@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -104,15 +105,24 @@ internal fun SendCard(
                     BuiltSummary(built, isFeeHigh = uiState.isFeeHigh)
                     Button(
                         onClick = { onAction(SendAction.OnShowQr) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("button_send_show_qr"),
                         shape = RoundedCornerShape(12.dp),
                     ) { Text(stringResource(R.string.send_show_qr)) }
                     OutlinedButton(
                         onClick = onScanSigned,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("button_send_scan_signed"),
                         shape = RoundedCornerShape(12.dp),
                     ) { Text(stringResource(R.string.send_scan_signed)) }
-                    TextButton(onClick = { onAction(SendAction.OnStartOver) }, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(
+                        onClick = { onAction(SendAction.OnStartOver) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("button_send_start_over"),
+                    ) {
                         Text(stringResource(R.string.send_start_over))
                     }
                 }
@@ -157,7 +167,7 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
         } ?: stringResource(R.string.send_wallet_unreadable)
         is SendWallet.Picked -> stringResource(R.string.send_wallet_loading)
     }
-    Text(text, style = MaterialTheme.typography.bodyMedium)
+    Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("text_send_wallet"))
     val wallet = uiState.wallet
     if (wallet is SendWallet.Ready && !wallet.hasKeyOrigin) {
         Text(
@@ -196,7 +206,9 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
         },
         maxLines = 3,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("input_send_address"),
     )
     OutlinedTextField(
         value = if (uiState.isSendAll) "" else uiState.amount,
@@ -206,7 +218,9 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("input_send_amount"),
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = uiState.isSendAll, onCheckedChange = { onAction(SendAction.OnSendAllChanged(it)) })
@@ -220,15 +234,24 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("input_send_fee_rate"),
     )
     if (uiState.error.isNotEmpty()) {
-        Text(uiState.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(
+            uiState.error,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("text_send_error"),
+        )
     }
     Button(
         onClick = { onAction(SendAction.OnBuild) },
         enabled = !uiState.isBuilding,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("button_send_build"),
         shape = RoundedCornerShape(12.dp),
     ) { Text(stringResource(R.string.send_build)) }
 }

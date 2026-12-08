@@ -18,14 +18,16 @@
 
 ## How it works
 
-Your phone scans the signed transaction from your signing device and hands it
-to a small [Meshtastic](https://meshtastic.org) radio by Bluetooth. The radio
-sends it to a second radio, paired by Bluetooth with a phone that does have
-internet: the **exit**. The exit broadcasts it and answers with the transaction id.
+Your phone builds the transaction from the coins your wallet saw while it was
+online, shows it to your signing device as a QR, and scans the signed one back.
+Then it hands it to a small [Meshtastic](https://meshtastic.org) radio by
+Bluetooth. The radio sends it to a second radio, paired by Bluetooth with a
+phone that does have internet: the **exit**. The exit broadcasts it and
+answers with the transaction id.
 
 ```mermaid
 flowchart LR
-  S[Signing device] -- QR --> P[Phone with no internet]
+  S[Signing device] <-- QR --> P[Phone with no internet]
   P -- Bluetooth --> R1((Radio))
   R1 -. LoRa radio .-> R2((Radio))
   R2 -- Bluetooth --> E[Exit phone with internet]
@@ -61,7 +63,8 @@ flowchart LR
     [LILYGO T-Deck Plus](https://lilygo.cc/products/t-deck-plus) about US$70,
     and [Seeed SenseCAP T1000-E](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html)
     US$39.90 (battery, no screen).
-- **A signing device** that shows the signed transaction as a QR code.
+- **A signing device** that scans a PSBT shown as an animated QR (UR) and
+  shows the signed one as a QR. The app builds for single key wallets only.
 
 > [!IMPORTANT]
 > Buy the radio for the band your country uses, and set the region on the
@@ -78,17 +81,36 @@ flowchart LR
    unless someone changed it. On Android 10 and 11, Location must be on to
    find a radio: if it is off, tap **turn on location**, turn it on, then
    come back and scan again.
-3. **Pick a role for each phone.** On the phone with internet, turn on
-   **This phone is an exit**. On the phone with no internet, turn on
-   **Sender only** if you like (no bitcoin node runs on it then). If the
-   Radio tab shows **restart the app now**, tap it.
-4. **Let the radios meet.** Leave both on near each other for a minute. On
+3. **Load your wallet on the sender, while it is online.** Settings,
+   **Descriptors**: **Scan QR** and scan the wallet QR your signing device
+   exports, or paste it and tap **Update Descriptor**. Let the node sync,
+   then open the Transactions tab: the **Send with no internet** card reads
+   your coins from the node and saves them on the phone. Wait until it stops
+   saying it is reading the coins, and check that its balance and block
+   height match your wallet before you go offline.
+4. **Pick a role for each phone.** On the phone with internet, turn on
+   **This phone is an exit**. On the sender, turn on **Sender only** if you
+   like, once step 3 is done: no bitcoin node runs on it then, and it builds
+   from the coins it saved. If the Radio tab shows **restart the app now**,
+   tap it.
+5. **Let the radios meet.** Leave both on near each other for a minute. On
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
-5. **Send.** Transactions tab, **Scan to broadcast**, scan the signed QR from
-   your signing device, tap **send by radio**. Wait for
-   **The exit says it sent it.** The exit lists the transaction on its
-   Radio tab and, if notifications are on, shows its id in a notification.
+6. **Send.** Transactions tab, **Send with no internet**: type, paste or scan
+   the address, type the amount in sats (or tick **Send every coin**) and a
+   fee rate, then **Build the transaction**. Check the addresses and amounts,
+   tap **Show the QR for the signer**, and sign on your signing device. Tap
+   **Scan the signed transaction**, scan the signer's QR, tap
+   **send by radio**, and wait for **The exit says it sent it.** The exit
+   lists the transaction on its Radio tab and, if notifications are on,
+   shows its id in a notification.
+
+A transaction built and signed somewhere else can still go by radio too:
+**Scan to broadcast**, scan it, **send by radio**. While one built on this
+phone waits for its signature, only that one is accepted, its signatures
+checked against the coins it spends, and it is checked again, with the
+network it was built for, at the moment you send it; **Start over** clears
+it.
 
 Both phones must use the same bitcoin network (Settings, Network). An exit
 on mobile data only needs **Also use mobile data** turned on in Settings.
@@ -106,13 +128,17 @@ on mobile data only needs **Also use mobile data** turned on in Settings.
 > "The exit says it sent it" means the exit you picked reports that its node
 > took the transaction and gave back the same transaction id. That node does
 > not check signatures, or that the coins are still unspent,
-> so the bitcoin network can still refuse a bad one. Check the transaction id
-> once you are back online.
+> so the bitcoin network can still refuse a bad one. The sending phone checks
+> the signatures of a transaction it built itself, not of others. Check the
+> transaction id once you are back online.
 
 ## Try it on signet
 
-Signet coins have no value, so it is a safe first test. You need a laptop
-with [Sparrow](https://sparrowwallet.com) as well as the two phones.
+Signet coins have no value, so it is a safe first test. The steps below
+build the transaction in [Sparrow](https://sparrowwallet.com) on a laptop,
+as in the test below. To build it on the sender phone instead, set both
+phones to **Signet**, load your signing device's signet wallet on the
+sender, and follow [Get started](#get-started) from step 3.
 
 1. On both phones, Settings, Network, **Signet**. Let the exit finish
    syncing.
@@ -142,28 +168,38 @@ sender phone shows no fee for it.
   internet, signed on a signing device and sent by radio as above.
   It was confirmed in signet block 334198:
   [e1453328…5489d0b](https://mempool.space/signet/tx/e1453328e6302f4b488ac659a71d0152f40291212b3fef9fbec6b6f3e5489d0b).
-- **Not tried yet:** scanning the signing device's QR straight into the
-  sender phone, which shows the fee; distance between the radios; a message
-  passed through other radios on the way to the exit; and any radio other
-  than the T-Echo.
+- **Not tried yet:** building the transaction on the sender phone;
+  scanning the signing device's QR straight into the sender phone, which
+  shows the fee; distance between the radios; a message passed through
+  other radios on the way to the exit; and any radio other than the T-Echo.
 
 ## Limits today
 
 - **Someone at the end needs internet.** The bitcoin network runs over the
   internet, so a transaction only counts once it reaches an exit that has
   it. Everyone else can be offline.
-- **Your wallet needs internet once, before.** It has to see your coins
-  while it is online. After that, an outage of any length is fine, as long
-  as an exit with internet is within reach. Until your internet is back,
+- **Your wallet needs internet once, before.** The sender phone's node has
+  to see your coins while it is online. After that, an outage of any length
+  is fine, as long as an exit with internet is within reach. Until your internet is back,
   only the exit can see whether the transaction confirmed.
 - **The exit has to be within reach.** A radio reaches a limited distance,
   which depends on the land and the antennas, and the radios pass a message
   on through only a few other radios. An outage across a whole town or
   country can leave every exit out of reach.
-- **The app cannot build a transaction yet.** You make it in a wallet such
-  as Sparrow, which needs to have seen your coins while it was online.
-- **Nothing is kept for later.** If no exit answers, the send fails and you
-  try again when one can be reached.
+- **Single key wallets only.** The app builds for a wallet with one key.
+  A multisig wallet still builds in a wallet such as Sparrow.
+- **You type the fee rate.** With no internet there is no estimate: use a
+  rate you saw recently. Too low, and it can take a long time to confirm.
+- **Nothing is retried by itself.** If no exit answers, you can't tell
+  whether it was sent: the exit may have sent it and lost its answer. A
+  transaction built on this phone stays on it: scan the signed one from your
+  signer again and send it when an exit can be reached.
+- **Spent coins are tracked on this phone only.** Coins count as spent when
+  this phone sends a transaction it built, once the wallet has recorded it.
+  What that send pays back to this wallet, change included, counts only once
+  a block has it, so a second send needs other coins until then. A transaction
+  built or sent anywhere else shows up only after the node reads the coins
+  again, online.
 - **A payment is not final until it reaches the network.** Until then, the
   same coins could still be spent somewhere else.
 
@@ -177,6 +213,10 @@ sender phone shows no fee for it.
 - [x] Reconnect to the last radio when the app opens
 - [x] Radio battery, region and pairing code on the Radio tab
 - [x] A test release APK
+- [x] Build transactions offline inside the app, from the coins it saw
+      while online, signet included
+- [x] Count the coins of an offline send as spent, so the next offline
+      send picks other coins
 
 **Not built yet:**
 
@@ -191,10 +231,6 @@ sender phone shows no fee for it.
       a payment to you does, with proof from the block it is in
 - [ ] Get the current fee rate from the exit by radio, since offline it
       is only a guess
-- [ ] Build transactions offline inside the app, from the coins it saw
-      while online, signet included
-- [ ] Keep track of spent coins and change after an offline send, so you
-      can send again with no internet
 - [ ] Hold a transaction when no exit can be reached, and send it as soon
       as one can
 - [ ] Hand a signed transaction to someone nearby by radio, so they can
