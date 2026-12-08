@@ -73,6 +73,8 @@ import java.io.File
 
 private const val GEOIP_DATABASE_FILE = "dbip-country.mmdb"
 private const val OFFLINE_WALLETS_DIR = "offline-wallets"
+private const val PENDING_SEND_FILE = "pending-send.json"
+private const val MILLIS_PER_SECOND = 1000L
 
 val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "floresta",
@@ -150,6 +152,9 @@ val presentationModule = module {
             offgridSettings = get(),
             radioLog = get(),
             pending = get(),
+            onBuiltSent = { wallet, signedRawHex ->
+                get<OfflineWalletStore>().applySent(wallet, signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
+            },
         )
     }
     viewModel {
@@ -220,7 +225,7 @@ val dataModule = module {
     single { RadioLog() }
     single { ExitSends() }
     single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR)) }
-    single { PendingSend() }
+    single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
     single {

@@ -53,6 +53,15 @@ class SendViewModel(
         viewModelScope.launch {
             descriptors.map { it.isKnown to it.descriptors }.distinctUntilChanged().collect { load() }
         }
+        viewModelScope.launch {
+            // Cleared once the transaction is sent: the card starts over and shows the coins left.
+            pending.built.collect { built ->
+                if (built == null && _uiState.value.built != null) {
+                    _uiState.update { it.copy(built = null, isQrVisible = false) }
+                    load()
+                }
+            }
+        }
     }
 
     fun onAction(action: SendAction) {
@@ -187,7 +196,7 @@ class SendViewModel(
         viewModelScope.launch {
             store.build(picked, SendRequest(state.address, amount, feeRate))
                 .onSuccess { built ->
-                    pending.set(built)
+                    pending.set(built, picked)
                     _uiState.update { it.copy(isBuilding = false, built = built) }
                 }
                 .onFailure { e ->

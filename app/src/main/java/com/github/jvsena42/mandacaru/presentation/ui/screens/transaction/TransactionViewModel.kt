@@ -8,6 +8,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.wallet.BuiltMatch
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+@Suppress("LongParameterList")
 class TransactionViewModel(
     private val florestaRpc: FlorestaRpc,
     private val qrScanner: QrTransactionScanner,
@@ -40,6 +42,8 @@ class TransactionViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** A transaction built on this phone: a signed one must be that one, or nothing is sent. */
     private val pending: PendingSend = PendingSend(),
+    /** Marks the coins of a sent transaction built here as spent in the wallet [descriptor]. */
+    private val onBuiltSent: suspend (descriptor: SpendableDescriptor, signedRawHex: String) -> Unit = { _, _ -> },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TransactionUiState())
@@ -132,6 +136,7 @@ class TransactionViewModel(
             }
             val text = radioReportText(report)
             radioLog.add("Sender: $text")
+            if (report == OffgridSender.Report.ExitSaysSent) recordIfBuilt(decoded.rawHex)
             _uiState.update {
                 it.copy(
                     isSendingByRadio = false,
@@ -223,6 +228,18 @@ class TransactionViewModel(
         if (differences.isEmpty()) return null
         return "This isn't the transaction built on this phone. " + differences.joinToString(" ") +
             " Nothing was sent. To send another one, tap Start over on the Send card first."
+    }
+
+    /**
+     * After [signedRawHex] was sent: if it is the transaction built here, its coins are marked
+     * spent in the wallet and the Send card starts over. A send that may or may not have gone
+     * keeps it pending, so the same transaction can be sent again.
+     */
+    private suspend fun recordIfBuilt(signedRawHex: String) {
+        val built = pending.built.value ?: return
+        if (BuiltMatch.differences(signedRawHex, built).isNotEmpty()) return
+        pending.descriptor?.let { wallet -> runSuspendCatching { onBuiltSent(wallet, signedRawHex) } }
+        pending.clear()
     }
 
     private fun showScanError(reason: String) {
@@ -342,6 +359,7 @@ class TransactionViewModel(
             florestaRpc.sendRawTransaction(hex).collect { result ->
                 result.onSuccess { data ->
                     Log.d(TAG, "broadcast: success")
+                    recordIfBuilt(hex)
                     _uiState.update {
                         it.copy(
                             broadcastResult = data.result,

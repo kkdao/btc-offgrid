@@ -5,6 +5,7 @@ import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
+import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
 import com.github.jvsena42.mandacaru.data.wallet.WalletFixtures
 import com.github.jvsena42.mandacaru.data.wallet.kind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -59,6 +60,7 @@ class BuiltSendCheckTest {
     private val persister = Persister.newInMemory()
     private lateinit var wallet: Wallet
     private lateinit var viewModel: TransactionViewModel
+    private val recorded = mutableListOf<Pair<SpendableDescriptor, String>>()
 
     @Before
     fun setUp() {
@@ -85,6 +87,7 @@ class BuiltSendCheckTest {
             RadioLog(),
             dispatcher,
             pending,
+            onBuiltSent = { wallet, hex -> recorded += wallet to hex },
         )
         dispatcher.scheduler.advanceUntilIdle()
     }
@@ -235,6 +238,35 @@ class BuiltSendCheckTest {
         dispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `once the built transaction is broadcast its coins are recorded spent and nothing is pending`() {
+        val built = build()
+        val wallet = WalletFixtures.spendable()
+        pending.set(built, wallet)
+        scan(sign(built.psbtBase64))
+        val sentHex = viewModel.uiState.value.decodedTx!!.rawHex
+
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(wallet to sentHex), recorded)
+        assertNull(pending.built.value)
+    }
+
+    @Test
+    fun `a failed broadcast keeps it pending and records nothing`() {
+        val built = build()
+        pending.set(built, WalletFixtures.spendable())
+        scan(sign(built.psbtBase64))
+        rpc.sendRawTransactionResult = Result.failure(IllegalStateException("no peers"))
+
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(recorded.isEmpty())
+        assertEquals(built, pending.built.value)
     }
 
     @Test

@@ -8,6 +8,8 @@ import kotlinx.coroutines.withContext
 import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.ElectrumClient
 import org.bitcoindevkit.Persister
+import org.bitcoindevkit.Transaction
+import org.bitcoindevkit.UnconfirmedTx
 import org.bitcoindevkit.Wallet
 import java.io.File
 
@@ -51,6 +53,21 @@ class OfflineWalletStore(
     suspend fun build(spendable: SpendableDescriptor, request: SendRequest): Result<BuiltSend> =
         withWallet(spendable) { wallet, persister ->
             OfflineSend.build(wallet, spendable.network, request).also { wallet.persist(persister) }
+        }
+
+    /**
+     * Records [signedRawHex], a transaction of this wallet that was just sent, as seen but not
+     * yet in a block: its coins count as spent and its change as coming, so the next send works
+     * with no internet. A later read from the node keeps it until a block has it.
+     */
+    @OptIn(ExperimentalStdlibApi::class)
+    suspend fun applySent(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<WalletSummary> =
+        withWallet(spendable) { wallet, persister ->
+            Transaction(signedRawHex.hexToByteArray()).use { tx ->
+                wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
+            }
+            wallet.persist(persister)
+            summaryOf(wallet)
         }
 
     /** What the saved file holds now, without asking the node. */
