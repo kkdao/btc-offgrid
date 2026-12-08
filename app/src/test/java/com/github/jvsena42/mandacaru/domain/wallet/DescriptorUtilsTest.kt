@@ -170,6 +170,29 @@ class DescriptorUtilsTest {
     // --- isPrivateKey ---
 
     @Test
+    fun `isPrivateKey finds a private key inside a descriptor`() {
+        val tprv = "tprv8ZgxMBicQKsPd9TeAdPADNnSyH9SSUUbTVeFszDE23Ki6TBB5nCefAdHkK8Fm3qMQR6sHwA56zqRmKmxnHk37JkiFzvncDqoKmPWubu7hDF"
+        assertTrue(DescriptorUtils.isPrivateKey("wpkh($tprv/84'/1'/0'/<0;1>/*)"))
+        assertTrue(DescriptorUtils.isPrivateKey("wpkh([73c5da0a/84'/1'/0']$tprv/<0;1>/*)#abcdefgh"))
+        assertTrue(DescriptorUtils.isPrivateKey("wsh(sortedmulti(2,xpubA/0/*,$tprv/0/*))"))
+        assertTrue(DescriptorUtils.isPrivateKey("wpkh(cVt4o7BGAig1UXywgGSmARhxMdzP5qvQsxKkSsc1XEkw3tDTQFpy)"))
+        assertTrue(DescriptorUtils.isPrivateKey("pkh(5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ)"))
+        assertTrue(DescriptorUtils.isPrivateKey("wsh(sortedmulti(2,[73c5da0a/48'/0'/0'/2']Zprv9s21ZrQH143K/0/*,xpubB/0/*))"))
+        assertTrue(DescriptorUtils.isPrivateKey("Vprv16YtLPhWqTLz3wd3JcnQeGgF5B"))
+    }
+
+    @Test
+    fun `isPrivateKey leaves public descriptors alone`() {
+        assertFalse(DescriptorUtils.isPrivateKey("wpkh([73c5da0a/84'/1'/0']tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M/<0;1>/*)"))
+        assertFalse(DescriptorUtils.isPrivateKey("wpkh($realZpub/0/*)"))
+        assertFalse(
+            DescriptorUtils.isPrivateKey(
+                "wpkh(02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5)",
+            ),
+        )
+    }
+
+    @Test
     fun `xprv is detected as private key`() {
         assertTrue(DescriptorUtils.isPrivateKey("xprv9s21ZrQH143K3GJpoapnV8SFfuZcECeGTqTKP9HYSnmgYfq6"))
     }

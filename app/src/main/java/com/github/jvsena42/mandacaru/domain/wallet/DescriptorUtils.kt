@@ -10,7 +10,15 @@ object DescriptorUtils {
     private const val CHECKSUM_LENGTH = 4
     private const val BASE58_RADIX = 58L
 
-    private val PRIVATE_KEY_PREFIXES = listOf("xprv", "yprv", "zprv", "tprv", "uprv", "vprv")
+    // SLIP-132 also names the multisig versions with a capital: Yprv, Zprv, Uprv and Vprv.
+    private val PRIVATE_KEY_PREFIXES =
+        listOf("xprv", "yprv", "zprv", "tprv", "uprv", "vprv", "Yprv", "Zprv", "Uprv", "Vprv")
+    private val PRIVATE_EXTENDED_KEY_INSIDE =
+        Regex("""[(\],]\s*(${PRIVATE_KEY_PREFIXES.joinToString("|")})[1-9A-HJ-NP-Za-km-z]""")
+
+    // A WIF single key where a key goes: 51 base58 characters from 5 or 9, 52 from K, L or c.
+    private val WIF_KEY =
+        Regex("""(^|[(\],])\s*([59][1-9A-HJ-NP-Za-km-z]{50}|[KLc][1-9A-HJ-NP-Za-km-z]{51})\s*($|[),/])""")
 
     private val SCRIPT_FUNCTIONS = listOf(
         "wpkh(", "wsh(", "sh(", "tr(", "pkh(", "combo(", "addr(", "raw(", "multi(", "sortedmulti(",
@@ -117,8 +125,16 @@ object DescriptorUtils {
         return reencodeVersion(standardKey, target)
     }
 
+    /**
+     * Whether [input] holds a private key anywhere a key goes: on its own, or inside a
+     * descriptor, after "(", "]" or ",". Both extended keys (xprv and the like) and single
+     * keys in WIF count.
+     */
     fun isPrivateKey(input: String): Boolean {
-        return PRIVATE_KEY_PREFIXES.any { input.startsWith(it) }
+        val text = input.trim()
+        return PRIVATE_KEY_PREFIXES.any { text.startsWith(it) } ||
+            PRIVATE_EXTENDED_KEY_INSIDE.containsMatchIn(text) ||
+            WIF_KEY.containsMatchIn(text)
     }
 
     /** A human-readable summary of a descriptor, used by the scan confirmation dialog. */
