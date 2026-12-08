@@ -8,6 +8,7 @@ import org.bitcoindevkit.Psbt
 import org.bitcoindevkit.Wallet
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -61,6 +62,8 @@ class OfflineSendTest {
         assertEquals(50_000L - 30_000L - change.sats, built.feeSats)
         // One P2WPKH input and two outputs weigh about 141 vB.
         assertTrue("fee ${built.feeSats}", built.feeSats in 2 * 140L..2 * 150L)
+        // What it pays once signed, at most: no less than asked, and not much more.
+        assertTrue("rate ${built.feeRateSatPerVb}", built.feeRateSatPerVb in 1.95..2.1)
     }
 
     @Test
@@ -110,6 +113,46 @@ class OfflineSendTest {
         fund(50_000)
         refused<SendRefusal.AddressOtherNetwork> { build(address = MAINNET) }
         refused<SendRefusal.AddressUnreadable> { build(address = "hello") }
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `change from a send no block has yet is not spent again`() {
+        fund(50_000)
+        val sent = build()
+        org.bitcoindevkit.Psbt(sent.psbtBase64).use { psbt ->
+            psbt.extractTxUncheckedFeeRate().use { WalletFixtures.receive(wallet, it) }
+        }
+
+        val refusal = refused<SendRefusal.NoCoins> { build(amount = 5_000) }
+
+        assertTrue(refusal.message, refusal.message!!.contains("from unconfirmed spends of this wallet"))
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `a payment to this wallet's own address is not spent again before a block has it`() {
+        fund(50_000)
+        val own = wallet.peekAddress(KeychainKind.EXTERNAL, 5u).address.toString()
+        val sweep = build(address = own, amount = null)
+        WalletFixtures.receive(wallet, org.bitcoindevkit.Transaction(WalletFixtures.unsignedHex(sweep.psbtBase64).hexToByteArray()))
+
+        refused<SendRefusal.NoCoins> { build(amount = 5_000) }
+    }
+
+    @Test
+    fun `a mined coin can be spent from its 100th confirmation, counting its own block`() {
+        assertTrue(OfflineSend.isYoung(minedAt = 100, tip = 198))
+        assertFalse(OfflineSend.isYoung(minedAt = 100, tip = 199))
+        assertTrue(OfflineSend.isYoung(minedAt = null, tip = 1_000))
+    }
+
+    @Test
+    fun `a mined coin too young to spend is not counted as available`() {
+        val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+        WalletFixtures.receive(wallet, WalletFixtures.coinbase(script, 50_000))
+
+        refused<SendRefusal.NoCoins> { build(amount = 5_000) }
     }
 
     @Test

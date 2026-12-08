@@ -47,6 +47,12 @@ class SpendableDescriptorTest {
     }
 
     @Test
+    fun `paths other than receive 0 and change 1 are not used`() {
+        assertEquals(SpendableCheck.NoChangePath, check("wpkh($ORIGIN_84$XPUB_84/<1;0>/*)"))
+        assertEquals(SpendableCheck.NoChangePath, check("wpkh($ORIGIN_84$XPUB_84/<2;3>/*)"))
+    }
+
+    @Test
     fun `a descriptor for another network or not a descriptor is unreadable`() {
         assertEquals(SpendableCheck.Unreadable, check(WPKH, Network.BITCOIN))
         assertEquals(SpendableCheck.Unreadable, check("not a descriptor"))

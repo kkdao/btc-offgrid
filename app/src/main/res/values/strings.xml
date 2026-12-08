@@ -122,6 +122,11 @@
     <string name="raw_tx_hint">Raw transaction hex</string>
     <string name="raw_tx_placeholder">Paste signed transaction hex…</string>
     <string name="broadcast">Broadcast</string>
+    <string name="send_notice_node">This phone\'s node, transaction %1$s</string>
+    <string name="send_notice_radio">Radio, transaction %1$s</string>
+    <string name="send_notice_radio_exit">Radio through exit %2$s, transaction %1$s</string>
+    <string name="send_notice_record">Sent from this phone</string>
+    <string name="confirm_broadcast_problem">Broadcast from this phone: %1$s</string>
     <string name="broadcast_success">Transaction broadcast successfully</string>
     <string name="about">About</string>
     <string name="version">Version %1$s</string>
@@ -312,12 +317,20 @@
     <string name="send_wallet_none">Load your wallet\'s descriptor in Settings first. This phone\'s node has to see its coins once, while online.</string>
     <string name="send_wallet_none_saved">No wallet is saved on this phone yet. Turn Sender only off once, while online, so this phone\'s node can read the wallet and its coins.</string>
     <string name="send_wallet_not_single_key">This wallet uses more than one key. Building transactions here works for single key wallets only, for now.</string>
-    <string name="send_wallet_no_change_path">This wallet\'s descriptor has only one path, so change would have nowhere to go. Load it with a receive and a change path, ending in &lt;0;1&gt;/*.</string>
+    <string name="send_wallet_no_change_path">This wallet\'s descriptor doesn\'t have the usual receive and change paths, so change could go somewhere the signer doesn\'t expect. Load it with both, ending in &lt;0;1&gt;/*.</string>
+    <string name="send_wallet_saved_unreadable">Couldn\'t read the wallet saved on this phone. Tap Read the coins again to try again.</string>
+    <string name="send_wallet_node_other_network">This phone\'s node runs on another network than the one picked in Settings. Restart the app to use the network you picked.</string>
     <string name="send_wallet_other_network">This wallet\'s descriptor isn\'t for the network picked in Settings.</string>
     <plurals name="send_wallet_ready">
         <item quantity="one">%1$s sats in %2$d coin, as of block %3$d.</item>
         <item quantity="other">%1$s sats in %2$d coins, as of block %3$d.</item>
     </plurals>
+    <string name="send_wallet_awaiting">%1$s sats more from unconfirmed spends of this wallet count once a block has those spends.</string>
+    <string name="send_wallet_young">%1$s sats of mined coins count once they have 100 confirmations.</string>
+    <string name="send_hold_mismatch">The built transaction doesn\'t match this wallet\'s coins and couldn\'t be removed, so nothing can be sent from it. Tap Start over.</string>
+    <string name="send_hold_unchecked">Couldn\'t check the built transaction against its wallet, so nothing can be sent from it until that works. Tap Read the coins again.</string>
+    <string name="send_hold_receipt">The saved copy says this transaction may have been sent, but its signed transaction can\'t be read. Nothing can be sent from it. Search for it once online, then tap Start over.</string>
+    <string name="send_sent_not_recorded">This transaction was sent, and this phone hasn\'t finished recording it. Tap Read the coins again to finish.</string>
     <string name="send_wallet_never_read">The wallet hasn\'t read its coins from this phone\'s node yet. Let the node sync while online, then tap Read the coins again.</string>
     <string name="send_wallet_unreadable">Couldn\'t open the saved wallet file.</string>
     <string name="send_wallet_no_origin">This wallet\'s key has no fingerprint and path in front of it, so most signers won\'t sign what is built here. Load the descriptor your signer exports, which has them.</string>
@@ -334,7 +347,7 @@
     <string name="send_out_recipient">Pay %1$s sats to</string>
     <string name="send_out_change">Change of %1$s sats back to this wallet, at</string>
     <string name="send_out_own">Pay %1$s sats to this wallet\'s own address</string>
-    <string name="send_fee">Fee: %1$s sats, about %2$d sat/vB</string>
+    <string name="send_fee">Fee: %1$s sats, about %2$s sat/vB once signed</string>
     <plurals name="send_spent">
         <item quantity="one">Spends %1$s sats from %2$d coin</item>
         <item quantity="other">Spends %1$s sats from %2$d coins</item>

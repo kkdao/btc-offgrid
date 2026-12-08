@@ -1,25 +1,33 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
 import org.bitcoindevkit.Address
+import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Amount
 import org.bitcoindevkit.CreateTxException
+import org.bitcoindevkit.Descriptor
+import org.bitcoindevkit.DescriptorType
 import org.bitcoindevkit.FeeRate
 import org.bitcoindevkit.KeychainKind
+import org.bitcoindevkit.LocalOutput
 import org.bitcoindevkit.Network
 import org.bitcoindevkit.Psbt
+import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.TxBuilder
 import org.bitcoindevkit.Wallet
 
 /** What to send: [amountSats] null sends every coin, less the fee. */
 data class SendRequest(val address: String, val amountSats: Long?, val feeRateSatPerVb: Long)
 
-/** A transaction built for the signer, and what it does, for the screen to show before signing. */
+/**
+ * A transaction built for the signer, and what it does, for the screen to show before signing.
+ * [feeRateSatPerVb] is [feeSats] over the size it will have once signed, at most.
+ */
 data class BuiltSend(
     val psbtBase64: String,
     val inputs: List<BuiltInput>,
     val outputs: List<BuiltOutput>,
     val feeSats: Long,
-    val feeRateSatPerVb: Long,
+    val feeRateSatPerVb: Double,
 )
 
 data class BuiltInput(val outpoint: String, val sats: Long)
@@ -43,9 +51,14 @@ sealed class SendRefusal(message: String) : Exception(message) {
     class AddressOtherNetwork : SendRefusal("This address is for another network than the one picked in Settings.")
     class FeeRateOutOfRange : SendRefusal("The fee rate must be at least 1 sat/vB.")
     class AmountTooSmall : SendRefusal("The amount is too small to send: the network won't relay an output this small.")
-    class NotEnough(val availableSats: Long) :
-        SendRefusal("Not enough coins: the wallet has $availableSats sats, less than this amount and its fee.")
-    class NoCoins : SendRefusal("The wallet has no coins to send yet.")
+    class NotEnough(val availableSats: Long, withheldSats: Long = 0) :
+        SendRefusal("Not enough coins: the wallet has $availableSats sats, less than this amount and its fee." + withheld(withheldSats))
+    class NoCoins(withheldSats: Long = 0) : SendRefusal("The wallet has no coins to send yet." + withheld(withheldSats))
+
+    private companion object {
+        fun withheld(sats: Long): String =
+            if (sats > 0) " $sats sats from unconfirmed spends of this wallet count once a block has those spends." else ""
+    }
     class Other(detail: String) : SendRefusal("Couldn't build the transaction: $detail")
 }
 
@@ -55,37 +68,67 @@ object OfflineSend {
     fun build(wallet: Wallet, network: Network, request: SendRequest): BuiltSend {
         checkNumbers(request)
         val script = parseAddress(request.address.trim(), network).use { it.scriptPubkey() }
-        val availableSats = wallet.listUnspent().sumOf { it.txout.value.toSat() }.toLong()
-        if (availableSats == 0L) throw SendRefusal.NoCoins()
+        val (withheld, coins) = wallet.listUnspent().partition { awaitsBlock(wallet, it) }
+        // Mined coins too young to spend are left out of the amount here as when picking coins.
+        val (young, spendable) = coins.partition { isImmature(wallet, it) }
+        val availableSats = spendable.sumOf { it.txout.value.toSat() }.toLong()
+        val withheldSats = withheld.sumOf { it.txout.value.toSat() }.toLong()
+        if (availableSats == 0L) throw SendRefusal.NoCoins(withheldSats)
         val feeRate = FeeRate.fromSatPerVb(request.feeRateSatPerVb.toULong())
-        val base = TxBuilder().feeRate(feeRate)
+        val base = TxBuilder().feeRate(feeRate).unspendable((withheld + young).map { it.outpoint })
         val builder = when (val amount = request.amountSats) {
             null -> base.drainWallet().drainTo(script)
             else -> base.addRecipient(script, Amount.fromSat(amount.toULong()))
         }
         val psbt = runCatching { builder.finish(wallet) }.getOrElse { e ->
-            throw if (e is CreateTxException) e.toRefusal(availableSats) else e
+            throw if (e is CreateTxException) e.toRefusal(availableSats, withheldSats) else e
         }
-        return psbt.use { describe(it, wallet, network, request.feeRateSatPerVb) }
+        return psbt.use { describe(it, wallet, network) }
     }
+
+    /**
+     * A coin made by a send of this wallet that no block has yet, change or a payment to its own
+     * address alike: it can be spent, and counts, only once that send is in a block, as the
+     * send may never reach the network (its signatures are checked here for their shape only).
+     */
+    fun awaitsBlock(wallet: Wallet, coin: LocalOutput): Boolean {
+        if (coin.chainPosition !is ChainPosition.Unconfirmed) return false
+        val parent = wallet.getTx(coin.outpoint.txid) ?: return true
+        return parent.transaction.use { wallet.sentAndReceived(it).sent.toSat() > 0uL }
+    }
+
+    /** Whether [psbt] spends a coin of [wallet] that a new build would leave out for now. */
+    fun spendsHeldCoin(psbt: Psbt, wallet: Wallet): Boolean = psbt.extractTxUncheckedFeeRate().use { tx ->
+        tx.input().any { txIn ->
+            wallet.getUtxo(txIn.previousOutput)?.let { awaitsBlock(wallet, it) || isImmature(wallet, it) } == true
+        }
+    }
+
+    /**
+     * A mined coin (a coinbase output) that can't be spent yet: a block may spend it only once
+     * it has 100 confirmations, counting its own block. bdk leaves these out when it picks coins.
+     */
+    fun isImmature(wallet: Wallet, coin: LocalOutput): Boolean {
+        val parent = wallet.getTx(coin.outpoint.txid) ?: return false
+        if (!parent.transaction.use { it.isCoinbase() }) return false
+        val minedAt = (coin.chainPosition as? ChainPosition.Confirmed)?.confirmationBlockTime?.blockId?.height
+        return isYoung(minedAt?.toLong(), wallet.latestCheckpoint().height.toLong())
+    }
+
+    /** A coinbase output mined at [minedAt] (null: in no block) can't be spent yet with [tip] the newest block. */
+    internal fun isYoung(minedAt: Long?, tip: Long): Boolean = minedAt == null || tip - minedAt + 1 < COINBASE_MATURITY
+
+    private const val COINBASE_MATURITY = 100L
 
     private fun checkNumbers(request: SendRequest) {
         if (request.feeRateSatPerVb < 1) throw SendRefusal.FeeRateOutOfRange()
         if (request.amountSats != null && request.amountSats <= 0) throw SendRefusal.AmountTooSmall()
     }
 
-    fun describe(psbt: Psbt, wallet: Wallet, network: Network, feeRateSatPerVb: Long): BuiltSend {
+    fun describe(psbt: Psbt, wallet: Wallet, network: Network): BuiltSend {
         val tx = psbt.extractTxUncheckedFeeRate()
         return tx.use {
-            val psbtInputs = psbt.input()
-            val inputs = tx.input().mapIndexed { i, txIn ->
-                val outpoint = txIn.previousOutput
-                val sats = psbtInputs.getOrNull(i)?.let { input ->
-                    input.witnessUtxo?.value?.toSat()
-                        ?: input.nonWitnessUtxo?.output()?.getOrNull(outpoint.vout.toInt())?.value?.toSat()
-                }?.toLong() ?: throw SendRefusal.Other("an input has no amount")
-                BuiltInput("${outpoint.txid}:${outpoint.vout}", sats)
-            }
+            val inputs = inputsOf(psbt, tx)
             val outputs = tx.output().map { out ->
                 val address = Address.fromScript(out.scriptPubkey, network).use { it.toString() }
                 val kind = when (wallet.derivationOfSpk(out.scriptPubkey)?.keychain) {
@@ -95,15 +138,71 @@ object OfflineSend {
                 }
                 BuiltOutput(address, out.value.toSat().toLong(), kind)
             }
+            val feeSats = inputs.sumOf { it.sats } - outputs.sumOf { it.sats }
             BuiltSend(
                 psbtBase64 = psbt.serialize(),
                 inputs = inputs,
                 outputs = outputs,
-                feeSats = inputs.sumOf { it.sats } - outputs.sumOf { it.sats },
-                feeRateSatPerVb = feeRateSatPerVb,
+                feeSats = feeSats,
+                feeRateSatPerVb = feeSats.toDouble() / signedVsize(tx, wallet, network),
             )
         }
     }
+
+    /**
+     * Whether every coin [psbt] spends is an unspent coin of [wallet], with the script and
+     * amount the PSBT says it has.
+     */
+    fun spendsOnlyOwnCoins(psbt: Psbt, wallet: Wallet): Boolean = psbt.extractTxUncheckedFeeRate().use { tx ->
+        val psbtInputs = psbt.input()
+        tx.input().withIndex().all { (i, txIn) ->
+            val input = psbtInputs.getOrNull(i)
+            val claimed = input?.witnessUtxo
+                ?: input?.nonWitnessUtxo?.output()?.getOrNull(txIn.previousOutput.vout.toInt())
+            val coin = wallet.getUtxo(txIn.previousOutput)?.txout
+            claimed != null && coin != null && claimed.value.toSat() == coin.value.toSat() &&
+                claimed.scriptPubkey.toBytes().contentEquals(coin.scriptPubkey.toBytes())
+        }
+    }
+
+    /** What [psbt] spends, and the address and amount of each output, read from the PSBT alone. */
+    fun coinsAndPayments(psbt: Psbt, network: Network): Pair<List<BuiltInput>, List<Pair<String, Long>>> =
+        psbt.extractTxUncheckedFeeRate().use { tx ->
+            inputsOf(psbt, tx) to tx.output().map { out ->
+                Address.fromScript(out.scriptPubkey, network).use { it.toString() } to out.value.toSat().toLong()
+            }
+        }
+
+    private fun inputsOf(psbt: Psbt, tx: Transaction): List<BuiltInput> {
+        val psbtInputs = psbt.input()
+        return tx.input().mapIndexed { i, txIn ->
+            val outpoint = txIn.previousOutput
+            val sats = psbtInputs.getOrNull(i)?.let { input ->
+                input.witnessUtxo?.value?.toSat()
+                    ?: input.nonWitnessUtxo?.output()?.getOrNull(outpoint.vout.toInt())?.value?.toSat()
+            }?.toLong() ?: throw SendRefusal.Other("an input has no amount")
+            BuiltInput("${outpoint.txid}:${outpoint.vout}", sats)
+        }
+    }
+
+    /**
+     * The virtual size [tx] will have once signed, at most: its weight now, plus what signing
+     * adds to each input of this wallet. A SegWit transaction also gains its two marker bytes,
+     * and each input the byte that counts its witness items, which the unsigned transaction
+     * leaves out and the satisfaction weight does not include.
+     */
+    private fun signedVsize(tx: Transaction, wallet: Wallet, network: Network): Long {
+        val (perInput, segwit) = Descriptor(wallet.publicDescriptor(KeychainKind.EXTERNAL), network.kind()).use {
+            it.maxWeightToSatisfy().toLong() to (it.descType() != DescriptorType.PKH)
+        }
+        val inputs = tx.input().size
+        val segwitExtra = if (segwit) SEGWIT_MARKER_WEIGHT + inputs else 0
+        val weight = tx.weight().toLong() + perInput * inputs + segwitExtra
+        return (weight + WEIGHT_PER_VBYTE - 1) / WEIGHT_PER_VBYTE
+    }
+
+    private const val SEGWIT_MARKER_WEIGHT = 2L
+    private const val WEIGHT_PER_VBYTE = 4L
 
     private fun parseAddress(text: String, network: Network): Address {
         val other = Network.entries.filter { it != network }
@@ -114,9 +213,10 @@ object OfflineSend {
     }
 
     // BDK reports too little as InsufficientFunds or as a coin selection error, depending on the path.
-    private fun CreateTxException.toRefusal(availableSats: Long): SendRefusal = when (this) {
-        is CreateTxException.InsufficientFunds, is CreateTxException.CoinSelection -> SendRefusal.NotEnough(availableSats)
-        is CreateTxException.NoUtxosSelected -> SendRefusal.NoCoins()
+    private fun CreateTxException.toRefusal(availableSats: Long, withheldSats: Long): SendRefusal = when (this) {
+        is CreateTxException.InsufficientFunds, is CreateTxException.CoinSelection ->
+            SendRefusal.NotEnough(availableSats, withheldSats)
+        is CreateTxException.NoUtxosSelected -> SendRefusal.NoCoins(withheldSats)
         is CreateTxException.OutputBelowDustLimit -> SendRefusal.AmountTooSmall()
         else -> SendRefusal.Other(message ?: javaClass.simpleName)
     }

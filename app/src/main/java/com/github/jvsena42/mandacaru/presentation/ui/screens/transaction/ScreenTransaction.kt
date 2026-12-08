@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -52,10 +53,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,6 +84,7 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetTransactionResponse
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.TransactionResult
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
@@ -129,21 +133,21 @@ fun ScreenTransactionContent(
     val broadcastSuccessLabel = stringResource(R.string.broadcast_success)
 
     LaunchedEffect(uiState.errorMessage) {
-        if (uiState.errorMessage.isNotEmpty()) {
+        val shown = uiState.errorMessage
+        if (shown.isNotEmpty()) {
             scope.launch {
-                snackBarHostState.showSnackbar(message = uiState.errorMessage)
-                currentOnAction(TransactionAction.ClearSnackBarMessage)
+                snackBarHostState.showSnackbar(message = shown)
+                currentOnAction(TransactionAction.ClearSnackBarMessage(shown))
             }
         }
     }
 
     LaunchedEffect(uiState.broadcastResult) {
-        if (uiState.broadcastResult.isNotEmpty()) {
+        val shown = uiState.broadcastResult
+        if (shown.isNotEmpty()) {
             scope.launch {
-                snackBarHostState.showSnackbar(
-                    SuccessSnackbarVisuals("$broadcastSuccessLabel\n${uiState.broadcastResult}")
-                )
-                currentOnAction(TransactionAction.ClearBroadcastResult)
+                snackBarHostState.showSnackbar(SuccessSnackbarVisuals("$broadcastSuccessLabel\n$shown"))
+                currentOnAction(TransactionAction.ClearBroadcastResult(shown))
             }
         }
     }
@@ -260,6 +264,12 @@ fun ScreenTransactionContent(
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
+                    // Next to Broadcast, where the send was tapped, so a card that comes up is seen.
+                    if (uiState.hasSendCards()) {
+                        SendNoticeCards(uiState, onAction)
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+
                     BroadcastTransactionCard(
                         uiState = uiState,
                         onAction = onAction,
@@ -271,7 +281,10 @@ fun ScreenTransactionContent(
         }
 
         if (uiState.isScannerVisible) {
-            TransactionScanSheet(uiState = uiState, onAction = onAction)
+            // Each opening gets its own sheet and camera, so a late frame keeps its own opening.
+            key(uiState.scannerOpening) {
+                TransactionScanSheet(uiState = uiState, onAction = onAction)
+            }
         }
 
         uiState.decodedTx?.let { decoded ->
@@ -279,8 +292,11 @@ fun ScreenTransactionContent(
                 decoded = decoded,
                 isBroadcasting = uiState.isBroadcasting,
                 canBroadcast = !uiState.isNodeOff,
+                problem = uiState.sheetSendProblem,
+                recordNote = uiState.recordNote?.text.orEmpty(),
                 radio = RadioSendUi(
-                    isSending = uiState.isSendingByRadio,
+                    // Once the exit said it sent it, only the wallet is waited for: nothing to show.
+                    isSending = uiState.isSendingByRadio && !uiState.isRadioResultGood,
                     progress = uiState.radioProgress,
                     result = uiState.radioResult,
                     isResultGood = uiState.isRadioResultGood,
@@ -289,6 +305,50 @@ fun ScreenTransactionContent(
                 onConfirm = { onAction(TransactionAction.OnConfirmBroadcast) },
                 onDismiss = { onAction(TransactionAction.OnDismissConfirmation) },
             )
+        }
+    }
+}
+
+internal fun TransactionUiState.hasSendCards() = recordNote != null || sendNotices.isNotEmpty()
+
+/** The recording note, then one card per send warning, oldest first; each stays until closed. */
+@Composable
+internal fun SendNoticeCards(uiState: TransactionUiState, onAction: (TransactionAction) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        uiState.recordNote?.let { note ->
+            SendNoticeCard(
+                title = stringResource(R.string.send_notice_record),
+                text = note.text,
+                onClose = { onAction(TransactionAction.OnDismissRecordNote) },
+            )
+        }
+        uiState.sendNotices.forEach { notice ->
+            val txid = notice.txid.take(TXID_EDGE) + "…" + notice.txid.takeLast(TXID_EDGE)
+            val title = when (notice.way) {
+                SendWay.NODE -> stringResource(R.string.send_notice_node, txid)
+                SendWay.RADIO -> notice.exit?.let { stringResource(R.string.send_notice_radio_exit, txid, radioIdText(it)) }
+                    ?: stringResource(R.string.send_notice_radio, txid)
+            }
+            key(notice.id) {
+                SendNoticeCard(title, notice.text, onClose = { onAction(TransactionAction.OnDismissSendNotice(notice.id)) })
+            }
+        }
+    }
+}
+
+private const val TXID_EDGE = 8
+
+/** A send's warning or note that stays until closed: unlike a snackbar, it can't go unseen. */
+@Composable
+private fun SendNoticeCard(title: String, text: String, onClose: () -> Unit) {
+    TerminalCard(modifier = Modifier.fillMaxWidth().testTag("send_notice")) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(text, color = TerminalColors.Red, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.close))
+            }
         }
     }
 }
@@ -433,6 +493,7 @@ internal fun BroadcastTransactionCard(
     uiState: TransactionUiState,
     onAction: (TransactionAction) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -479,9 +540,8 @@ internal fun BroadcastTransactionCard(
                     maxLines = 4,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { onAction(TransactionAction.OnClickBroadcast) }
-                    ),
+                    // Done only closes the keyboard: sending takes the Broadcast button.
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("input_rawtx")
@@ -510,7 +570,8 @@ internal fun BroadcastTransactionCard(
 
                 Button(
                     onClick = { onAction(TransactionAction.OnClickBroadcast) },
-                    enabled = !uiState.isBroadcasting && uiState.rawTxHex.isNotBlank(),
+                    // Not while a send is under way, a radio one still recording included.
+                    enabled = !uiState.isBroadcasting && !uiState.isSendingByRadio && uiState.rawTxHex.isNotBlank(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("button_broadcast"),
@@ -524,7 +585,7 @@ internal fun BroadcastTransactionCard(
 
             OutlinedButton(
                 onClick = { onAction(TransactionAction.OnClickScan) },
-                enabled = !uiState.isBroadcasting,
+                enabled = !uiState.isBroadcasting && !uiState.isSendingByRadio,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("button_scan_broadcast"),

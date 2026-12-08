@@ -113,6 +113,10 @@ internal fun TransactionTabletDashboard(
                         onScanSigned = { onAction(TransactionAction.OnClickScan) },
                     )
                 }
+                // Next to Broadcast, where the send was tapped, so a card that comes up is seen.
+                if (uiState.hasSendCards()) {
+                    SendNoticeCards(uiState, onAction)
+                }
                 BroadcastTransactionCard(
                     uiState = uiState,
                     onAction = onAction,

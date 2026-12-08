@@ -20,6 +20,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,12 +57,15 @@ fun TransactionConfirmSheet(
     onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    problem: String = "",
+    recordNote: String = "",
 ) {
-    // A radio send takes a while: the sheet cannot be swiped away until the answer is in.
+    // A radio send takes a while: the sheet cannot be swiped away until the answer is in. Only
+    // hiding is refused, so a sheet shown during a send still opens.
     val isSending by rememberUpdatedState(radio.isSending)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { !isSending },
+        confirmValueChange = { it != SheetValue.Hidden || !isSending },
     )
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -73,6 +77,8 @@ fun TransactionConfirmSheet(
             onSendByRadio = onSendByRadio,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
+            problem = problem,
+            recordNote = recordNote,
         )
     }
 }
@@ -86,6 +92,8 @@ private fun TransactionConfirmContent(
     onSendByRadio: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    problem: String = "",
+    recordNote: String = "",
 ) {
     val isBusy = isBroadcasting || radio.isSending
     Box(
@@ -125,17 +133,19 @@ private fun TransactionConfirmContent(
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    enabled = !isBusy,
+                    // Closing is refused only during a radio send; a broadcast's answer comes as a snackbar.
+                    enabled = !radio.isSending,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("button_confirm_cancel"),
                 ) {
-                    Text(stringResource(if (radio.result.isEmpty()) R.string.cancel else R.string.close))
+                    // Closing while this phone's node sends doesn't stop that send: never "Cancel" then.
+                    Text(stringResource(if (radio.result.isEmpty() && !isBroadcasting) R.string.cancel else R.string.close))
                 }
                 if (canBroadcast) {
                     Button(
                         onClick = onConfirm,
-                        enabled = !isBusy,
+                        enabled = !isBusy && !radio.isResultGood,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("button_confirm_broadcast"),
@@ -144,10 +154,29 @@ private fun TransactionConfirmContent(
                     }
                 }
             }
+            // A send of the transaction built here waits to be recorded: nothing goes until it is.
+            if (recordNote.isNotEmpty()) {
+                Text(
+                    recordNote,
+                    color = TerminalColors.Red,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("confirm_record_note"),
+                )
+            }
+            // Why the last broadcast of this transaction didn't go, or may not have, under its button.
+            if (problem.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.confirm_broadcast_problem, problem),
+                    color = TerminalColors.Red,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("confirm_send_problem"),
+                )
+            }
             TerminalButton(
                 text = stringResource(R.string.send_by_radio),
                 onClick = onSendByRadio,
-                isEnabled = !isBusy,
+                // The exit said it sent it: nothing more to send from this sheet.
+                isEnabled = !isBusy && !radio.isResultGood,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("button_send_by_radio"),

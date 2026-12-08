@@ -5,8 +5,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.ElectrumClient
+import org.bitcoindevkit.LoadWithPersistException
 import org.bitcoindevkit.Persister
 import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.UnconfirmedTx
@@ -58,17 +60,30 @@ class OfflineWalletStore(
     /**
      * Records [signedRawHex], a transaction of this wallet that was just sent, as seen but not
      * yet in a block: its coins count as spent and its change as coming, so the next send works
-     * with no internet. A later read from the node keeps it until a block has it.
+     * with no internet. A later read from the node keeps it until a block has it. Fails, and
+     * records nothing, unless every coin it spends is one this wallet has held: recorded in a
+     * wallet that never had them, it would mark nothing spent.
      */
     @OptIn(ExperimentalStdlibApi::class)
     suspend fun applySent(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<WalletSummary> =
         withWallet(spendable) { wallet, persister ->
             Transaction(signedRawHex.hexToByteArray()).use { tx ->
+                check(tx.input().all { heldCoin(wallet, it.previousOutput) }) {
+                    "this wallet doesn't hold the coins it spends"
+                }
                 wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
             }
             wallet.persist(persister)
             summaryOf(wallet)
         }
+
+    // A coin this wallet has held, spent or not: its transaction is in the wallet and pays this wallet there.
+    private fun heldCoin(wallet: Wallet, outPoint: org.bitcoindevkit.OutPoint): Boolean {
+        val parent = wallet.getTx(outPoint.txid) ?: return false
+        return parent.transaction.use { tx ->
+            tx.output().getOrNull(outPoint.vout.toInt())?.let { wallet.isMine(it.scriptPubkey) } == true
+        }
+    }
 
     /** What the saved file holds now, without asking the node. */
     suspend fun summary(spendable: SpendableDescriptor): Result<WalletSummary> =
@@ -91,32 +106,37 @@ class OfflineWalletStore(
         open = null
         dir.mkdirs()
         val file = File(dir, spendable.fileKey + ".sqlite")
-        val isNew = !file.exists()
         val persister = Persister.newSqlite(file.absolutePath)
         val wallet = try {
             Descriptor(spendable.text, spendable.network.kind()).use { descriptor ->
-                if (isNew) {
-                    Wallet.createFromTwoPathDescriptor(descriptor, spendable.network, persister, LOOKAHEAD)
-                } else {
+                // A file holding no wallet yet (stopped before its first save) is started afresh.
+                try {
                     Wallet.loadFromTwoPathDescriptor(descriptor, persister, LOOKAHEAD)
+                } catch (_: LoadWithPersistException.CouldNotLoad) {
+                    Wallet.createFromTwoPathDescriptor(descriptor, spendable.network, persister, LOOKAHEAD)
+                        .also { it.persist(persister) }
                 }
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             persister.close()
             throw e
         }
-        if (isNew) wallet.persist(persister)
         return OpenWallet(spendable.fileKey, wallet, persister).also { open = it }
     }
 
+    // Coins from unconfirmed spends of this wallet are shown apart, not as money to spend; mined
+    // coins too young to spend count as pending, with what no block has yet.
     private fun summaryOf(wallet: Wallet): WalletSummary {
-        val balance = wallet.balance()
-        val coins = wallet.listUnspent()
+        val (awaiting, others) = wallet.listUnspent().partition { OfflineSend.awaitsBlock(wallet, it) }
+        val (young, coins) = others.partition { OfflineSend.isImmature(wallet, it) }
+        val (confirmed, pending) = coins.partition { it.chainPosition is ChainPosition.Confirmed }
         return WalletSummary(
-            confirmedSats = balance.confirmed.toSat().toLong(),
-            pendingSats = (balance.trustedPending.toSat() + balance.untrustedPending.toSat()).toLong(),
+            confirmedSats = confirmed.sumOf { it.txout.value.toSat() }.toLong(),
+            pendingSats = pending.sumOf { it.txout.value.toSat() }.toLong(),
             coinCount = coins.size,
             tipHeight = wallet.latestCheckpoint().height.toLong(),
+            awaitingSats = awaiting.sumOf { it.txout.value.toSat() }.toLong(),
+            youngSats = young.sumOf { it.txout.value.toSat() }.toLong(),
         )
     }
 
@@ -128,10 +148,16 @@ class OfflineWalletStore(
     }
 }
 
-/** [tipHeight] is the newest block the wallet has seen; 0 before its first sync. */
+/**
+ * [tipHeight] is the newest block the wallet has seen; 0 before its first sync. [awaitingSats]
+ * come from spends of this wallet that no block has yet, and [youngSats] are mined coins with
+ * fewer than 100 confirmations; neither is in any other number.
+ */
 data class WalletSummary(
     val confirmedSats: Long,
     val pendingSats: Long,
     val coinCount: Int,
     val tipHeight: Long,
+    val awaitingSats: Long = 0,
+    val youngSats: Long = 0,
 )

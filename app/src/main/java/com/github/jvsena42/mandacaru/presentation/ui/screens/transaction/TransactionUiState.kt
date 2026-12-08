@@ -6,6 +6,8 @@ import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 
 @Stable
 data class TransactionUiState(
+    /** The draft built on this phone that [decodedTx] was checked against; null when none was pending. */
+    val checkedDraftId: String? = null,
     val transactionId: String = "",
     val searchResult: GetTransactionResponse? = null,
     val isSearchLoading: Boolean = false,
@@ -13,7 +15,21 @@ data class TransactionUiState(
     val broadcastResult: String = "",
     val isBroadcasting: Boolean = false,
     val errorMessage: String = "",
+    /** Why the last send of the confirm sheet's own transaction from this phone didn't go, or may not have. */
+    val sheetSendProblem: String = "",
+    /**
+     * Warnings about sends with no confirm sheet to show them, one card each, oldest first: each
+     * stays until closed, or until its transaction is sent.
+     */
+    val sendNotices: List<SendNotice> = emptyList(),
+    /**
+     * Asks for the sent transaction of a draft to be recorded: the only place that is told, on
+     * its card and in any open confirm sheet, and only while that draft waits for it.
+     */
+    val recordNote: RecordNote? = null,
     val isScannerVisible: Boolean = false,
+    /** Which opening of the scanner is showing; a scan only lands in the one it was made in. */
+    val scannerOpening: Int = 0,
     val scanProgress: Float = 0f,
     val scanError: String = "",
     val isDecoding: Boolean = false,
@@ -21,6 +37,8 @@ data class TransactionUiState(
     val isSendingByRadio: Boolean = false,
     val radioProgress: String = "",
     val radioResult: String = "",
+    /** The exit [radioResult] came from; null when nothing went out. */
+    val radioResultExit: Long? = null,
     val isRadioResultGood: Boolean = false,
     /** No node runs on this phone, so only a send by radio can carry a transaction. */
     val isNodeOff: Boolean = false,
@@ -34,3 +52,12 @@ data class RadioSendUi(
     val result: String = "",
     val isResultGood: Boolean = false,
 )
+
+/** How a send was tried. */
+enum class SendWay { NODE, RADIO }
+
+/** [text] about one try at sending [txid] by [way], through radio [exit] if any; [id] tells this card from any other. */
+data class SendNotice(val id: Long, val txid: String, val way: SendWay, val text: String, val exit: Long? = null)
+
+/** [text] asks for the sent transaction of draft [draftId] to be recorded. */
+data class RecordNote(val draftId: String, val text: String)

@@ -45,8 +45,6 @@ import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.DescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
-import com.github.jvsena42.mandacaru.domain.settings.ELECTRUM_HOST
-import com.github.jvsena42.mandacaru.domain.settings.electrumPortFor
 import com.github.jvsena42.mandacaru.domain.settings.getSelectedNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.BlockchainViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.DeveloperLogsViewModel
@@ -144,6 +142,7 @@ val presentationModule = module {
     viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get()) }
     viewModel { DeveloperLogsViewModel(context = androidContext(), logFile = get<FlorestaDaemon>()::logFile) }
     viewModel {
+        val daemon = get<FlorestaDaemon>()
         TransactionViewModel(
             florestaRpc = get(),
             qrScanner = get(),
@@ -153,8 +152,11 @@ val presentationModule = module {
             radioLog = get(),
             pending = get(),
             onBuiltSent = { wallet, signedRawHex ->
-                get<OfflineWalletStore>().applySent(wallet, signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
+                get<OfflineWalletStore>()
+                    .applySent(wallet, signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
+                    .map { }
             },
+            runningNode = daemon::runningNode,
         )
     }
     viewModel {
@@ -163,8 +165,7 @@ val presentationModule = module {
         SendViewModel(
             descriptors = get<WalletDescriptorRepository>().status,
             preferences = preferences,
-            electrumUrl = { "tcp://$ELECTRUM_HOST:${preferences.electrumPortFor(preferences.getSelectedNetwork())}" },
-            isNodeRunning = get<FlorestaDaemon>()::isRunning,
+            runningNode = get<FlorestaDaemon>()::runningNode,
             isSenderOnly = offgrid::isSenderOnly,
             store = get(),
             pending = get(),

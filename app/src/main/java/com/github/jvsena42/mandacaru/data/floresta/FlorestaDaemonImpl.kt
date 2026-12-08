@@ -65,6 +65,7 @@ class FlorestaDaemonImpl(
             }
             val effectiveDataDir = dataDirFor(network)
             val rpcPort = rpcPortFor(network)
+            val electrumAddress = "$ELECTRUM_HOST:${preferencesDataSource.electrumPortFor(network)}"
             val assumeUtreexoValue = startupSnapshotJson?.let { toAssumeUtreexoValue(it) }
             val torRoute = preferencesDataSource.torRoute()
             Log.i(
@@ -85,7 +86,7 @@ class FlorestaDaemonImpl(
                 cfilters = true,
                 filtersStartHeight = filtersStartHeight,
                 jsonRpcAddress = "127.0.0.1:$rpcPort",
-                electrumAddress = "$ELECTRUM_HOST:${preferencesDataSource.electrumPortFor(network)}",
+                electrumAddress = electrumAddress,
                 logToFile = true,
                 assumeUtreexo = true,
                 assumeutreexoValue = assumeUtreexoValue,
@@ -99,7 +100,7 @@ class FlorestaDaemonImpl(
             Log.i(TAG, "start: Floresta running (snapshotSource=$snapshotSource)")
             isRunning = true
             // Only a started node gets broadcasts: after a failed start another may own its port.
-            runningNode = RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE))
+            runningNode = RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE), electrumAddress)
         }.onFailure { e ->
             Log.e(TAG, "start error: ", e)
             // runningDataDir stays: a start can fail after the node's RPC server is already

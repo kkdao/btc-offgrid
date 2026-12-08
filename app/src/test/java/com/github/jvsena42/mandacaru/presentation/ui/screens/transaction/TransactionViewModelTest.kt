@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -59,7 +60,7 @@ class TransactionViewModelTest {
         preferences = MapPreferences()
         settings = OffgridSettings(preferences, CoroutineScope(dispatcher))
         radioLog = RadioLog()
-        viewModel = TransactionViewModel(rpc, scanner, decoder, radio, settings, radioLog, dispatcher)
+        viewModel = TransactionViewModel(rpc, scanner, decoder, radio, settings, radioLog, dispatcher, runningNode = { NODE })
     }
 
     @After
@@ -71,7 +72,7 @@ class TransactionViewModelTest {
     fun `a phone started as sender only says its node is off`() {
         preferences.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
         val senderOnly = OffgridSettings(preferences, CoroutineScope(dispatcher))
-        val vm = TransactionViewModel(rpc, scanner, decoder, radio, senderOnly, radioLog, dispatcher)
+        val vm = TransactionViewModel(rpc, scanner, decoder, radio, senderOnly, radioLog, dispatcher, runningNode = { NODE })
         dispatcher.scheduler.advanceUntilIdle()
 
         assertTrue(vm.uiState.value.isNodeOff)
@@ -176,13 +177,15 @@ class TransactionViewModelTest {
     @Test
     fun `broadcast failure surfaces the error`() {
         decoder.result = Result.success(decodedTransaction())
-        rpc.sendRawTransactionResult = Result.failure(RuntimeException("node rejected"))
+        rpc.sendRawTransactionResult =
+            Result.failure(com.github.jvsena42.mandacaru.data.NodeRejectedException("node rejected"))
 
         viewModel.onAction(TransactionAction.OnRawTxChanged("deadbeef"))
         viewModel.onAction(TransactionAction.OnClickBroadcast)
         dispatcher.scheduler.advanceUntilIdle()
 
-        assertEquals("node rejected", viewModel.uiState.value.errorMessage)
+        // On the send notice card, where it stays until closed.
+        assertEquals("node rejected", viewModel.uiState.value.sendNotices.single().text)
         assertFalse(viewModel.uiState.value.isBroadcasting)
     }
 
@@ -214,10 +217,11 @@ class TransactionViewModelTest {
 
     @Test
     fun `completed scan decodes and opens the confirmation`() {
+        viewModel.onAction(TransactionAction.OnClickScan)
         scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
         decoder.result = Result.success(decodedTransaction())
 
-        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
         dispatcher.scheduler.advanceUntilIdle()
 
         assertEquals("the-txid", viewModel.uiState.value.decodedTx?.txid)
@@ -227,10 +231,11 @@ class TransactionViewModelTest {
 
     @Test
     fun `failed decode surfaces a scan error`() {
+        viewModel.onAction(TransactionAction.OnClickScan)
         scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
         decoder.result = Result.failure(TransactionDecodeException("isn't fully signed"))
 
-        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
         // runCurrent executes the decode without advancing into the 10s error cooldown.
         dispatcher.scheduler.runCurrent()
 
@@ -238,10 +243,123 @@ class TransactionViewModelTest {
     }
 
     @Test
+    fun `a decode still running when the scanner is closed opens no sheet`() {
+        decoder.result = Result.success(decodedTransaction())
+        viewModel.onAction(TransactionAction.OnClickScan)
+        // Opening the scanner starts it afresh, so the scan it completes is set after.
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+
+        viewModel.onAction(TransactionAction.OnDismissScanner)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.decodedTx)
+    }
+
+    @Test
+    fun `the same scan with the scanner left open opens the sheet`() {
+        decoder.result = Result.success(decodedTransaction())
+        viewModel.onAction(TransactionAction.OnClickScan)
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(decodedTransaction().txid, viewModel.uiState.value.decodedTx?.txid)
+    }
+
+    @Test
+    fun `a frame with the scanner closed is not used`() {
+        decoder.result = Result.success(decodedTransaction())
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.decodedTx)
+        assertNull(decoder.lastPayload)
+    }
+
+    @Test
+    fun `a frame read by the camera of an earlier opening is not used in the next one`() {
+        decoder.result = Result.success(decodedTransaction())
+        viewModel.onAction(TransactionAction.OnClickScan)
+        val earlier = viewModel.uiState.value.scannerOpening
+        viewModel.onAction(TransactionAction.OnDismissScanner)
+        viewModel.onAction(TransactionAction.OnClickScan)
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", earlier))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(decoder.lastPayload)
+        assertNull(viewModel.uiState.value.decodedTx)
+    }
+
+    @Test
+    fun `a decode error from a scanner closed and opened again is not shown in the new one`() {
+        decoder.result = Result.failure(IllegalStateException("bad QR"))
+        decoder.whileDecoding = {
+            viewModel.onAction(TransactionAction.OnDismissScanner)
+            viewModel.onAction(TransactionAction.OnClickScan)
+        }
+        viewModel.onAction(TransactionAction.OnClickScan)
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+
+        // Checked before the old error's pause would have ended.
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(viewModel.uiState.value.isScannerVisible)
+        assertEquals("", viewModel.uiState.value.scanError)
+
+        // The new opening's own error shows, and clears after its pause.
+        scanner.nextState = ScanState.Error("unreadable QR")
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame 2", viewModel.uiState.value.scannerOpening))
+        dispatcher.scheduler.runCurrent()
+        assertEquals("unreadable QR", viewModel.uiState.value.scanError)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("", viewModel.uiState.value.scanError)
+    }
+
+    @Test
+    fun `a decode from a scanner closed and opened again opens no sheet`() {
+        decoder.result = Result.success(decodedTransaction())
+        decoder.whileDecoding = {
+            viewModel.onAction(TransactionAction.OnDismissScanner)
+            viewModel.onAction(TransactionAction.OnClickScan)
+        }
+        viewModel.onAction(TransactionAction.OnClickScan)
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.decodedTx)
+    }
+
+    @Test
+    fun `a decode the scanner was closed during opens no sheet`() {
+        decoder.result = Result.success(decodedTransaction())
+        // A decode can't be stopped once it runs: the scanner closes while it does.
+        decoder.whileDecoding = { viewModel.onAction(TransactionAction.OnDismissScanner) }
+        viewModel.onAction(TransactionAction.OnClickScan)
+        scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.decodedTx)
+    }
+
+    @Test
     fun `scanner error state is shown`() {
+        viewModel.onAction(TransactionAction.OnClickScan)
         scanner.nextState = ScanState.Error("unreadable QR")
 
-        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
+        // Shown on the main thread; the test's main dispatcher runs it here.
+        dispatcher.scheduler.runCurrent()
 
         assertEquals("unreadable QR", viewModel.uiState.value.scanError)
     }
@@ -311,9 +429,11 @@ class TransactionViewModelTest {
         dispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isRadioResultGood)
 
-        // The same transaction is also broadcast by the phone's own node, which closes the sheet.
+        // The sheet sends it no more, by node either; closing it clears the exit's answer.
         viewModel.onAction(TransactionAction.OnConfirmBroadcast)
         dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        viewModel.onAction(TransactionAction.OnDismissConfirmation)
         assertEquals("", viewModel.uiState.value.radioResult)
         assertFalse(viewModel.uiState.value.isRadioResultGood)
 
@@ -326,7 +446,7 @@ class TransactionViewModelTest {
     }
 
     @Test
-    fun `a radio answer that comes after its transaction left the sheet is not shown beside the next`() {
+    fun `while a radio send runs the node sends nothing, and its answer is not shown beside the next`() {
         openConfirmation()
         settings.setExitId(EXIT)
         val exitAnswers = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -337,17 +457,45 @@ class TransactionViewModelTest {
         viewModel.onAction(TransactionAction.OnSendByRadio)
         dispatcher.scheduler.advanceUntilIdle()
 
-        // Broadcast by the phone's own node meanwhile, which closes the sheet; then the exit answers.
+        // A tap on the node's broadcast meanwhile would send it twice; then the exit answers.
         viewModel.onAction(TransactionAction.OnConfirmBroadcast)
         dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(rpc.sentRawTransactions.isEmpty())
         exitAnswers.complete(Unit)
         dispatcher.scheduler.advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isRadioResultGood)
 
+        viewModel.onAction(TransactionAction.OnDismissConfirmation)
         openConfirmation(decodedTransaction().copy(txid = "cd".repeat(OffgridCodec.TXID_BYTES)))
 
         assertEquals("", viewModel.uiState.value.radioResult)
         assertFalse(viewModel.uiState.value.isRadioResultGood)
+    }
+
+    @Test
+    fun `no other transaction is scanned while one is sent by radio, so its answer shows with it`() {
+        openConfirmation()
+        val first = viewModel.uiState.value.decodedTx!!.rawHex
+        settings.setExitId(EXIT)
+        val exitAnswers = kotlinx.coroutines.CompletableDeferred<Unit>()
+        radio.onSend = { _, bytes ->
+            exitAnswers.await()
+            answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes)))
+        }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // A scan while the first one's send waits is refused; then the exit answers.
+        viewModel.onAction(TransactionAction.OnClickScan)
+        assertTrue(viewModel.uiState.value.errorMessage.contains("Wait for the send"))
+        assertFalse(viewModel.uiState.value.isScannerVisible)
+        exitAnswers.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(first, state.decodedTx?.rawHex)
+        assertTrue(state.isRadioResultGood)
+        assertFalse(state.isSendingByRadio)
     }
 
     @Test
@@ -443,9 +591,10 @@ class TransactionViewModelTest {
     private fun openConfirmation(
         decoded: DecodedTransaction = decodedTransaction().copy(rawHex = RADIO_TX_HEX, txid = RADIO_TXID_HEX),
     ) {
+        viewModel.onAction(TransactionAction.OnClickScan)
         scanner.nextState = ScanState.Complete(byteArrayOf(1, 2, 3), ScanTransport.SINGLE)
         decoder.result = Result.success(decoded)
-        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame"))
+        viewModel.onAction(TransactionAction.OnQrFrameScanned("frame", viewModel.uiState.value.scannerOpening))
         dispatcher.scheduler.advanceUntilIdle()
     }
 
@@ -493,6 +642,7 @@ class TransactionViewModelTest {
     private companion object {
         const val EXIT = 0x0000_00E1L
         const val TXID_BYTES = 32
+        val NODE = com.github.jvsena42.mandacaru.domain.floresta.RunningNode("BITCOIN", "8332", java.io.File("cookie"))
         const val RADIO_TX_HEX = "0200000001aabbccdd"
         val RADIO_TX = byteArrayOf(2, 0, 0, 0, 1, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
         val RADIO_TXID = ByteArray(TXID_BYTES) { (it + 1).toByte() }
@@ -512,8 +662,12 @@ class TransactionViewModelTest {
 
         var lastPayload: ByteArray? = null
 
+        /** Runs while decoding, as something the person does during a slow decode. */
+        var whileDecoding: () -> Unit = {}
+
         override fun decode(payload: ByteArray, transport: ScanTransport): kotlin.Result<DecodedTransaction> {
             lastPayload = payload
+            whileDecoding()
             return result
         }
     }

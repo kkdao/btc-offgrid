@@ -26,6 +26,17 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `a file holding no wallet yet is started afresh`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        // As if the app stopped after the file was made, before the wallet was first saved.
+        org.bitcoindevkit.Persister.newSqlite(java.io.File(folder.root, spendable.fileKey + ".sqlite").absolutePath).close()
+
+        val summary = OfflineWalletStore(folder.root).summary(spendable).getOrThrow()
+
+        assertEquals(WalletSummary(0, 0, 0, 0), summary)
+    }
+
+    @Test
     fun `coins saved in the file are there after a restart`() = runTest {
         val spendable = WalletFixtures.spendable()
         OfflineWalletStore(folder.root).withWallet(spendable) { wallet, persister ->
@@ -74,13 +85,85 @@ class OfflineWalletStoreTest {
 
         val summary = store.applySent(spendable, sentHex, nowSeconds = 2).getOrThrow()
 
-        assertEquals(1, summary.coinCount)
-        assertEquals(change, summary.pendingSats)
+        // The spent coin is gone, and the change is shown apart until a block has the send.
+        assertEquals(0, summary.coinCount)
+        assertEquals(0L, summary.pendingSats)
+        assertEquals(change, summary.awaitingSats)
         val again = OfflineWalletStore(folder.root).build(spendable, SendRequest(PAYEE, 30_000, 2))
-        assertTrue(again.exceptionOrNull() is SendRefusal.NotEnough)
+        assertTrue(again.exceptionOrNull() is SendRefusal.NoCoins)
+    }
+
+    @Test
+    fun `a sent transaction spending coins this wallet never held is not recorded`() = runTest {
+        val store = OfflineWalletStore(folder.root)
+        // Built from a coin of another wallet file: this one never held it.
+        val elsewhere = WalletFixtures.built()
+
+        val result = store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(elsewhere.psbtBase64), 2)
+
+        assertTrue(result.isFailure)
+        assertEquals(0L, store.summary(WalletFixtures.spendable()).getOrThrow().awaitingSats)
+    }
+
+    @Test
+    fun `a sent transaction spending an output of a known transaction that pays someone else is not recorded`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        val other = org.bitcoindevkit.Address(PAYEE, org.bitcoindevkit.Network.SIGNET).use { it.scriptPubkey().toBytes() }
+        // Pays this wallet at 0 and someone else at 1.
+        val known = store.withWallet(spendable) { wallet, persister ->
+            val ours = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            val tx = org.bitcoindevkit.Transaction(
+                ("02000000" + "01" + "22".repeat(32) + "00000000" + "00" + "ffffffff" + "02" +
+                    output(50_000, ours) + output(10_000, other) + "00000000").hexToByteArray(),
+            )
+            WalletFixtures.receive(wallet, tx)
+            wallet.persist(persister)
+            tx.computeTxid().toString()
+        }.getOrThrow()
+        val spendsTheirs = "02000000" + "01" + known.hexToByteArray().reversedArray().toHexString() + "01000000" +
+            "00" + "ffffffff" + "01" + output(9_000, other) + "00000000"
+
+        val result = store.applySent(spendable, spendsTheirs, 2)
+
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `recording the same sent transaction again works`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        store.withWallet(spendable) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
+            wallet.persist(persister)
+        }.getOrThrow()
+        val hex = WalletFixtures.unsignedHex(store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow().psbtBase64)
+
+        assertTrue(store.applySent(spendable, hex, 2).isSuccess)
+        assertTrue(store.applySent(spendable, hex, 3).isSuccess)
+    }
+
+    @Test
+    fun `mined coins too young to spend are shown apart, not as coins to spend`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        val summary = store.withWallet(spendable) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.coinbase(script, 50_000))
+            wallet.persist(persister)
+        }.let { store.summary(spendable).getOrThrow() }
+
+        assertEquals(50_000L, summary.youngSats)
+        assertEquals(0L, summary.confirmedSats + summary.pendingSats)
+        assertEquals(0, summary.coinCount)
     }
 
     private companion object {
         const val PAYEE = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
     }
+
+    private fun output(sats: Long, script: ByteArray): String =
+        ByteArray(8) { (sats shr (8 * it)).toByte() }.toHexString() + "%02x".format(script.size) + script.toHexString()
+
 }

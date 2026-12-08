@@ -36,7 +36,13 @@ interface FlorestaDaemon {
 }
 
 /**
- * One started node: the network setting name it runs, the RPC port it listens on and the cookie
- * it writes. Read together, so a request checked against [network] goes to that same node.
+ * One started node: the network setting name it runs, the RPC port it listens on, the cookie
+ * it writes and its Electrum server's host:port. Read together, so a request checked against
+ * [network] goes to that same node.
  */
-data class RunningNode(val network: String, val rpcPort: String, val cookieFile: File)
+data class RunningNode(
+    val network: String,
+    val rpcPort: String,
+    val cookieFile: File,
+    val electrumAddress: String = "",
+)

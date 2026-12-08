@@ -31,14 +31,23 @@ data class SpendableDescriptor(val text: String, val network: Network, val hasKe
             return parsed.use { d ->
                 when {
                     d.descType() !in SINGLE_KEY_TYPES || hasScriptTree(d) -> SpendableCheck.NotSingleKey
-                    !d.isMultipath() || d.toSingleDescriptors().also { it.forEach(Descriptor::close) }.size != 2 ->
-                        SpendableCheck.NoChangePath
+                    !hasStandardPaths(d) -> SpendableCheck.NoChangePath
                     else -> {
                         val text = d.toString()
                         SpendableCheck.Usable(SpendableDescriptor(text, network, hasKeyOrigin = text.contains('[')))
                     }
                 }
             }
+        }
+
+        // Receive on /0/* and change on /1/*, as signers and coordinators expect: <0;1>, never
+        // <1;0> or other numbers, which would send change where the signer doesn't look.
+        private fun hasStandardPaths(d: Descriptor): Boolean {
+            if (!d.isMultipath()) return false
+            val singles = d.toSingleDescriptors()
+            val paths = singles.map { it.toString().substringBefore('#') }.also { singles.forEach(Descriptor::close) }
+            return paths.size == 2 && paths[0].contains("/0/*)") && paths[1].contains("/1/*)") &&
+                d.toString().substringBefore('#').contains("/<0;1>/*)")
         }
 
         // tr(KEY) has one key; tr(KEY,{...}) also has scripts with other keys.
@@ -62,7 +71,7 @@ sealed interface SpendableCheck {
     /** Multisig or scripts: the app builds only for one key so far. */
     data object NotSingleKey : SpendableCheck
 
-    /** Only one path, so change would have nowhere of the wallet's own to go. */
+    /** Not receive on path 0 and change on path 1, so change would go where the signer doesn't expect. */
     data object NoChangePath : SpendableCheck
 
     /** Not a descriptor for this network. */

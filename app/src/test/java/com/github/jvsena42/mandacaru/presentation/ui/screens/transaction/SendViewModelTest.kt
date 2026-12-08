@@ -5,8 +5,11 @@ import com.github.jvsena42.mandacaru.data.wallet.BuiltOutput
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
+import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.WalletFixtures
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.WalletDescriptorStatus
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +17,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -38,7 +43,6 @@ class SendViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private val status = MutableStateFlow(WalletDescriptorStatus())
-    private val pending = PendingSend()
     private lateinit var store: OfflineWalletStore
 
     @Before
@@ -54,15 +58,18 @@ class SendViewModelTest {
 
     private val preferences = MapPreferences().apply { strings[PreferenceKeys.CURRENT_NETWORK] = "SIGNET" }
     private var senderOnly = false
+    private var node: RunningNode? = null
+    private var pending = PendingSend()
 
     private fun TestScope.viewModel(): SendViewModel = SendViewModel(
         descriptors = status,
         preferences = preferences,
-        electrumUrl = { "tcp://127.0.0.1:1" },
-        isNodeRunning = { false },
+        runningNode = { node },
         isSenderOnly = { senderOnly },
         store = store,
         pending = pending,
+        // A phone waits for its node with no end; a test that runs until idle can't.
+        nodeWaitLimit = kotlin.time.Duration.parse("1m"),
     ).also { advanceUntilIdle() }
 
     private suspend fun fund(sats: Long) {
@@ -116,6 +123,8 @@ class SendViewModelTest {
     fun `with no node it uses the wallet the node listed on an earlier run`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
+        // Remembered only from a node running on the wallet's network.
+        node = RunningNode("SIGNET", "38332", java.io.File("cookie"), "127.0.0.1:1")
         viewModel()
 
         senderOnly = true
@@ -206,6 +215,365 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `a new payee starts with no amount and no send all`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAmountChanged("30000"))
+        vm.onAction(SendAction.OnSendAllChanged(true))
+
+        vm.onAction(SendAction.OnPaymentScanned(OTHER))
+
+        assertEquals(OTHER, vm.uiState.value.address)
+        assertEquals("", vm.uiState.value.amount)
+        assertFalse(vm.uiState.value.isSendAll)
+    }
+
+    @Test
+    fun `a payment request this app can't honour is not used`() = runTest(dispatcher) {
+        val vm = viewModel()
+
+        vm.onAction(SendAction.OnPaymentScanned("bitcoin:$OTHER?amount=0.0002&amount=0.0003"))
+
+        assertEquals("", vm.uiState.value.address)
+        assertEquals("", vm.uiState.value.amount)
+        assertTrue(vm.uiState.value.error.isNotEmpty())
+    }
+
+    @Test
+    fun `an amount or fee rate that is not a whole number builds nothing`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        listOf("1.5" to "2", "-1000" to "2", "30000" to "2.5", "30000" to "-2").forEach { (amount, rate) ->
+            vm.onAction(SendAction.OnAmountChanged(amount))
+            vm.onAction(SendAction.OnFeeRateChanged(rate))
+
+            vm.onAction(SendAction.OnBuild)
+            advanceUntilIdle()
+
+            assertTrue("$amount at $rate", vm.uiState.value.error.contains("whole number"))
+            assertNull(pending.built.value)
+        }
+    }
+
+    @Test
+    fun `a build that can't be kept for the check is not offered to the signer`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        // Its folder is a file, so the saved copy can't be written.
+        val blocked = folder.newFile("blocked")
+        pending = PendingSend(java.io.File(blocked, "pending-send.json"))
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnAmountChanged("30000"))
+        vm.onAction(SendAction.OnFeeRateChanged("2"))
+
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.built)
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error.startsWith("Couldn't save the built transaction"))
+    }
+
+    @Test
+    fun `a node on another network is neither asked nor remembered for this one`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        node = RunningNode("BITCOIN", "8332", java.io.File("cookie"), "127.0.0.1:1")
+
+        val vm = viewModel()
+
+        assertFalse(vm.uiState.value.isSyncing)
+        assertEquals(SendWallet.Unusable(SendWallet.Reason.NODE_OTHER_NETWORK), vm.uiState.value.wallet)
+        assertNull(preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS])
+    }
+
+    private fun TestScope.buildOne(vm: SendViewModel) {
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnAmountChanged("30000"))
+        vm.onAction(SendAction.OnFeeRateChanged("2"))
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `a send whose coins couldn't be marked spent is recorded on Read the coins again`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        val draft = pending.current()!!
+        assertTrue(pending.markSent(draft, WalletFixtures.signed(draft.built.psbtBase64)))
+        advanceUntilIdle()
+        // Sent: the card offers recording it, not sending or dropping it.
+        assertTrue(vm.uiState.value.isSentNotRecorded)
+
+        vm.onAction(SendAction.OnRefresh)
+        advanceUntilIdle()
+
+        assertNull(pending.current())
+        // The coin is spent; its change waits for a block.
+        val summary = store.summary(WalletFixtures.spendable()).getOrThrow()
+        assertEquals(0, summary.coinCount)
+        assertTrue(summary.awaitingSats > 0)
+    }
+
+    @Test
+    fun `a kept sent transaction that isn't the build is not recorded`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        val draft = pending.current()!!
+        // Kept in memory as if the saved copy said so; the build itself pays someone else.
+        pending.markSent(draft, WalletFixtures.unsignedHex(draft.built.psbtBase64))
+
+        vm.onAction(SendAction.OnRefresh)
+        advanceUntilIdle()
+
+        assertEquals(draft.built, pending.built.value)
+        assertEquals(1, store.summary(WalletFixtures.spendable()).getOrThrow().coinCount)
+        assertTrue(vm.uiState.value.error.contains("isn't the one built here"))
+    }
+
+    @Test
+    fun `a saved draft that spends a coin this wallet doesn't have is removed`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        // Built from another coin, to the same addresses: its summary describes it right.
+        pending.set(WalletFixtures.built(coin = 60_000), WalletFixtures.spendable())
+
+        val vm = viewModel()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error.contains("didn't match this wallet"))
+    }
+
+    @Test
+    fun `a saved draft whose shown fee rate was worked out another way is kept, with today's rate`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        buildOne(viewModel())
+        val built = pending.built.value!!
+        val draft = pending.set(built.copy(feeRateSatPerVb = 2.0), WalletFixtures.spendable()).getOrThrow()
+
+        val vm = viewModel()
+
+        // The same draft, its rate worked out again and shown.
+        assertEquals(draft.id, pending.current()?.id)
+        assertEquals(built, pending.built.value)
+        assertEquals(built, vm.uiState.value.built)
+    }
+
+    @Test
+    fun `a saved draft spending change a block doesn't have yet is removed`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        // A first send went: its change waits for a block.
+        val first = store.build(WalletFixtures.spendable(), SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        // A draft spending that change, as no build here would.
+        val onChange = store.withWallet(WalletFixtures.spendable()) { wallet, _ ->
+            val change = wallet.listUnspent().single()
+            val script = org.bitcoindevkit.Address(OTHER, org.bitcoindevkit.Network.SIGNET).scriptPubkey()
+            org.bitcoindevkit.TxBuilder()
+                .addUtxos(listOf(change.outpoint))
+                .manuallySelectedOnly()
+                .addRecipient(script, org.bitcoindevkit.Amount.fromSat(5_000uL))
+                .feeRate(org.bitcoindevkit.FeeRate.fromSatPerVb(2uL))
+                .finish(wallet)
+                .use { OfflineSend.describe(it, wallet, org.bitcoindevkit.Network.SIGNET) }
+        }.getOrThrow()
+        pending.set(onChange, WalletFixtures.spendable())
+
+        val vm = viewModel()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error.contains("didn't match this wallet"))
+    }
+
+    @Test
+    fun `a draft that doesn't match and can't be removed is held from sending`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val file = folder.newFolder().resolve("pending.json")
+        pending = PendingSend(file)
+        pending.set(WalletFixtures.built(coin = 60_000), WalletFixtures.spendable())
+        // A folder with something in it can be neither removed nor emptied.
+        file.delete()
+        file.mkdirs()
+        file.resolve("x").writeText("x")
+
+        val vm = viewModel()
+
+        assertEquals(PendingSend.Hold.MISMATCH, pending.current()!!.hold)
+        assertEquals(PendingSend.Hold.MISMATCH, vm.uiState.value.hold)
+        // Not shown to the signer while held.
+        vm.onAction(SendAction.OnShowQr)
+        assertFalse(vm.uiState.value.isQrVisible)
+    }
+
+    @Test
+    fun `the signer's QR closes once the draft is sent and doesn't open again`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        vm.onAction(SendAction.OnShowQr)
+        assertTrue(vm.uiState.value.isQrVisible)
+
+        pending.markSent(pending.current()!!, "aa")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(vm.uiState.value.isQrVisible)
+
+        vm.onAction(SendAction.OnShowQr)
+        assertFalse(vm.uiState.value.isQrVisible)
+    }
+
+    @Test
+    fun `a draft whose wallet can't be opened is held, and a later check that passes lifts it`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        buildOne(viewModel())
+        val draft = pending.current()!!
+        pending.hold(draft, PendingSend.Hold.UNCHECKED)
+
+        val vm = viewModel()
+
+        assertNull(pending.current()!!.hold)
+        assertNull(vm.uiState.value.hold)
+    }
+
+    @Test
+    fun `a draft read back after a restart is held until its check passes`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val file = folder.newFolder().resolve("pending.json")
+        pending = PendingSend(file)
+        buildOne(viewModel())
+        pending = PendingSend(file)
+        assertEquals(PendingSend.Hold.UNCHECKED, pending.current()!!.hold)
+
+        val vm = viewModel()
+
+        assertNull(pending.current()!!.hold)
+        vm.onAction(SendAction.OnShowQr)
+        assertTrue(vm.uiState.value.isQrVisible)
+    }
+
+    @Test
+    fun `Start over while the build is being sent says so and keeps it`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        val draft = pending.current()!!
+        assertTrue(pending.reserve(draft))
+
+        vm.onAction(SendAction.OnStartOver)
+
+        assertEquals(draft.id, pending.current()?.id)
+        assertTrue(vm.uiState.value.error.contains("being sent"))
+    }
+
+    @Test
+    fun `a draft whose wallet file can't be opened is held from sending`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        // The draft names another wallet whose file is a folder, so it can't be opened.
+        val other = WalletFixtures.spendable("pkh(${WalletFixtures.ORIGIN_84}${WalletFixtures.XPUB_84}/<0;1>/*)")
+        java.io.File(folder.root, other.fileKey + ".sqlite").mkdirs()
+        pending.set(WalletFixtures.built(), other)
+
+        val vm = viewModel()
+
+        assertEquals(PendingSend.Hold.UNCHECKED, pending.current()!!.hold)
+        assertEquals(PendingSend.Hold.UNCHECKED, vm.uiState.value.hold)
+    }
+
+    @Test
+    fun `the card reads the coins once the node counts as running`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        node = null
+        // Not left to run until idle, which would let the wait for the node run out.
+        val vm = SendViewModel(status, preferences, { node }, { senderOnly }, store, pending)
+        runCurrent()
+        assertTrue(vm.uiState.value.syncNote.contains("isn't running"))
+
+        // Longer than the five minutes it used to wait.
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertNull(preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS])
+        node = RunningNode("SIGNET", "38332", java.io.File("cookie"), "127.0.0.1:1")
+        advanceTimeBy(6_000)
+        runCurrent()
+
+        // Remembered for Sender only runs without a tap.
+        assertNotNull(preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS])
+    }
+
+    @Test
+    fun `a saved draft that this wallet doesn't describe the same way is removed`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        buildOne(viewModel())
+        val built = pending.built.value!!
+        // The change shown as a payment: what the saved summary says no longer matches the PSBT.
+        val relabelled = built.copy(outputs = built.outputs.map { it.copy(kind = OutputKind.RECIPIENT) })
+        pending.set(relabelled, WalletFixtures.spendable())
+
+        val vm = viewModel()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error.contains("didn't match this wallet"))
+    }
+
+    @Test
+    fun `an address pasted over another starts with no amount`() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnSendAllChanged(true))
+
+        vm.onAction(SendAction.OnAddressChanged(WalletFixtures.FIRST_ADDRESS_84))
+
+        assertFalse(vm.uiState.value.isSendAll)
+
+        // An address being typed keeps its amount until it is a whole address.
+        vm.onAction(SendAction.OnAddressChanged(""))
+        vm.onAction(SendAction.OnAmountChanged("1000"))
+        vm.onAction(SendAction.OnAddressChanged("tb1q"))
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        assertEquals("1000", vm.uiState.value.amount)
+
+        // The same address pasted again, with spaces around it or in capitals, is the same payee.
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnAddressChanged(" $OTHER "))
+        vm.onAction(SendAction.OnAddressChanged(OTHER.uppercase()))
+        assertEquals("1000", vm.uiState.value.amount)
+
+        // Mixed case is no address: another payee.
+        vm.onAction(SendAction.OnAmountChanged("1000"))
+        vm.onAction(SendAction.OnAddressChanged(OTHER.replaceFirst("q", "Q")))
+        assertEquals("", vm.uiState.value.amount)
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnAmountChanged("1000"))
+
+        // A whole address edited, even keeping its start, is another payee.
+        vm.onAction(SendAction.OnAddressChanged(OTHER.dropLast(6)))
+        assertEquals("", vm.uiState.value.amount)
+    }
+
+    @Test
+    fun `a built transaction keeps the card shown with no wallet`() {
+        val state = SendUiState(wallet = SendWallet.NoWallet, built = WalletFixtures.built())
+
+        assertTrue(state.isShown(needsDescriptor = false))
+    }
+
+    @Test
     fun `a fee over a tenth of the amount or above 100 sat per vB is flagged`() {
         fun state(fee: Long, rate: Long, paid: Long) = SendUiState(
             built = BuiltSend(
@@ -213,7 +581,7 @@ class SendViewModelTest {
                 inputs = emptyList(),
                 outputs = listOf(BuiltOutput(OTHER, paid, OutputKind.RECIPIENT), BuiltOutput(OTHER, 5, OutputKind.CHANGE)),
                 feeSats = fee,
-                feeRateSatPerVb = rate,
+                feeRateSatPerVb = rate.toDouble(),
             ),
         )
         assertFalse(state(fee = 1_000, rate = 10, paid = 100_000_000).isFeeHigh)

@@ -50,6 +50,8 @@ fun TransactionScanSheet(
     uiState: TransactionUiState,
     onAction: (TransactionAction) -> Unit,
 ) {
+    // The same while this sheet is shown: each opening of the scanner shows it afresh.
+    val opening = uiState.scannerOpening
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var hasCamera by remember { mutableStateOf(false) }
     var pasteMode by remember { mutableStateOf(false) }
@@ -100,7 +102,8 @@ fun TransactionScanSheet(
                         ) {
                             QrCameraPreview(
                                 enabled = uiState.scanError.isEmpty() && !uiState.isDecoding,
-                                onPayloadScanned = { onAction(TransactionAction.OnQrFrameScanned(it)) },
+                                // This opening's camera: a frame it reads late lands nowhere else.
+                                onPayloadScanned = { onAction(TransactionAction.OnQrFrameScanned(it, opening)) },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(16.dp)),

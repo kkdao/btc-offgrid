@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
+import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.domain.wallet.PsbtQr
 import com.github.jvsena42.mandacaru.presentation.ui.components.QrCameraPreview
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
@@ -96,35 +97,69 @@ internal fun SendCard(
                 )
             }
             WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
-            val wallet = uiState.wallet
-            if (wallet is SendWallet.Ready) {
-                val built = uiState.built
-                if (built == null) {
+            // A built transaction keeps its buttons even when the wallet can't be read now.
+            val built = uiState.built
+            if (built == null) {
+                if (uiState.wallet is SendWallet.Ready) {
                     SendForm(uiState, onAction, onScanPayee = { isPayeeScannerVisible = true })
-                } else {
-                    BuiltSummary(built, isFeeHigh = uiState.isFeeHigh)
+                }
+            } else {
+                BuiltSummary(built, isFeeHigh = uiState.isFeeHigh)
+                SendError(uiState.error)
+                if (uiState.isSentNotRecorded) {
+                    // Sent already: the only step left is recording it, not sending or dropping it.
+                    Text(stringResource(R.string.send_sent_not_recorded), style = MaterialTheme.typography.bodyMedium)
                     Button(
-                        onClick = { onAction(SendAction.OnShowQr) },
+                        onClick = { onAction(SendAction.OnRefresh) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("button_send_show_qr"),
+                            .testTag("button_send_record_again"),
                         shape = RoundedCornerShape(12.dp),
-                    ) { Text(stringResource(R.string.send_show_qr)) }
-                    OutlinedButton(
-                        onClick = onScanSigned,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("button_send_scan_signed"),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text(stringResource(R.string.send_scan_signed)) }
+                    ) { Text(stringResource(R.string.send_wallet_refresh)) }
+                    return@Column
+                }
+                val hold = uiState.hold
+                if (hold != null) {
+                    // Not shown to the signer while held: the card says why, and Start over clears it.
+                    Text(stringResource(holdText(hold)), style = MaterialTheme.typography.bodyMedium)
+                    if (hold == PendingSend.Hold.UNCHECKED) {
+                        Button(
+                            onClick = { onAction(SendAction.OnRefresh) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("button_send_check_again"),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text(stringResource(R.string.send_wallet_refresh)) }
+                    }
                     TextButton(
                         onClick = { onAction(SendAction.OnStartOver) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("button_send_start_over"),
-                    ) {
-                        Text(stringResource(R.string.send_start_over))
-                    }
+                    ) { Text(stringResource(R.string.send_start_over)) }
+                    return@Column
+                }
+                Button(
+                    onClick = { onAction(SendAction.OnShowQr) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("button_send_show_qr"),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text(stringResource(R.string.send_show_qr)) }
+                OutlinedButton(
+                    onClick = onScanSigned,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("button_send_scan_signed"),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text(stringResource(R.string.send_scan_signed)) }
+                TextButton(
+                    onClick = { onAction(SendAction.OnStartOver) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("button_send_start_over"),
+                ) {
+                    Text(stringResource(R.string.send_start_over))
                 }
             }
         }
@@ -144,26 +179,37 @@ internal fun SendCard(
     }
 }
 
+private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
+    PendingSend.Hold.MISMATCH -> R.string.send_hold_mismatch
+    PendingSend.Hold.UNCHECKED -> R.string.send_hold_unchecked
+    PendingSend.Hold.RECEIPT_UNREADABLE -> R.string.send_hold_receipt
+}
+
 @Composable
 private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
     val text = when (val wallet = uiState.wallet) {
         SendWallet.Loading -> stringResource(R.string.send_wallet_loading)
         SendWallet.NoWallet -> stringResource(R.string.send_wallet_none)
         SendWallet.NoneSaved -> stringResource(R.string.send_wallet_none_saved)
+        SendWallet.SavedUnreadable -> stringResource(R.string.send_wallet_saved_unreadable)
         is SendWallet.Unusable -> when (wallet.reason) {
             SendWallet.Reason.NOT_SINGLE_KEY -> stringResource(R.string.send_wallet_not_single_key)
             SendWallet.Reason.NO_CHANGE_PATH -> stringResource(R.string.send_wallet_no_change_path)
             SendWallet.Reason.OTHER_NETWORK -> stringResource(R.string.send_wallet_other_network)
+            SendWallet.Reason.NODE_OTHER_NETWORK -> stringResource(R.string.send_wallet_node_other_network)
         }
         is SendWallet.Ready -> wallet.summary?.let { s ->
             if (s.tipHeight == 0L) return@let stringResource(R.string.send_wallet_never_read)
-            pluralStringResource(
+            val ready = pluralStringResource(
                 R.plurals.send_wallet_ready,
                 s.coinCount,
                 sats(s.confirmedSats + s.pendingSats),
                 s.coinCount,
                 s.tipHeight,
             )
+            val awaiting = if (s.awaitingSats > 0) " " + stringResource(R.string.send_wallet_awaiting, sats(s.awaitingSats)) else ""
+            val young = if (s.youngSats > 0) " " + stringResource(R.string.send_wallet_young, sats(s.youngSats)) else ""
+            ready + awaiting + young
         } ?: stringResource(R.string.send_wallet_unreadable)
         is SendWallet.Picked -> stringResource(R.string.send_wallet_loading)
     }
@@ -181,7 +227,7 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(stringResource(R.string.send_wallet_syncing), style = MaterialTheme.typography.bodySmall)
         }
-    } else if (wallet is SendWallet.Ready) {
+    } else if (wallet is SendWallet.Ready || wallet == SendWallet.SavedUnreadable) {
         if (uiState.syncNote.isNotEmpty()) {
             Text(
                 uiState.syncNote,
@@ -238,14 +284,7 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
             .fillMaxWidth()
             .testTag("input_send_fee_rate"),
     )
-    if (uiState.error.isNotEmpty()) {
-        Text(
-            uiState.error,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.testTag("text_send_error"),
-        )
-    }
+    SendError(uiState.error)
     Button(
         onClick = { onAction(SendAction.OnBuild) },
         enabled = !uiState.isBuilding,
@@ -254,6 +293,18 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
             .testTag("button_send_build"),
         shape = RoundedCornerShape(12.dp),
     ) { Text(stringResource(R.string.send_build)) }
+}
+
+@Composable
+private fun SendError(error: String) {
+    if (error.isNotEmpty()) {
+        Text(
+            error,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("text_send_error"),
+        )
+    }
 }
 
 @Composable
@@ -272,7 +323,7 @@ private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
     }
     HorizontalDivider()
     Text(
-        stringResource(R.string.send_fee, sats(built.feeSats), built.feeRateSatPerVb),
+        stringResource(R.string.send_fee, sats(built.feeSats), "%.1f".format(built.feeRateSatPerVb)),
         style = MaterialTheme.typography.bodyMedium,
     )
     Text(

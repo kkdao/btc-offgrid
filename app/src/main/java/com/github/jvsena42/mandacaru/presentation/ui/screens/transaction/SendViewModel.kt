@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.data.wallet.BuiltMatch
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
+import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
@@ -15,6 +17,7 @@ import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
 import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
 import com.github.jvsena42.mandacaru.data.wallet.WalletSummary
 import com.github.jvsena42.mandacaru.data.wallet.bdkNetworkNamed
+import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.WalletDescriptorStatus
 import com.github.jvsena42.mandacaru.domain.wallet.parsePaymentText
 import kotlinx.coroutines.Job
@@ -24,8 +27,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import org.bitcoindevkit.Address
 import org.bitcoindevkit.Network
+import org.bitcoindevkit.Psbt
 
 /**
  * Builds a transaction with no internet, from the coins the wallet saved while the phone's node
@@ -34,13 +42,15 @@ import org.bitcoindevkit.Network
 class SendViewModel(
     private val descriptors: StateFlow<WalletDescriptorStatus>,
     private val preferences: PreferencesDataSource,
-    /** The phone's own node's Electrum server, for example tcp://127.0.0.1:60601. */
-    private val electrumUrl: suspend () -> String,
-    private val isNodeRunning: () -> Boolean,
+    /** The node running on this phone, with its network and Electrum server; null when none runs. */
+    private val runningNode: () -> RunningNode?,
     /** This run started with no node (Sender only), so the node never answers. */
     private val isSenderOnly: suspend () -> Boolean,
     private val store: OfflineWalletStore,
     private val pending: PendingSend,
+    private val nowSeconds: () -> Long = { System.currentTimeMillis() / MILLIS_PER_SECOND },
+    /** How long the card waits for the node to count as running; with no end on a phone. */
+    private val nodeWaitLimit: Duration = Duration.INFINITE,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -48,10 +58,23 @@ class SendViewModel(
 
     private var spendable: SpendableDescriptor? = null
     private var loadJob: Job? = null
+    private var nodeWait: Job? = null
 
     init {
         viewModelScope.launch {
             descriptors.map { it.isKnown to it.descriptors }.distinctUntilChanged().collect { load() }
+        }
+        viewModelScope.launch {
+            pending.draft.collect { draft ->
+                _uiState.update {
+                    it.copy(
+                        isSentNotRecorded = draft?.sentHex != null,
+                        hold = draft?.hold,
+                        // The signer's QR only for a draft still to be signed.
+                        isQrVisible = it.isQrVisible && draft?.hold == null && draft?.sentHex == null,
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             // Cleared once the transaction is sent: the card starts over and shows the coins left.
@@ -71,28 +94,46 @@ class SendViewModel(
                 if (action.text.trim().startsWith("bitcoin:", ignoreCase = true)) {
                     onAction(SendAction.OnPaymentScanned(action.text))
                 } else {
-                    _uiState.update { it.copy(address = action.text, error = "") }
+                    _uiState.update {
+                        if (isAnotherPayee(it.address, action.text)) {
+                            it.copy(address = action.text, amount = "", isSendAll = false, error = "")
+                        } else {
+                            it.copy(address = action.text, error = "")
+                        }
+                    }
                 }
             is SendAction.OnPaymentScanned -> {
+                // A new payee starts with no amount: nothing typed for the last one carries over.
                 val payment = parsePaymentText(action.text)
                 _uiState.update {
                     it.copy(
                         address = payment.address,
-                        amount = payment.amountSats?.toString() ?: it.amount,
-                        isSendAll = if (payment.amountSats != null) false else it.isSendAll,
-                        error = "",
+                        amount = payment.amountSats?.toString().orEmpty(),
+                        isSendAll = false,
+                        error = payment.problem.orEmpty(),
                     )
                 }
             }
-            is SendAction.OnAmountChanged -> _uiState.update { it.copy(amount = action.text.filter(Char::isDigit), error = "") }
+            // Kept as typed: a build refuses what isn't a whole number, rather than guessing.
+            is SendAction.OnAmountChanged -> _uiState.update { it.copy(amount = action.text, error = "") }
             is SendAction.OnSendAllChanged -> _uiState.update { it.copy(isSendAll = action.on, error = "") }
-            is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text.filter(Char::isDigit), error = "") }
+            is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text, error = "") }
             SendAction.OnBuild -> build()
-            SendAction.OnShowQr -> _uiState.update { it.copy(isQrVisible = it.built != null) }
+            SendAction.OnShowQr -> _uiState.update {
+                it.copy(isQrVisible = it.built != null && it.hold == null && !it.isSentNotRecorded)
+            }
             SendAction.OnDismissQr -> _uiState.update { it.copy(isQrVisible = false) }
             SendAction.OnStartOver -> {
-                pending.clear()
-                _uiState.update { it.copy(built = null, isQrVisible = false, error = "") }
+                // A draft that can't be removed stays, with its buttons, rather than coming back later.
+                val isSending = pending.isSending()
+                val cleared = !isSending && pending.clear()
+                _uiState.update {
+                    when {
+                        cleared -> it.copy(built = null, isQrVisible = false, error = "")
+                        isSending -> it.copy(error = SENDING)
+                        else -> it.copy(error = NOT_CLEARED)
+                    }
+                }
             }
         }
     }
@@ -105,10 +146,19 @@ class SendViewModel(
                 runSuspendCatching { preferences.getString(PreferenceKeys.CURRENT_NETWORK, BITCOIN) }.getOrDefault(""),
             )
             val senderOnly = runSuspendCatching { isSenderOnly() }.getOrDefault(false)
+            retryRecording()
+            checkRestoredDraft()
+            // The node lists the descriptors of the network it runs, which may not be the one picked.
+            val node = if (senderOnly) null else runningNode()
+            if (!senderOnly && node == null) waitForNode()
             val wallet = when {
                 network == null -> SendWallet.Unusable(SendWallet.Reason.OTHER_NETWORK)
-                senderOnly -> savedDescriptor(network)?.let { pick(listOf(SpendableDescriptor.check(it, network))) }
-                    ?: SendWallet.NoneSaved
+                senderOnly -> when (val saved = savedLines()) {
+                    null -> SendWallet.SavedUnreadable
+                    else -> descriptorFor(saved, network)?.let { pick(listOf(SpendableDescriptor.check(it, network))) }
+                        ?: SendWallet.NoneSaved
+                }
+                node != null && node.network != network.name -> SendWallet.Unusable(SendWallet.Reason.NODE_OTHER_NETWORK)
                 !status.isKnown -> SendWallet.Loading
                 status.descriptors.isEmpty() -> SendWallet.NoWallet
                 else -> pick(status.descriptors.map { SpendableDescriptor.check(it, network) })
@@ -117,50 +167,140 @@ class SendViewModel(
             val picked = spendable
             if (picked == null) {
                 _uiState.update { it.copy(wallet = wallet, isSyncing = false, syncNote = "") }
-                return@launch
-            }
-            if (!senderOnly) saveDescriptor(picked)
-            val saved = store.summary(picked).getOrNull()
-            val nodeUp = !senderOnly && isNodeRunning()
-            _uiState.update {
-                it.copy(
-                    wallet = SendWallet.Ready(saved, picked.hasKeyOrigin),
-                    isSyncing = nodeUp,
-                    syncNote = if (nodeUp) "" else NOTE_NODE_OFF,
-                )
-            }
-            if (!nodeUp) return@launch
-            val url = runSuspendCatching { electrumUrl() }.getOrNull()
-            val synced = url?.let { store.sync(picked, it) }
-            val fresh = synced?.getOrNull()
-            _uiState.update {
-                it.copy(
-                    wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin),
-                    isSyncing = false,
-                    syncNote = if (fresh != null) "" else NOTE_SYNC_FAILED + (synced?.exceptionOrNull()?.message?.let { m -> " ($m)" } ?: ""),
-                )
+            } else {
+                readCoins(picked, node)
             }
         }
     }
 
-    private suspend fun savedLines(): List<String> =
-        runSuspendCatching { preferences.getString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, "") }
-            .getOrDefault("")
-            .lines()
-            .filter { it.isNotBlank() }
-
-    private suspend fun savedDescriptor(network: Network): String? =
-        savedLines().firstOrNull { it.substringBefore(' ') == network.name }?.substringAfter(' ')
-
-    // Remembered for Sender only runs, which have no node to list the wallet's descriptors.
-    private suspend fun saveDescriptor(picked: SpendableDescriptor) {
-        val line = picked.network.name + " " + picked.text
-        val lines = savedLines()
-        if (line in lines) return
-        val kept = lines.filter { it.substringBefore(' ') != picked.network.name }
-        runSuspendCatching {
-            preferences.setString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, (kept + line).joinToString("\n"))
+    /**
+     * The node may answer for its descriptors before it counts as running: once it does, the
+     * card reads again, so it syncs and remembers the wallet with no tap. It waits as long as
+     * the card is there ([nodeWaitLimit]), however long the node takes to start.
+     */
+    private fun waitForNode() {
+        if (nodeWait?.isActive == true) return
+        nodeWait = viewModelScope.launch {
+            var waited = Duration.ZERO
+            while (runningNode() == null) {
+                if (waited >= nodeWaitLimit) return@launch
+                delay(NODE_WAIT)
+                waited += NODE_WAIT
+            }
+            load()
         }
+    }
+
+    /**
+     * Records a sent transaction whose coins couldn't be marked spent when it went, kept with
+     * its draft; the draft is cleared once that works.
+     */
+    private suspend fun retryRecording() {
+        val draft = pending.current() ?: return
+        val sentHex = draft.sentHex ?: return
+        val problem = when {
+            BuiltMatch.differences(sentHex, draft.built, draft.wallet).isNotEmpty() -> RECORD_NOT_THIS_ONE
+            store.applySent(draft.wallet, sentHex, nowSeconds()).isFailure -> RECORD_FAILED
+            // Already gone: the send that went recorded it and cleared it first.
+            !pending.clear(draft) && pending.current()?.id == draft.id -> NOT_CLEARED
+            else -> return
+        }
+        _uiState.update { it.copy(error = problem) }
+    }
+
+    /**
+     * A pending draft is described again from its PSBT with its own wallet open, when the card
+     * loads and again after each read of the coins: it must spend only that wallet's unspent
+     * coins, as the PSBT states them, none a new build would leave out for now, and show the
+     * same outputs, change included. The fee rate is worked out again and shown. One that
+     * doesn't agree is removed, as what it shows can't be trusted, or held from sending if it
+     * can't be; one that can't be checked is held until a check passes. A sent one is checked
+     * by [retryRecording] instead: its coins are spent. Each outcome applies only if the draft
+     * is still pending and unsent: a send while the check ran wins.
+     */
+    private suspend fun checkRestoredDraft() {
+        val draft = pending.current()?.takeIf { it.sentHex == null && it.hold != PendingSend.Hold.RECEIPT_UNREADABLE }
+            ?: return
+        val described = store.withWallet(draft.wallet) { wallet, _ ->
+            Psbt(draft.built.psbtBase64).use { psbt ->
+                val usable = OfflineSend.spendsOnlyOwnCoins(psbt, wallet) && !OfflineSend.spendsHeldCoin(psbt, wallet)
+                if (usable) OfflineSend.describe(psbt, wallet, draft.wallet.network) else null
+            }
+        }
+        val again = described.getOrNull()
+        when {
+            described.isFailure -> pending.hold(draft, PendingSend.Hold.UNCHECKED)
+            again != null && again == draft.built.copy(feeRateSatPerVb = again.feeRateSatPerVb) -> {
+                if (pending.hold(draft, null)) showFeeRate(draft, again)
+            }
+            pending.clearUnsent(draft) -> _uiState.update { it.copy(built = null, isQrVisible = false, error = DRAFT_MISMATCH) }
+            else -> pending.hold(draft, PendingSend.Hold.MISMATCH)
+        }
+    }
+
+    // The same draft, its fee rate worked out by this version: shown under the same id, saved
+    // if it can be (the old rate in the saved copy is worked out again on the next load).
+    private fun showFeeRate(draft: PendingSend.Draft, again: BuiltSend) {
+        if (again.feeRateSatPerVb == draft.built.feeRateSatPerVb) return
+        pending.replaceBuilt(draft, again)
+        _uiState.update { if (it.built == draft.built) it.copy(built = again) else it }
+    }
+
+    /**
+     * Shows the coins [picked] saved, then reads them again from [node], the node running on
+     * this phone, if it runs on the wallet's network.
+     */
+    private suspend fun readCoins(picked: SpendableDescriptor, node: RunningNode?) {
+        // Only a node on the wallet's own network is asked, at the address it was started with,
+        // and only its listing is remembered for Sender only runs.
+        val nodeUp = node != null && node.network == picked.network.name && node.electrumAddress.isNotEmpty()
+        val notSaved = if (nodeUp && !saveDescriptor(picked)) " $NOTE_NOT_SAVED" else ""
+        val saved = store.summary(picked).getOrNull()
+        val offNote = if (node == null) NOTE_NODE_OFF else NOTE_NODE_OTHER_NETWORK
+        _uiState.update {
+            it.copy(
+                wallet = SendWallet.Ready(saved, picked.hasKeyOrigin),
+                isSyncing = nodeUp,
+                syncNote = (if (nodeUp) "" else offNote) + notSaved,
+            )
+        }
+        if (node == null || !nodeUp) return
+        val synced = store.sync(picked, "tcp://${node.electrumAddress}")
+        val fresh = synced.getOrNull()
+        val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
+        _uiState.update {
+            it.copy(
+                wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin),
+                isSyncing = false,
+                syncNote = (if (fresh != null) "" else NOTE_SYNC_FAILED + failed) + notSaved,
+            )
+        }
+        // The read may show a coin of the draft spent by now, or still waiting for a block.
+        if (fresh != null) checkRestoredDraft()
+    }
+
+    /** The saved "NETWORK descriptor" lines; null when they can't be read, which is not "none". */
+    private suspend fun savedLines(): List<String>? =
+        runSuspendCatching { preferences.getString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, "") }
+            .getOrNull()
+            ?.lines()
+            ?.filter { it.isNotBlank() }
+
+    private fun descriptorFor(lines: List<String>, network: Network): String? =
+        lines.firstOrNull { it.substringBefore(' ') == network.name }?.substringAfter(' ')
+
+    /**
+     * Remembers [picked] for Sender only runs, which have no node to list the wallet's
+     * descriptors; false when it couldn't. Lines that couldn't be read are never written over.
+     */
+    private suspend fun saveDescriptor(picked: SpendableDescriptor): Boolean {
+        val line = picked.network.name + " " + picked.text
+        val lines = savedLines() ?: return false
+        if (line in lines) return true
+        val kept = lines.filter { it.substringBefore(' ') != picked.network.name }
+        return runSuspendCatching {
+            preferences.setString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, (kept + line).joinToString("\n"))
+        }.isSuccess
     }
 
     // The first wallet the app can spend from; if there is none, why the first one can't.
@@ -180,12 +320,12 @@ class SendViewModel(
         val state = _uiState.value
         val picked = spendable ?: return
         if (state.isBuilding) return
-        val amount = if (state.isSendAll) null else state.amount.toLongOrNull()
-        val feeRate = state.feeRate.toLongOrNull()
+        val amount = if (state.isSendAll) null else wholeNumber(state.amount)
+        val feeRate = wholeNumber(state.feeRate)
         val problem = when {
             state.address.isBlank() -> "Type, paste or scan the address to pay."
-            !state.isSendAll && amount == null -> "Type the amount in sats, or pick send all."
-            feeRate == null -> "Type the fee rate in sat/vB."
+            !state.isSendAll && amount == null -> "Type the amount as a whole number of sats, or pick send all."
+            feeRate == null -> "Type the fee rate as a whole number of sat/vB."
             else -> null
         }
         if (problem != null || feeRate == null) {
@@ -196,8 +336,12 @@ class SendViewModel(
         viewModelScope.launch {
             store.build(picked, SendRequest(state.address, amount, feeRate))
                 .onSuccess { built ->
+                    // Not kept means not checked after a restart, so it isn't offered to the signer.
                     pending.set(built, picked)
-                    _uiState.update { it.copy(isBuilding = false, built = built) }
+                        .onSuccess { _uiState.update { it.copy(isBuilding = false, built = built) } }
+                        .onFailure { e ->
+                            _uiState.update { it.copy(isBuilding = false, error = "$NOT_KEPT (${e.message})") }
+                        }
                 }
                 .onFailure { e ->
                     val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
@@ -210,8 +354,49 @@ class SendViewModel(
         }
     }
 
+    /**
+     * Another payee: the field cleared, pasted over, or a whole address edited. Its amount and
+     * send all start empty, whatever the two share. The same text again, spaces aside, or an
+     * address that pays the same script (an address in capitals), is the same payee.
+     */
+    private fun isAnotherPayee(old: String, text: String): Boolean {
+        val oldScript = scriptOf(old)
+        val isSame = text.trim() == old.trim() || (oldScript != null && oldScript.contentEquals(scriptOf(text)))
+        return !isSame && (text.isEmpty() || isAddress(old) || (!text.startsWith(old) && !old.startsWith(text)))
+    }
+
+    // The output script [text] pays, on the first network it reads as an address on; null if none.
+    private fun scriptOf(text: String): ByteArray? = Network.entries.firstNotNullOfOrNull { n ->
+        runCatching { Address(text.trim(), n).use { it.scriptPubkey().toBytes() } }.getOrNull()
+    }
+
+    private fun isAddress(text: String): Boolean =
+        text.isNotBlank() && Network.entries.any { n -> runCatching { Address(text.trim(), n).close() }.isSuccess }
+
+    // Digits only, as typed: "1.5" or "-1000" is not read as 15 or 1000.
+    private fun wholeNumber(text: String): Long? = text.trim().takeIf { WHOLE.matches(it) }?.toLongOrNull()
+
     private companion object {
+        val WHOLE = Regex("[0-9]{1,15}")
         const val BITCOIN = "BITCOIN"
+        const val NOTE_NODE_OTHER_NETWORK =
+            "This phone's node runs on another network than the one picked in Settings, so these are the" +
+                " coins the wallet saved before. Restart the node to read them again."
+        const val NOTE_NOT_SAVED =
+            "Couldn't save this wallet for Sender only runs; it will be saved the next time this works."
+        const val NOT_KEPT =
+            "Couldn't save the built transaction on this phone, so it isn't shown for signing. Try again"
+        const val MILLIS_PER_SECOND = 1000L
+        val NODE_WAIT = 5.seconds
+        const val RECORD_NOT_THIS_ONE =
+            "The saved sent transaction isn't the one built here, so it wasn't recorded. Read the coins again while online."
+        const val RECORD_FAILED =
+            "The wallet on this phone still couldn't mark the sent transaction's coins spent. Tap Read the coins again to try again."
+        const val DRAFT_MISMATCH =
+            "The saved built transaction didn't match this wallet, so it was removed. Build it again."
+        const val SENDING = "It is being sent now. Start over once that send has ended."
+        const val NOT_CLEARED =
+            "Couldn't remove the saved copy of the built transaction; it may come back after a restart."
         const val NOTE_NODE_OFF =
             "This phone's node isn't running, so these are the coins the wallet saved before."
         const val NOTE_SYNC_FAILED =
@@ -231,13 +416,17 @@ data class SendUiState(
     val isBuilding: Boolean = false,
     val error: String = "",
     val built: BuiltSend? = null,
+    /** [built] was sent, but the wallet hasn't marked its coins spent yet: no new send of it. */
+    val isSentNotRecorded: Boolean = false,
+    /** Why [built] can't be shown to the signer or sent now, or null. */
+    val hold: PendingSend.Hold? = null,
     val isQrVisible: Boolean = false,
 ) {
     /**
      * Whether the card is worth showing. With no wallet it shows only where the app asks for one
      * ([needsDescriptor]): an exit phone never has a wallet and needs no card.
      */
-    fun isShown(needsDescriptor: Boolean): Boolean = wallet != SendWallet.NoWallet || needsDescriptor
+    fun isShown(needsDescriptor: Boolean): Boolean = built != null || wallet != SendWallet.NoWallet || needsDescriptor
 
     /**
      * The fee is more than a tenth of what goes to the recipient, or the rate is above
@@ -264,6 +453,9 @@ sealed interface SendWallet {
     /** No node runs (Sender only) and no wallet was saved while one did. */
     data object NoneSaved : SendWallet
 
+    /** No node runs (Sender only) and the saved wallets couldn't be read; not the same as none. */
+    data object SavedUnreadable : SendWallet
+
     data class Unusable(val reason: Reason) : SendWallet
 
     /** [summary] is null when the saved file could not be read. */
@@ -272,7 +464,7 @@ sealed interface SendWallet {
     /** Picked, not yet read; never shown. */
     data class Picked(val descriptor: SpendableDescriptor) : SendWallet
 
-    enum class Reason { NOT_SINGLE_KEY, NO_CHANGE_PATH, OTHER_NETWORK }
+    enum class Reason { NOT_SINGLE_KEY, NO_CHANGE_PATH, OTHER_NETWORK, NODE_OTHER_NETWORK }
 }
 
 sealed interface SendAction {
