@@ -1,0 +1,364 @@
+package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Wallet
+import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
+import com.github.jvsena42.mandacaru.data.wallet.OutputKind
+import com.github.jvsena42.mandacaru.domain.wallet.PsbtQr
+import com.github.jvsena42.mandacaru.presentation.ui.components.QrCameraPreview
+import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.utils.RequestCameraPermission
+import com.github.jvsena42.mandacaru.presentation.utils.encodeQr
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.time.Duration.Companion.milliseconds
+
+/** Build a transaction from the saved coins, show it, then show it to the signer as a QR. */
+@Composable
+internal fun SendCard(
+    uiState: SendUiState,
+    onAction: (SendAction) -> Unit,
+    onScanSigned: () -> Unit,
+) {
+    var isPayeeScannerVisible by remember { mutableStateOf(false) }
+    TerminalCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    Icons.Outlined.Wallet,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    stringResource(R.string.send_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
+            val wallet = uiState.wallet
+            if (wallet is SendWallet.Ready) {
+                val built = uiState.built
+                if (built == null) {
+                    SendForm(uiState, onAction, onScanPayee = { isPayeeScannerVisible = true })
+                } else {
+                    BuiltSummary(built, isFeeHigh = uiState.isFeeHigh)
+                    Button(
+                        onClick = { onAction(SendAction.OnShowQr) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text(stringResource(R.string.send_show_qr)) }
+                    OutlinedButton(
+                        onClick = onScanSigned,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text(stringResource(R.string.send_scan_signed)) }
+                    TextButton(onClick = { onAction(SendAction.OnStartOver) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.send_start_over))
+                    }
+                }
+            }
+        }
+    }
+    if (isPayeeScannerVisible) {
+        PayeeScanSheet(
+            onScanned = {
+                isPayeeScannerVisible = false
+                onAction(SendAction.OnPaymentScanned(it))
+            },
+            onDismiss = { isPayeeScannerVisible = false },
+        )
+    }
+    val built = uiState.built
+    if (uiState.isQrVisible && built != null) {
+        PsbtQrSheet(psbtBase64 = built.psbtBase64, onDismiss = { onAction(SendAction.OnDismissQr) })
+    }
+}
+
+@Composable
+private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
+    val text = when (val wallet = uiState.wallet) {
+        SendWallet.Loading -> stringResource(R.string.send_wallet_loading)
+        SendWallet.NoWallet -> stringResource(R.string.send_wallet_none)
+        SendWallet.NoneSaved -> stringResource(R.string.send_wallet_none_saved)
+        is SendWallet.Unusable -> when (wallet.reason) {
+            SendWallet.Reason.NOT_SINGLE_KEY -> stringResource(R.string.send_wallet_not_single_key)
+            SendWallet.Reason.NO_CHANGE_PATH -> stringResource(R.string.send_wallet_no_change_path)
+            SendWallet.Reason.OTHER_NETWORK -> stringResource(R.string.send_wallet_other_network)
+        }
+        is SendWallet.Ready -> wallet.summary?.let { s ->
+            if (s.tipHeight == 0L) return@let stringResource(R.string.send_wallet_never_read)
+            pluralStringResource(
+                R.plurals.send_wallet_ready,
+                s.coinCount,
+                sats(s.confirmedSats + s.pendingSats),
+                s.coinCount,
+                s.tipHeight,
+            )
+        } ?: stringResource(R.string.send_wallet_unreadable)
+        is SendWallet.Picked -> stringResource(R.string.send_wallet_loading)
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium)
+    val wallet = uiState.wallet
+    if (wallet is SendWallet.Ready && !wallet.hasKeyOrigin) {
+        Text(
+            stringResource(R.string.send_wallet_no_origin),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    if (uiState.isSyncing) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(stringResource(R.string.send_wallet_syncing), style = MaterialTheme.typography.bodySmall)
+        }
+    } else if (wallet is SendWallet.Ready) {
+        if (uiState.syncNote.isNotEmpty()) {
+            Text(
+                uiState.syncNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = onRefresh) { Text(stringResource(R.string.send_wallet_refresh)) }
+    }
+}
+
+@Composable
+private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onScanPayee: () -> Unit) {
+    OutlinedTextField(
+        value = uiState.address,
+        onValueChange = { onAction(SendAction.OnAddressChanged(it)) },
+        label = { Text(stringResource(R.string.send_address)) },
+        trailingIcon = {
+            IconButton(onClick = onScanPayee) {
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = stringResource(R.string.send_scan_address))
+            }
+        },
+        maxLines = 3,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = if (uiState.isSendAll) "" else uiState.amount,
+        onValueChange = { onAction(SendAction.OnAmountChanged(it)) },
+        enabled = !uiState.isSendAll,
+        label = { Text(stringResource(R.string.send_amount)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = uiState.isSendAll, onCheckedChange = { onAction(SendAction.OnSendAllChanged(it)) })
+        Text(stringResource(R.string.send_all), style = MaterialTheme.typography.bodyMedium)
+    }
+    OutlinedTextField(
+        value = uiState.feeRate,
+        onValueChange = { onAction(SendAction.OnFeeRateChanged(it)) },
+        label = { Text(stringResource(R.string.send_fee_rate)) },
+        supportingText = { Text(stringResource(R.string.send_fee_rate_hint)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (uiState.error.isNotEmpty()) {
+        Text(uiState.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+    Button(
+        onClick = { onAction(SendAction.OnBuild) },
+        enabled = !uiState.isBuilding,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+    ) { Text(stringResource(R.string.send_build)) }
+}
+
+@Composable
+private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
+    Text(stringResource(R.string.send_built_check), style = MaterialTheme.typography.bodyMedium)
+    built.outputs.forEach { out ->
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val label = when (out.kind) {
+                OutputKind.RECIPIENT -> stringResource(R.string.send_out_recipient, sats(out.sats))
+                OutputKind.CHANGE -> stringResource(R.string.send_out_change, sats(out.sats))
+                OutputKind.OWN_RECEIVE -> stringResource(R.string.send_out_own, sats(out.sats))
+            }
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(out.address, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+        }
+    }
+    HorizontalDivider()
+    Text(
+        stringResource(R.string.send_fee, sats(built.feeSats), built.feeRateSatPerVb),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Text(
+        pluralStringResource(R.plurals.send_spent, built.inputs.size, sats(built.inputs.sumOf { it.sats }), built.inputs.size),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (isFeeHigh) {
+        Text(
+            stringResource(R.string.send_fee_high),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+    }
+    Text(
+        stringResource(R.string.send_signer_check),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PsbtQrSheet(psbtBase64: String, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val qr = remember(psbtBase64) { PsbtQr(psbtBase64) }
+    var part by remember(psbtBase64) { mutableStateOf(qr.nextPart()) }
+    LaunchedEffect(qr) {
+        while (!qr.isSinglePart) {
+            delay(FRAME_TIME)
+            part = qr.nextPart()
+        }
+    }
+    val image = remember(part) { encodeQr(part, size = QR_SIZE_PX) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.send_qr_title), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.send_qr_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+            if (image != null) {
+                Box(
+                    modifier = Modifier
+                        .size(QR_DISPLAY_DP.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(bitmap = image, contentDescription = null, modifier = Modifier.size((QR_DISPLAY_DP - 16).dp))
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PayeeScanSheet(onScanned: (String) -> Unit, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var hasCamera by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val currentOnScanned by rememberUpdatedState(onScanned)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.send_scan_address), style = MaterialTheme.typography.titleLarge)
+            RequestCameraPermission(onPermissionChange = { hasCamera = it })
+            if (hasCamera) {
+                Box(modifier = Modifier.size(QR_DISPLAY_DP.dp)) {
+                    QrCameraPreview(
+                        enabled = !done,
+                        onPayloadScanned = {
+                            if (!done) {
+                                done = true
+                                currentOnScanned(it)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp)),
+                    )
+                }
+            }
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    }
+}
+
+private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
+
+private val FRAME_TIME = 250.milliseconds
+private const val QR_SIZE_PX = 768
+private const val QR_DISPLAY_DP = 280

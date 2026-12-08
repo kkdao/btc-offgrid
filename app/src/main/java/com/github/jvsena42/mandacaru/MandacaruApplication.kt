@@ -26,6 +26,8 @@ import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.tor.Socks5TorProxyProbe
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
 import com.github.jvsena42.mandacaru.data.update.AppUpdateRepositoryImpl
+import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
+import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.data.wallet.WalletDescriptorRepositoryImpl
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.geoip.PeerCountryLookup
@@ -43,11 +45,15 @@ import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.DescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.settings.ELECTRUM_HOST
+import com.github.jvsena42.mandacaru.domain.settings.electrumPortFor
+import com.github.jvsena42.mandacaru.domain.settings.getSelectedNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.BlockchainViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.DeveloperLogsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.NodeViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.RadioViewModel
+import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.SendViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.TransactionViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.SettingsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsViewModel
@@ -66,6 +72,7 @@ import org.koin.dsl.module
 import java.io.File
 
 private const val GEOIP_DATABASE_FILE = "dbip-country.mmdb"
+private const val OFFLINE_WALLETS_DIR = "offline-wallets"
 
 val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "floresta",
@@ -144,6 +151,19 @@ val presentationModule = module {
             radioLog = get(),
         )
     }
+    viewModel {
+        val preferences = get<PreferencesDataSource>()
+        val offgrid = get<OffgridSettings>()
+        SendViewModel(
+            descriptors = get<WalletDescriptorRepository>().status,
+            preferences = preferences,
+            electrumUrl = { "tcp://$ELECTRUM_HOST:${preferences.electrumPortFor(preferences.getSelectedNetwork())}" },
+            isNodeRunning = get<FlorestaDaemon>()::isRunning,
+            isSenderOnly = offgrid::isSenderOnly,
+            store = get(),
+            pending = get(),
+        )
+    }
     viewModel { BlockchainViewModel(florestaRpc = get()) }
     viewModel { RadioViewModel(link = get(), settings = get(), log = get(), sends = get()) }
 }
@@ -198,6 +218,8 @@ val dataModule = module {
     single<TransactionDecoder> { BdkTransactionDecoder() }
     single { RadioLog() }
     single { ExitSends() }
+    single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR)) }
+    single { PendingSend() }
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
     single {

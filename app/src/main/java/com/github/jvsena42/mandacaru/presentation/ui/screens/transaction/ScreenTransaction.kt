@@ -95,11 +95,15 @@ fun ScreenTransaction(
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
     viewModel: TransactionViewModel = koinViewModel(),
+    sendViewModel: SendViewModel = koinViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val sendState by sendViewModel.uiState.collectAsState()
     ScreenTransactionContent(
         uiState = uiState,
         onAction = viewModel::onAction,
+        sendState = sendState,
+        onSendAction = sendViewModel::onAction,
         bottomContentPadding = bottomContentPadding,
         needsDescriptor = needsDescriptor,
         onAddDescriptor = onAddDescriptor,
@@ -112,6 +116,8 @@ fun ScreenTransactionContent(
     uiState: TransactionUiState,
     onAction: (TransactionAction) -> Unit,
     modifier: Modifier = Modifier,
+    sendState: SendUiState = SendUiState(),
+    onSendAction: (SendAction) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
@@ -182,6 +188,8 @@ fun ScreenTransactionContent(
                 TransactionTabletDashboard(
                     uiState = uiState,
                     onAction = onAction,
+                    sendState = sendState,
+                    onSendAction = onSendAction,
                     focusManager = focusManager,
                     needsDescriptor = needsDescriptor,
                     onAddDescriptor = onAddDescriptor,
@@ -242,6 +250,15 @@ fun ScreenTransactionContent(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
+
+                    if (sendState.isShown(needsDescriptor)) {
+                        SendCard(
+                            uiState = sendState,
+                            onAction = onSendAction,
+                            onScanSigned = { onAction(TransactionAction.OnClickScan) },
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
 
                     BroadcastTransactionCard(
                         uiState = uiState,

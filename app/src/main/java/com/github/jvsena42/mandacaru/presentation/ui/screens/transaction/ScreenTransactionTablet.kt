@@ -29,6 +29,8 @@ internal fun TransactionTabletDashboard(
     onAction: (TransactionAction) -> Unit,
     focusManager: FocusManager,
     modifier: Modifier = Modifier,
+    sendState: SendUiState = SendUiState(),
+    onSendAction: (SendAction) -> Unit = {},
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
 ) {
@@ -104,6 +106,13 @@ internal fun TransactionTabletDashboard(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (sendState.isShown(needsDescriptor)) {
+                    SendCard(
+                        uiState = sendState,
+                        onAction = onSendAction,
+                        onScanSigned = { onAction(TransactionAction.OnClickScan) },
+                    )
+                }
                 BroadcastTransactionCard(
                     uiState = uiState,
                     onAction = onAction,
