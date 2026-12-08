@@ -171,6 +171,9 @@ dependencies {
     testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockito.core)
+    // The same BDK API built for the desktop JVM, so wallet code runs in unit tests.
+    testImplementation(libs.bdk.jvm)
+    testImplementation(libs.jna)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -179,3 +182,10 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 }
+
+// Unit tests run on the desktop JVM: swap the Android builds of BDK and JNA, which carry
+// only Android native libraries, for the desktop builds added above.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") || it.name.endsWith("UnitTestCompileClasspath") }
+    .configureEach {
+        exclude(group = "org.bitcoindevkit", module = "bdk-android")
+    }
