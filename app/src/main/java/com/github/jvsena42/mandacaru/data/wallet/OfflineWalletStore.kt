@@ -44,6 +44,15 @@ class OfflineWalletStore(
             summaryOf(wallet)
         }
 
+    /**
+     * Builds a transaction for the signer from the saved coins; needs no node. A failure is a
+     * [SendRefusal] saying what to change.
+     */
+    suspend fun build(spendable: SpendableDescriptor, request: SendRequest): Result<BuiltSend> =
+        withWallet(spendable) { wallet, persister ->
+            OfflineSend.build(wallet, spendable.network, request).also { wallet.persist(persister) }
+        }
+
     /** What the saved file holds now, without asking the node. */
     suspend fun summary(spendable: SpendableDescriptor): Result<WalletSummary> =
         withWallet(spendable) { wallet, _ -> summaryOf(wallet) }
