@@ -149,6 +149,7 @@ val presentationModule = module {
             radioLink = get(),
             offgridSettings = get(),
             radioLog = get(),
+            pending = get(),
         )
     }
     viewModel {

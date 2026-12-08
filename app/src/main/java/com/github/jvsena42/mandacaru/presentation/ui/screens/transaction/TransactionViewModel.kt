@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.wallet.BuiltMatch
+import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
@@ -36,6 +38,8 @@ class TransactionViewModel(
     private val offgridSettings: OffgridSettings,
     private val radioLog: RadioLog,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** A transaction built on this phone: a signed one must be that one, or nothing is sent. */
+    private val pending: PendingSend = PendingSend(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TransactionUiState())
@@ -184,6 +188,10 @@ class TransactionViewModel(
         viewModelScope.launch(ioDispatcher) {
             transactionDecoder.decode(complete.payload, complete.transport)
                 .onSuccess { decoded ->
+                    notTheBuiltOne(decoded.rawHex)?.let { problem ->
+                        showScanError(problem)
+                        return@launch
+                    }
                     _uiState.update {
                         // What a radio send said belongs to the transaction it was about.
                         it.copy(
@@ -202,6 +210,19 @@ class TransactionViewModel(
                     showScanError(error.message ?: "Couldn't decode the QR code")
                 }
         }
+    }
+
+    /**
+     * Null when nothing was built on this phone, or when [signedRawHex] is the built transaction
+     * with its signatures; otherwise what differs. Every way to a transaction the app sends, the
+     * scan and the pasted one, passes here first.
+     */
+    private fun notTheBuiltOne(signedRawHex: String): String? {
+        val built = pending.built.value ?: return null
+        val differences = BuiltMatch.differences(signedRawHex, built)
+        if (differences.isEmpty()) return null
+        return "This isn't the transaction built on this phone. " + differences.joinToString(" ") +
+            " Nothing was sent. To send another one, tap Start over on the Send card first."
     }
 
     private fun showScanError(reason: String) {
@@ -289,7 +310,14 @@ class TransactionViewModel(
             return
         }
         transactionDecoder.decode(hex.hexToByteArray(), ScanTransport.SINGLE)
-            .onSuccess { broadcastTransaction(it.rawHex, clearInput = true) }
+            .onSuccess { decoded ->
+                val problem = notTheBuiltOne(decoded.rawHex)
+                if (problem != null) {
+                    _uiState.update { it.copy(errorMessage = problem) }
+                } else {
+                    broadcastTransaction(decoded.rawHex, clearInput = true)
+                }
+            }
             .onFailure { error ->
                 _uiState.update {
                     it.copy(errorMessage = error.message ?: "Couldn't read this transaction.")
