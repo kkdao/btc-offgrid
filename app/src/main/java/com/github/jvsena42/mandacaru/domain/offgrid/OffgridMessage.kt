@@ -44,6 +44,26 @@ sealed interface OffgridMessage {
         val network: Int = OffgridNetwork.BITCOIN.code,
     ) : OffgridMessage
 
+    /**
+     * Sender to exit, before anything is signed: "which network does your node run?". Names
+     * no transaction, so its [sessionId] is 0.
+     */
+    class StatusAsk(override val attempt: Int) : OffgridMessage {
+        override val sessionId: Int get() = 0
+    }
+
+    /**
+     * The exit's answer to [StatusAsk]: [network] is the [OffgridNetwork] code of the node
+     * running on the exit phone, or [NO_NODE] when none runs.
+     */
+    class Status(override val attempt: Int, val network: Int) : OffgridMessage {
+        override val sessionId: Int get() = 0
+
+        companion object {
+            const val NO_NODE = 0
+        }
+    }
+
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 
@@ -93,5 +113,8 @@ enum class OffgridNetwork(val code: Int) {
     companion object {
         /** The network of a setting or running node name, or null for one this link does not know. */
         fun fromName(name: String?): OffgridNetwork? = entries.firstOrNull { it.name == name }
+
+        /** The network of a code from the radio, or null for one this link does not know. */
+        fun fromCode(code: Int): OffgridNetwork? = entries.firstOrNull { it.code == code }
     }
 }

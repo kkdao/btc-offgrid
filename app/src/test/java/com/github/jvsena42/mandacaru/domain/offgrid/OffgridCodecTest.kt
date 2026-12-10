@@ -12,6 +12,28 @@ class OffgridCodecTest {
     private val sessionId = 0x1A2B3C4D
 
     @Test
+    fun `a status ask and its answer go and come back whole`() {
+        val ask = OffgridCodec.decode(OffgridCodec.encode(OffgridMessage.StatusAsk(attempt = 513)))
+        val status = OffgridCodec.decode(OffgridCodec.encode(OffgridMessage.Status(attempt = 513, network = OffgridNetwork.SIGNET.code)))
+
+        assertEquals(513, (ask as OffgridMessage.StatusAsk).attempt)
+        assertEquals(513, (status as OffgridMessage.Status).attempt)
+        assertEquals(OffgridNetwork.SIGNET.code, status.network)
+    }
+
+    @Test
+    fun `a status ask or answer of the wrong size or naming a transaction is dropped`() {
+        val ask = OffgridCodec.encode(OffgridMessage.StatusAsk(1))
+        val status = OffgridCodec.encode(OffgridMessage.Status(1, 1))
+        val askWithSession = ask.copyOf().also { it[4] = 1 }
+
+        org.junit.Assert.assertNull(OffgridCodec.decode(ask + 0))
+        org.junit.Assert.assertNull(OffgridCodec.decode(status + 0))
+        org.junit.Assert.assertNull(OffgridCodec.decode(status.copyOf(status.size - 1)))
+        org.junit.Assert.assertNull(OffgridCodec.decode(askWithSession))
+    }
+
+    @Test
     fun `a transaction part is laid out as version and type, session id, attempt, index, count, network, data`() {
         val bytes = OffgridCodec.encode(
             OffgridMessage.TxPart(

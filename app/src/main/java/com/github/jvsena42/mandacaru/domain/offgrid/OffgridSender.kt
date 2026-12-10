@@ -112,7 +112,47 @@ class OffgridSender(
     private fun OffgridMessage.toReport(txid: ByteArray): Report = when (this) {
         is OffgridMessage.Sent -> if (this.txid.contentEquals(txid)) Report.ExitSaysSent else Report.WrongAnswer
         is OffgridMessage.Failed -> Report.ExitRefused(error, detail)
-        is OffgridMessage.TxPart, is OffgridMessage.Ask -> Report.NoAnswer
+        else -> Report.NoAnswer
+    }
+
+    /** What an exit said when asked which network its node runs. */
+    sealed interface ExitStatus {
+        /** [network] is null when no node runs on the exit phone, or it runs one this link doesn't know. */
+        data class Answered(val network: OffgridNetwork?, val hasNode: Boolean) : ExitStatus
+
+        data class NotDelivered(val failure: SendResult.Failed) : ExitStatus
+
+        /** The ask reached the exit radio but no answer came: the exit app may be closed or too old. */
+        data object NoAnswer : ExitStatus
+    }
+
+    /**
+     * Asks [exit] which network its node runs. The answer counts only when it is encrypted to
+     * this radio's key, comes from [exit] and names this ask. It says what the exit claims; an
+     * exit can lie, and the send's own answer is still what tells whether a transaction went.
+     */
+    suspend fun askStatus(exit: Long): ExitStatus {
+        val attempt = newAttempt()
+        return coroutineScope {
+            val answer = async(start = CoroutineStart.UNDISPATCHED) {
+                link.incoming.mapNotNull { message -> statusIn(message, exit, attempt) }.first()
+            }
+            val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
+            val status = if (sent is SendResult.Failed) {
+                ExitStatus.NotDelivered(sent)
+            } else {
+                withTimeoutOrNull(resultTimeoutMs) { answer.await() }
+                    ?.let { ExitStatus.Answered(OffgridNetwork.fromCode(it.network), it.network != OffgridMessage.Status.NO_NODE) }
+                    ?: ExitStatus.NoAnswer
+            }
+            answer.cancel()
+            status
+        }
+    }
+
+    private fun statusIn(message: RadioMessage, exit: Long, attempt: Int): OffgridMessage.Status? {
+        if (message.from != exit || !message.encrypted) return null
+        return (OffgridCodec.decode(message.bytes) as? OffgridMessage.Status)?.takeIf { it.attempt == attempt }
     }
 
     /**

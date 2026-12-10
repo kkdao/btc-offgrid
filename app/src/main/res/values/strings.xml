@@ -300,6 +300,8 @@
     <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone. Applies after a restart.</string>
     <string name="radio_restart">restart the app now</string>
     <string name="radio_exit_picker_title">exit to send to</string>
+    <string name="radio_exit_check">check this exit</string>
+    <string name="radio_exit_checking">asking the exit…</string>
     <string name="radio_heard_title">radios heard</string>
     <string name="radio_heard_hint">Radios this radio has heard, directly or through other radios.</string>
     <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the one connected to the exit phone.</string>

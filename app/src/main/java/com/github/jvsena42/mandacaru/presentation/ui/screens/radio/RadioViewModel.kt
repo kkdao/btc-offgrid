@@ -1,5 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -50,6 +53,9 @@ class RadioViewModel(
         val connectedAddress: String? = null,
         val isSettingRegion: Boolean = false,
         val regionMessage: String = "",
+        val isCheckingExit: Boolean = false,
+        /** The last exit check, for the exit it names. */
+        val exitCheck: ExitCheck? = null,
     )
 
     private val local = MutableStateFlow(Local())
@@ -83,12 +89,35 @@ class RadioViewModel(
             regions = link.regions,
             isSettingRegion = local.isSettingRegion,
             regionMessage = local.regionMessage,
+            isCheckingExit = local.isCheckingExit,
+            // A check shows only while the exit it was about is the one picked.
+            exitCheckText = local.exitCheck?.takeIf { it.exitId == chosen.exitId }?.text.orEmpty(),
+            isExitCheckProblem = local.exitCheck?.takeIf { it.exitId == chosen.exitId }?.isProblem == true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), RadioUiState())
+
+    /**
+     * Asks the picked exit which network its node runs, so a user learns before signing
+     * whether it can broadcast for this phone. What it says is the exit's claim; the send's
+     * own answer still decides.
+     */
+    private fun checkExit() {
+        val exit = settings.exitId.value ?: return
+        if (local.value.isCheckingExit) return
+        local.update { it.copy(isCheckingExit = true, exitCheck = null) }
+        viewModelScope.launch {
+            val mine = runSuspendCatching { settings.network() }.getOrNull()
+            val status = OffgridSender(link, mine ?: OffgridNetwork.BITCOIN).askStatus(exit)
+            val check = exitCheckOf(exit, status, mine)
+            log.add("Sender: exit check, ${check.text}")
+            local.update { it.copy(isCheckingExit = false, exitCheck = check) }
+        }
+    }
 
     fun onAction(action: RadioAction) {
         when (action) {
             RadioAction.OnClickScan -> scan()
+            RadioAction.OnClickCheckExit -> checkExit()
             RadioAction.OnBluetoothPermissionDenied ->
                 local.update {
                     it.copy(scanMessage = "Without the Bluetooth permission the app cannot find a radio.", isLocationOff = false)
@@ -261,4 +290,33 @@ class RadioViewModel(
         const val NOTHING_FOUND =
             "No radio found. Is the radio on, and Bluetooth on? On Android 10 and 11 location must be on too."
     }
+}
+
+/** What a check of [exitId] found, said for the user. */
+internal data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
+
+/** The words for what [exitId] answered when asked which network its node runs. */
+internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
+    fun name(n: OffgridNetwork) = if (n == OffgridNetwork.BITCOIN) "bitcoin (mainnet)" else n.name.lowercase()
+    val (text, isProblem) = when (status) {
+        is OffgridSender.ExitStatus.Answered -> when {
+            !status.hasNode -> "The exit answered, but no node runs on it now. On the exit phone, open the Node tab." to true
+            status.network == null -> "The exit answered with a network this app doesn't know. Put the same app version on both phones." to true
+            mine == null -> "The exit's node runs on ${name(status.network)}." to false
+            status.network != mine ->
+                "The exit's node runs on ${name(status.network)}, and this phone is set to ${name(mine)}. " +
+                    "It will refuse your sends until both phones use the same network." to true
+            else -> "The exit's node runs on ${name(status.network)}, like this phone. It can broadcast your sends." to false
+        }
+        OffgridSender.ExitStatus.NoAnswer ->
+            "No answer from the exit. On the exit phone, open the app and turn on This phone is an exit. " +
+                "Both phones need the same app version." to true
+        is OffgridSender.ExitStatus.NotDelivered -> when (status.failure.reason) {
+            SendFailureReason.NOT_CONNECTED -> "This phone's radio is not connected." to true
+            SendFailureReason.KEY_UNKNOWN ->
+                "This radio doesn't know the exit radio's key yet. Wait until the exit shows key known, then check again." to true
+            else -> "The exit radio didn't confirm the question. Move the radios closer or check again." to true
+        }
+    }
+    return ExitCheck(exitId, text, isProblem)
 }

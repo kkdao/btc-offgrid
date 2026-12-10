@@ -68,6 +68,57 @@ class RadioViewModelTest {
     private val state get() = viewModel.uiState.value
 
     @Test
+    fun `checking the picked exit shows the network its node runs`() {
+        link.state.value = RadioState.Connected
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickCheckExit)
+        // Not idle: that would run the wait for the answer out.
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isCheckingExit)
+        val (to, bytes) = link.sent.last()
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(bytes)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.StatusAsk
+        assertEquals(EXIT, to)
+        scope.launch {
+            link.receive(
+                EXIT,
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                    com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Status(
+                        ask.attempt,
+                        com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN.code,
+                    ),
+                ),
+            )
+        }
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(state.isCheckingExit)
+        assertTrue(state.exitCheckText, state.exitCheckText.contains("runs on bitcoin (mainnet)"))
+    }
+
+    @Test
+    fun `an exit on another network, or with no node, is shown as a problem`() {
+        val other = exitCheckOf(
+            EXIT,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.ExitStatus.Answered(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN,
+                hasNode = true,
+            ),
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET,
+        )
+        val none = exitCheckOf(
+            EXIT,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.ExitStatus.Answered(null, hasNode = false),
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET,
+        )
+
+        assertTrue(other.isProblem && other.text.contains("this phone is set to signet"))
+        assertTrue(none.isProblem && none.text.contains("no node runs"))
+    }
+
+    @Test
     fun `a scan lists each radio once, in the order first seen, with its latest signal`() {
         link.foundRadios = listOf(
             FoundRadio("T-Echo", "AA:01", -80),

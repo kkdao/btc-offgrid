@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
  *
  * - Transaction part: part index, part count, network code, then the piece of the transaction.
  * - Ask: the network code.
+ * - Status ask: nothing more. Status: the network code of the exit's running node, 0 for none.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  *
@@ -36,6 +37,9 @@ object OffgridCodec {
     private const val TYPE_TX_PART = 1
     private const val TYPE_RESULT = 2
     private const val TYPE_ASK = 3
+    private const val TYPE_STATUS_ASK = 4
+    private const val TYPE_STATUS = 5
+    private const val STATUS_BYTES = 8
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -58,6 +62,11 @@ object OffgridCodec {
         is OffgridMessage.Sent -> encodeSent(message)
         is OffgridMessage.Failed -> encodeFailed(message)
         is OffgridMessage.Ask -> encodeAsk(message)
+        is OffgridMessage.StatusAsk -> header(TYPE_STATUS_ASK, 0, message.attempt, HEADER_BYTES).array()
+        is OffgridMessage.Status -> {
+            require(message.network in 0..BYTE_MASK) { "Invalid network" }
+            header(TYPE_STATUS, 0, message.attempt, STATUS_BYTES).put(message.network.toByte()).array()
+        }
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
@@ -71,6 +80,12 @@ object OffgridCodec {
             TYPE_RESULT -> decodeResult(sessionId, attempt, bytes)
             TYPE_ASK -> if (bytes.size == ASK_BYTES) {
                 OffgridMessage.Ask(sessionId, attempt, bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK)
+            } else {
+                null
+            }
+            TYPE_STATUS_ASK -> OffgridMessage.StatusAsk(attempt).takeIf { bytes.size == HEADER_BYTES && sessionId == 0 }
+            TYPE_STATUS -> if (bytes.size == STATUS_BYTES && sessionId == 0) {
+                OffgridMessage.Status(attempt, bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK)
             } else {
                 null
             }

@@ -30,6 +30,12 @@ data class RadioUiState(
     val isSettingRegion: Boolean = false,
     val regionMessage: String = "",
     val logLines: List<String> = emptyList(),
+    /** Waiting for the picked exit to say which network its node runs. */
+    val isCheckingExit: Boolean = false,
+    /** What the picked exit said, or that it said nothing; empty before a check. */
+    val exitCheckText: String = "",
+    /** The check found something that stops a send, such as no node or another network. */
+    val isExitCheckProblem: Boolean = false,
     /** What this exit's node took from other phones since the app started, newest first. */
     val exitSends: List<ExitSends.Sent> = emptyList(),
 )

@@ -82,6 +82,7 @@ class ExitRelay(
     /** As [onMessage], and says which kind of answer it is. */
     suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
         val message = OffgridCodec.decode(bytes)
+        if (message is OffgridMessage.StatusAsk) return statusAnswer(sender, message.attempt)
         if (message !is OffgridMessage.Ask && message !is OffgridMessage.TxPart) return null
         val network = if (message is OffgridMessage.Ask) message.network else (message as OffgridMessage.TxPart).network
         val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
@@ -114,6 +115,15 @@ class ExitRelay(
         val ofTransaction = kept.filter { it.sender == sender && it.sessionId == sessionId && it.network == network }
         return ofTransaction.lastOrNull { it.attempt == attempt }
             ?: ofTransaction.lastOrNull { it.answer is OffgridMessage.Sent }
+    }
+
+    /**
+     * Which network the node on this phone runs, or that none runs: what a transaction sent
+     * now would meet. It hands nothing to the node, so it counts with the repeated answers.
+     */
+    private fun statusAnswer(sender: Long, attempt: Int): Answer? {
+        val network = runningNode()?.let { OffgridNetwork.fromName(it.network)?.code } ?: OffgridMessage.Status.NO_NODE
+        return repeatedAnswer(stateFor(sender), OffgridMessage.Status(attempt, network))?.let { Answer(it, false) }
     }
 
     private fun repeated(kept: Kept, attempt: Int): Answer? =

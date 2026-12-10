@@ -113,6 +113,25 @@ class ExitRelayTest {
     }
 
     @Test
+    fun `a status ask hears the network of the running node, or that none runs`() = runTest {
+        val running = OffgridCodec.decode(relay.onMessage(alice, OffgridCodec.encode(OffgridMessage.StatusAsk(7)))!!)
+        exitNetwork = null
+        val none = OffgridCodec.decode(relay.onMessage(alice, OffgridCodec.encode(OffgridMessage.StatusAsk(8)))!!)
+
+        assertEquals(OffgridNetwork.BITCOIN.code, (running as OffgridMessage.Status).network)
+        assertEquals(7, running.attempt)
+        assertEquals(OffgridMessage.Status.NO_NODE, (none as OffgridMessage.Status).network)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+    }
+
+    @Test
+    fun `status asks are answered only a few times a window`() = runTest {
+        val answers = (1..10).count { relay.onMessage(alice, OffgridCodec.encode(OffgridMessage.StatusAsk(it))) != null }
+
+        assertEquals(ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW, answers)
+    }
+
+    @Test
     fun `an ask for a transaction the exit never took gets no answer`() = runTest {
         assertNull(relay.onMessage(alice, askFor(rawTx)))
         assertEquals(0, rpc.sentRawTransactions.size)

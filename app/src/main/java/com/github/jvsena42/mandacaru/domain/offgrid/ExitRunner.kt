@@ -64,12 +64,14 @@ class ExitRunner(
         when (val decoded = OffgridCodec.decode(message.bytes)) {
             is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from"
             is OffgridMessage.Ask -> "Exit: $from asks for its answer"
+            is OffgridMessage.StatusAsk -> "Exit: $from asks which network this node runs"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
+        is OffgridMessage.Status -> "node network ${OffgridNetwork.fromCode(decoded.network) ?: "none"}"
         is OffgridMessage.Failed ->
             when (decoded.error) {
                 RelayError.OUTCOME_UNKNOWN -> "could not confirm whether the node took the transaction"

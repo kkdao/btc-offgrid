@@ -480,6 +480,22 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 onClick = { onAction(RadioAction.OnPickExit(node.id)) }.takeUnless { uiState.isExit },
             )
         }
+        if (!uiState.isExit && uiState.exitId != null) {
+            TerminalButton(
+                text = stringResource(if (uiState.isCheckingExit) R.string.radio_exit_checking else R.string.radio_exit_check),
+                onClick = { onAction(RadioAction.OnClickCheckExit) },
+                isEnabled = !uiState.isCheckingExit && uiState.radioState is RadioState.Connected,
+                modifier = Modifier.fillMaxWidth().testTag("radio_exit_check"),
+            )
+            if (uiState.exitCheckText.isNotEmpty()) {
+                Text(
+                    uiState.exitCheckText,
+                    color = if (uiState.isExitCheckProblem) TerminalColors.Amber else TerminalColors.Phosphor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.testTag("radio_exit_check_text"),
+                )
+            }
+        }
     }
 }
 

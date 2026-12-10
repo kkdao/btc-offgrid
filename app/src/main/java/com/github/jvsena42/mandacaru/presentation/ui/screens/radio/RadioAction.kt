@@ -4,6 +4,9 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 
 sealed interface RadioAction {
     data object OnClickScan : RadioAction
+
+    /** Ask the picked exit which network its node runs. */
+    data object OnClickCheckExit : RadioAction
     data object OnBluetoothPermissionDenied : RadioAction
     /** Scan was tapped on Android 10 or 11 with Location off, where a scan finds nothing. */
     data object OnLocationOff : RadioAction

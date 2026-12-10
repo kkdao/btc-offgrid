@@ -38,6 +38,37 @@ class OffgridSenderTest {
     private fun TestScope.startSend(steps: MutableList<Step> = mutableListOf()) =
         async { sender.send(exit, rawTx, txid) { steps.add(it) } }.also { runCurrent() }
 
+    // --- asking the exit which network it runs ---
+
+    @Test
+    fun `the exit's status counts only from the exit, encrypted, for this ask`() = runTest {
+        val status = async { sender.askStatus(exit) }.also { runCurrent() }
+        assertArrayEquals(OffgridCodec.encode(OffgridMessage.StatusAsk(ATTEMPT)), link.sent.single().second)
+
+        link.receive(stranger, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.SIGNET.code)))
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.SIGNET.code)), encrypted = false)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT + 1, OffgridNetwork.SIGNET.code)))
+        runCurrent()
+        assertFalse(status.isCompleted)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.BITCOIN.code)))
+
+        assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), status.await())
+    }
+
+    @Test
+    fun `an exit with no node, no answer, and an ask that never left are told apart`() = runTest {
+        val none = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridMessage.Status.NO_NODE)))
+        assertEquals(OffgridSender.ExitStatus.Answered(null, hasNode = false), none.await())
+
+        val silent = async { sender.askStatus(exit) }.also { runCurrent() }
+        advanceTimeBy(TIMEOUT_MS + 1)
+        assertEquals(OffgridSender.ExitStatus.NoAnswer, silent.await())
+
+        link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN) }
+        assertTrue(sender.askStatus(exit) is OffgridSender.ExitStatus.NotDelivered)
+    }
+
     // --- sending the parts ---
 
     @Test
