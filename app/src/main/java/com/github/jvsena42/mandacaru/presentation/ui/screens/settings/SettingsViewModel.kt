@@ -76,6 +76,8 @@ class SettingsViewModel(
     private val isSenderOnly: suspend () -> Boolean = { false },
     /** The wallets the send card builds from, the one in use first. */
     private val savedWallets: SavedWallets = SavedWallets(preferencesDataSource),
+    /** Whether the running node has a Tor proxy, so it can reach a .onion peer. */
+    private val canReachOnion: () -> Boolean = { false },
 ) : ViewModel(), EventFlow<SettingsEvents> by EventFlowImpl() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -441,7 +443,7 @@ class SettingsViewModel(
         nodeAddressValidationJob = viewModelScope.launch {
             delay(VALIDATION_DEBOUNCE_MS.milliseconds)
             val address = _uiState.value.nodeAddress
-            val result = PeerAddressValidator.validate(address)
+            val result = PeerAddressValidator.validate(address, allowOnion = canReachOnion())
             _uiState.update {
                 when (result) {
                     PeerAddressValidator.Result.Valid -> it.copy(
@@ -467,6 +469,10 @@ class SettingsViewModel(
                     PeerAddressValidator.Result.InvalidFormat -> it.copy(
                         isNodeAddressValid = false,
                         nodeAddressError = R.string.node_address_error_invalid_format,
+                    )
+                    PeerAddressValidator.Result.OnionNeedsTor -> it.copy(
+                        isNodeAddressValid = false,
+                        nodeAddressError = R.string.node_address_error_onion_needs_tor,
                     )
                 }
             }

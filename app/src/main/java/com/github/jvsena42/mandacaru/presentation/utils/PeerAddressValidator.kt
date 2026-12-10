@@ -4,9 +4,10 @@ package com.github.jvsena42.mandacaru.presentation.utils
  * Client-side validator for the "Add Peer" address field. Accepts:
  *  - IPv4 with optional ":port"        e.g. 189.44.63.101 or 189.44.63.101:8333
  *  - Bracketed IPv6 with optional port e.g. [2001:db8::1] or [2001:db8::1]:8333
+ *  - A Tor v3 .onion address with optional port, only when [validate] is told the node
+ *    can reach one (it runs with a Tor proxy); without one the node would dial it directly.
  *
- * Hostnames and .onion addresses are intentionally rejected — the Settings
- * hint string only documents IPv4 and bracketed IPv6.
+ * Hostnames are rejected: the node would look them up outside Tor.
  */
 object PeerAddressValidator {
 
@@ -17,11 +18,22 @@ object PeerAddressValidator {
         object InvalidIpv4 : Result
         object InvalidIpv6 : Result
         object InvalidPort : Result
+        object OnionNeedsTor : Result
     }
 
-    fun validate(input: String): Result {
+    // 56 base32 characters, as Tor v3 addresses have; the node checks the rest.
+    private val ONION_V3 = Regex("""[a-z2-7]{56}\.onion""")
+
+    fun validate(input: String, allowOnion: Boolean = false): Result {
         val trimmed = input.trim()
-        if (trimmed.isEmpty()) return Result.Empty
+        return when {
+            trimmed.isEmpty() -> Result.Empty
+            trimmed.contains(".onion") -> validateOnion(trimmed, allowOnion)
+            else -> validateIp(trimmed)
+        }
+    }
+
+    private fun validateIp(trimmed: String): Result {
 
         if (trimmed.startsWith("[")) {
             val close = trimmed.indexOf(']')
@@ -44,6 +56,15 @@ object PeerAddressValidator {
 
         if (!isValidIpv4(host)) return Result.InvalidIpv4
         return validatePortSuffix(portPart, Result.InvalidPort)
+    }
+
+    private fun validateOnion(address: String, allowOnion: Boolean): Result {
+        val host = address.substringBefore(':')
+        return when {
+            !ONION_V3.matches(host) || address.count { it == ':' } > 1 -> Result.InvalidFormat
+            !allowOnion -> Result.OnionNeedsTor
+            else -> validatePortSuffix(address.substring(host.length), Result.InvalidPort)
+        }
     }
 
     private fun validatePortSuffix(portPart: String, onInvalid: Result): Result {

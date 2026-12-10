@@ -40,8 +40,9 @@
     <string name="node_address_placeholder">189.44.63.101:8333</string>
     <string name="connect_directly_with_a_node">Node address (ip:port)</string>
     <string name="connect">Connect</string>
-    <string name="node_address_hint">Accepts IPv4 (e.g. 189.44.63.101:8333) and IPv6 (e.g. [2001:db8::1]:8333). Port defaults to 8333 if omitted.</string>
-    <string name="node_address_error_invalid_format">Invalid address format. Use IPv4 (1.2.3.4[:port]) or bracketed IPv6 ([::1]:port).</string>
+    <string name="node_address_hint">Accepts IPv4 (e.g. 189.44.63.101:8333) and IPv6 (e.g. [2001:db8::1]:8333). With Tor on, also a .onion address, such as your own node\'s. The port is the network\'s usual one if left out.</string>
+    <string name="node_address_error_invalid_format">Invalid address format. Use IPv4 (1.2.3.4[:port]), bracketed IPv6 ([::1]:port), or a .onion address of 56 letters and digits.</string>
+    <string name="node_address_error_onion_needs_tor">A .onion address needs Tor. Turn on Tor in Settings, restart the app, then add it.</string>
     <string name="node_address_error_invalid_ipv4">Invalid IPv4 address.</string>
     <string name="node_address_error_invalid_ipv6">Invalid IPv6 address. Use brackets, e.g. [2001:db8::1]:8333.</string>
     <string name="node_address_error_invalid_port">Invalid port. Must be between 1 and 65535.</string>

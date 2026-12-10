@@ -130,6 +130,7 @@ val presentationModule = module {
             logFile = get<FlorestaDaemon>()::logFile,
             exitMode = get<OffgridSettings>().exitMode,
             isSenderOnly = get<OffgridSettings>()::isSenderOnly,
+            canReachOnion = get<FlorestaDaemon>().let { daemon -> { daemon.runningTorRoute() != null } },
         )
     }
     viewModel {

@@ -207,4 +207,21 @@ class PeerAddressValidatorTest {
         assertTrue(PeerAddressValidator.validate("1.2.3.4:0") is Result.InvalidPort)
         assertTrue(PeerAddressValidator.validate("2001:db8::1:8333") is Result.InvalidFormat)
     }
+
+    private val onion = "a".repeat(50) + "234567.onion"
+
+    @Test
+    fun `a v3 onion address is accepted only when the node can reach one`() {
+        assertEquals(PeerAddressValidator.Result.Valid, PeerAddressValidator.validate(onion, allowOnion = true))
+        assertEquals(PeerAddressValidator.Result.Valid, PeerAddressValidator.validate("$onion:38333", allowOnion = true))
+        assertEquals(PeerAddressValidator.Result.OnionNeedsTor, PeerAddressValidator.validate(onion))
+    }
+
+    @Test
+    fun `an onion address of the wrong shape or port is refused`() {
+        assertEquals(PeerAddressValidator.Result.InvalidFormat, PeerAddressValidator.validate("abc.onion", allowOnion = true))
+        assertEquals(PeerAddressValidator.Result.InvalidFormat, PeerAddressValidator.validate(onion.uppercase().replace(".ONION", ".onion"), allowOnion = true))
+        assertEquals(PeerAddressValidator.Result.InvalidFormat, PeerAddressValidator.validate("$onion:1:2", allowOnion = true))
+        assertEquals(PeerAddressValidator.Result.InvalidPort, PeerAddressValidator.validate("$onion:70000", allowOnion = true))
+    }
 }
