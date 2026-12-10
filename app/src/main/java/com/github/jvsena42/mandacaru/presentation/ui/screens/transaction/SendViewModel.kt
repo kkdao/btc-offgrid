@@ -446,7 +446,8 @@ class SendViewModel(
         const val TOR_UNREAD = "Couldn't read the Tor setting, and this read doesn't go through Tor"
         const val NO_WIFI = "No Wi-Fi, and mobile data is off in Settings"
         val WIFI_WAIT = 20.seconds
-        val PEERS_LIMIT = 15.minutes
+        // A first read on a phone can take several passes over the same blocks.
+        val PEERS_LIMIT = 30.minutes
 
         // Floresta 0.9.1's own signet checkpoint (chainparams.rs, assume-valid and assume-utreexo):
         // a first read from signet nodes starts there, so coins received before it aren't found.
