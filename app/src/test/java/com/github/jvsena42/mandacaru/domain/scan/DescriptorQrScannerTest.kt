@@ -192,10 +192,29 @@ class DescriptorQrScannerTest {
     }
 
     @Test
+    fun `a one-step origin deeper down takes its source fingerprint as the parent's`() {
+        val origin = CryptoKeypath(listOf(IndexPathComponent(0, true)), byteArrayOf(0x11, 0x22, 0x33, 0x44), 3)
+
+        val descriptor = accountOutput(origin = origin, parent = null)
+
+        val raw = base58(Regex("\\](tpub\\w+)/").find(descriptor)!!.groupValues[1])
+        assertEquals(3, raw[4].toInt())
+        assertEquals("11223344", raw.copyOfRange(5, 9).joinToString("") { "%02x".format(it) })
+    }
+
+    @Test
     fun `a key that isn't a compressed public key is refused`() {
         val privateLooking = ByteArray(33).also { it[1] = 1 }
+        val real = base58(WalletFixtures.XPUB_84).copyOfRange(45, 78)
+        // The right prefix with an x that has no point on the curve (x = 5), and one past the field.
+        val offCurve = ByteArray(33).also { it[0] = 2; it[32] = 5 }
+        val tooBig = ByteArray(33) { 0xff.toByte() }.also { it[0] = 2 }
 
         assertEquals("refused", accountOutput(key = privateLooking))
+        assertEquals("refused", accountOutput(key = offCurve))
+        assertEquals("refused", accountOutput(key = tooBig))
+        // The same key with the other prefix is still a point: the check is on x, not on the bytes.
+        assertTrue(accountOutput(key = real.copyOf().also { it[0] = (5 - it[0]).toByte() }) != "refused")
     }
 
     @Test

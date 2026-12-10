@@ -10,6 +10,7 @@ import com.sparrowwallet.hummingbird.registry.pathcomponent.IndexPathComponent
 import com.sparrowwallet.hummingbird.registry.pathcomponent.PairPathComponent
 import com.sparrowwallet.hummingbird.registry.pathcomponent.PathComponent
 import com.sparrowwallet.hummingbird.registry.pathcomponent.WildcardPathComponent
+import java.math.BigInteger
 
 /**
  * The descriptor text of a UR crypto-output holding one extended public key, the QR Sparrow
@@ -43,21 +44,31 @@ private fun extendedKeyText(hd: CryptoHDKey): String {
     val depth = origin?.depth ?: components.size
     val childNumber = last?.let { it.index.toLong() or (if (it.isHardened) HARDENED else 0L) } ?: 0L
     val testnet = isBitcoinTestnet(hd.useInfo)
-    // One step below the master key, the master's fingerprint is the parent's. Left out further
-    // down, it stays zero: no address depends on it.
+    // With one step in the path, its source fingerprint is the parent's. Left out further down,
+    // it stays zero: no address depends on it.
     val parent = hd.parentFingerprint
-        ?: origin?.sourceFingerprint?.takeIf { depth == 1 }
+        ?: origin?.sourceFingerprint?.takeIf { components.size == 1 }
         ?: ByteArray(FINGERPRINT_SIZE)
     val chainCode = hd.chainCode ?: throw IllegalArgumentException(ONLY_SINGLE_KEY)
     require(parent.size == FINGERPRINT_SIZE && chainCode.size == CHAIN_CODE_SIZE) { NOT_A_KEY }
     require(hd.key.size == KEY_SIZE && depth in 0..MAX_DEPTH) { NOT_A_KEY }
-    // A compressed public key starts with 2 or 3; a private key in this field starts with 0.
-    require(hd.key[0] == EVEN_Y || hd.key[0] == ODD_Y) { NOT_A_KEY }
+    require(isPublicKey(hd.key)) { NOT_A_KEY }
     // BIP32 serialization: version, depth, parent fingerprint, child number, chain code, key.
     val child = ByteArray(FINGERPRINT_SIZE) { i -> (childNumber shr (BITS_PER_BYTE * (FINGERPRINT_SIZE - 1 - i))).toByte() }
     return DescriptorUtils.base58Check(
         (if (testnet) TPUB else XPUB) + byteArrayOf(depth.toByte()) + parent + child + chainCode + hd.key,
     )
+}
+
+// A compressed secp256k1 public key: 2 or 3 (a private key in this field starts with 0), then an
+// x below the field size with a y on the curve, y² = x³ + 7.
+private fun isPublicKey(key: ByteArray): Boolean {
+    if (key[0] != EVEN_Y && key[0] != ODD_Y) return false
+    val x = BigInteger(1, key.copyOfRange(1, KEY_SIZE))
+    if (x >= FIELD) return false
+    val ySquared = (x.pow(CUBE) + SEVEN).mod(FIELD)
+    val y = ySquared.modPow((FIELD + BigInteger.ONE).shiftRight(2), FIELD)
+    return y.modPow(BigInteger.TWO, FIELD) == ySquared
 }
 
 // Whether the key is for bitcoin's testnets; throws for another coin or network. Left out, the
@@ -93,6 +104,9 @@ private const val CHAIN_CODE_SIZE = 32
 private const val KEY_SIZE = 33
 private const val MAX_DEPTH = 255
 private const val BITS_PER_BYTE = 8
+private val FIELD = BigInteger("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F", 16)
+private val SEVEN = BigInteger.valueOf(7)
+private const val CUBE = 3
 private const val EVEN_Y: Byte = 0x02
 private const val ODD_Y: Byte = 0x03
 private const val NOT_A_KEY = "The key in this QR is not a valid extended public key"
