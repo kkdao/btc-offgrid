@@ -79,7 +79,7 @@ class SendViewModelTest {
         pending = pending,
         // A phone waits for its node with no end; a test that runs until idle can't.
         nodeWaitLimit = kotlin.time.Duration.parse("1m"),
-        readFromPeers = if (peersOn) { { peerReads += it; peerAnswer } } else null,
+        readFromPeers = if (peersOn) { { d, _ -> peerReads += d; peerAnswer } } else null,
         waitingForWifi = wifiWaiting,
     ).also { advanceUntilIdle() }
 
@@ -160,6 +160,8 @@ class SendViewModelTest {
         assertEquals(listOf(WalletFixtures.spendable()), peerReads)
         val wallet = vm.uiState.value.wallet as SendWallet.Ready
         assertEquals(334_584L, wallet.summary?.tipHeight)
+        // When it was read is kept, and shown.
+        assertNotNull(wallet.readAt)
         assertEquals("", vm.uiState.value.syncNote)
         assertFalse(vm.uiState.value.isSyncing)
         // Remembered for Sender only runs, as a read from the node is.

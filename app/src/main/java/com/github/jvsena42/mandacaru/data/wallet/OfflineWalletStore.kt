@@ -2,6 +2,11 @@ package com.github.jvsena42.mandacaru.data.wallet
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -14,6 +19,7 @@ import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.KeychainKind
 import org.bitcoindevkit.ElectrumClient
+import org.bitcoindevkit.Info
 import org.bitcoindevkit.LoadWithPersistException
 import org.bitcoindevkit.Persister
 import org.bitcoindevkit.RecoveryPoint
@@ -75,7 +81,12 @@ class OfflineWalletStore(
      * read starts a few saved blocks before where the last one ended ([readFrom]). Gives up after
      * [limit]. Nothing is saved unless the whole read works.
      */
-    suspend fun syncFromPeers(spendable: SpendableDescriptor, start: BlockId, limit: Duration): Result<WalletSummary> =
+    suspend fun syncFromPeers(
+        spendable: SpendableDescriptor,
+        start: BlockId,
+        limit: Duration,
+        onProgress: (ReadProgress) -> Unit = {},
+    ): Result<WalletSummary> =
         withContext(io) {
             lock.withLock {
                 runSuspendCatching {
@@ -92,7 +103,10 @@ class OfflineWalletStore(
                         val summary = try {
                             val from = readFrom(reading.wallet.checkpoints(), start)
                             val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
-                            val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
+                            var pass = 1
+                            val read = peersRead ?: { w, h, scan ->
+                                readPeers(w, h, scan) { percent, height -> onProgress(ReadProgress(pass, percent, height)) }
+                            }
                             // A pass applies its blocks newest first, so a spend paying nothing back to
                             // this wallet is missed when the coin it spends is found in the same pass.
                             // Passes over the same blocks go on until one finds nothing new, no
@@ -111,6 +125,7 @@ class OfflineWalletStore(
                                     reading = load(copy, spendable)
                                     val before = known
                                     known = seen(reading.wallet)
+                                    pass++
                                 } while (known != before)
                             } ?: error("no answer from the network's nodes in time")
                             summaryOf(reading.wallet)
@@ -142,13 +157,25 @@ class OfflineWalletStore(
     )
 
     // One read from peers: its node runs on a thread of its own until stopped here.
-    private suspend fun readPeers(wallet: Wallet, headers: File, scan: ScanType) {
+    private suspend fun readPeers(wallet: Wallet, headers: File, scan: ScanType, onProgress: (Int, Long) -> Unit) {
         check(stopLastPeers()) { "the last read from the network's nodes is still stopping; try again" }
         val parts = CbfBuilder().dataDir(headers.absolutePath).scanType(scan).build(wallet)
         parts.node.run()
+        // Its own scope, never waited for: a wait for the next report ends only at shutdown.
+        val watching = CoroutineScope(SupervisorJob() + io)
+        watching.launch {
+            while (isActive) {
+                val info = runCatching { parts.client.nextInfo() }.getOrNull() ?: break
+                if (info is Info.Progress) {
+                    // The library gives 0 to 100 (bip157 Progress.percentage_complete).
+                    onProgress(info.filtersDownloadedPercent.toInt().coerceIn(0, PERCENT), info.chainHeight.toLong())
+                }
+            }
+        }
         try {
             parts.client.update().use { wallet.applyUpdate(it) }
         } finally {
+            watching.cancel()
             runCatching { parts.client.shutdown() }
             stopping = parts
             stopLastPeers()
@@ -318,3 +345,8 @@ internal fun readFrom(saved: List<BlockId>, start: BlockId): BlockId {
     val back = newestFirst.getOrNull(REORG_DEPTH) ?: newestFirst.lastOrNull()
     return back?.takeIf { it.height > start.height } ?: start
 }
+
+/** How far a read from the network's nodes is: [percent] of [pass], at chain height [height]. */
+data class ReadProgress(val pass: Int, val percent: Int, val height: Long)
+
+private const val PERCENT = 100

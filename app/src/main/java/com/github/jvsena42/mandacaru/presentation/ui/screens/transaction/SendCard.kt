@@ -55,6 +55,9 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
+import android.text.format.DateUtils
+import androidx.compose.material3.LinearProgressIndicator
 import com.github.jvsena42.mandacaru.data.wallet.WalletChoice
 import org.bitcoindevkit.Network
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -189,6 +192,24 @@ private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
     PendingSend.Hold.RECEIPT_UNREADABLE -> R.string.send_hold_receipt
 }
 
+/** How far a read from the network's nodes is, as the library reports it. */
+@Composable
+private fun ReadProgressLine(progress: ReadProgress?) {
+    if (progress == null) {
+        Text(stringResource(R.string.send_wallet_read_starting), style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    LinearProgressIndicator(
+        progress = { progress.percent / PERCENT_F },
+        modifier = Modifier.fillMaxWidth().testTag("progress_send_read"),
+    )
+    Text(
+        stringResource(R.string.send_wallet_read_progress, progress.percent, progress.pass, progress.height),
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.testTag("text_send_read_progress"),
+    )
+}
+
 /**
  * The wallet in use, named by its key's fingerprint, kind and network, with a warning for the
  * public test seed; and the wallets kept on this phone, to use another or remove one.
@@ -293,7 +314,13 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
             )
             val awaiting = if (s.awaitingSats > 0) " " + stringResource(R.string.send_wallet_awaiting, sats(s.awaitingSats)) else ""
             val young = if (s.youngSats > 0) " " + stringResource(R.string.send_wallet_young, sats(s.youngSats)) else ""
-            ready + awaiting + young
+            val readAt = wallet.readAt?.let {
+                " " + stringResource(
+                    R.string.send_wallet_read_at,
+                    DateUtils.getRelativeTimeSpanString(it * MILLIS, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS),
+                )
+            }.orEmpty()
+            ready + awaiting + young + readAt
         } ?: stringResource(R.string.send_wallet_unreadable)
         is SendWallet.Picked -> stringResource(R.string.send_wallet_loading)
     }
@@ -311,6 +338,7 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(stringResource(R.string.send_wallet_syncing), style = MaterialTheme.typography.bodySmall)
         }
+        ReadProgressLine(uiState.readProgress)
     } else if (wallet is SendWallet.Ready || wallet == SendWallet.SavedUnreadable) {
         if (uiState.syncNote.isNotEmpty()) {
             Text(
@@ -520,3 +548,6 @@ private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
 private val FRAME_TIME = 250.milliseconds
 private const val QR_SIZE_PX = 768
 private const val QR_DISPLAY_DP = 280
+
+private const val MILLIS = 1000L
+private const val PERCENT_F = 100f

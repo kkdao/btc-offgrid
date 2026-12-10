@@ -79,6 +79,18 @@ class SavedWalletsTest {
     }
 
     @Test
+    fun `the last read time is kept for each wallet file`() = runTest {
+        assertNull(wallets.readAt("signet-a"))
+
+        wallets.markRead("signet-a", 100)
+        wallets.markRead("signet-b", 200)
+        wallets.markRead("signet-a", 300)
+
+        assertEquals(300L, wallets.readAt("signet-a"))
+        assertEquals(200L, wallets.readAt("signet-b"))
+    }
+
+    @Test
     fun `lines that can't be read are never written over`() = runTest {
         val broken = object : PreferencesDataSource by preferences {
             override suspend fun getString(key: PreferenceKeys, defaultValue: String): String = error("unreadable")

@@ -11,6 +11,7 @@ import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
 import com.github.jvsena42.mandacaru.data.wallet.SendRefusal
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
@@ -65,9 +66,8 @@ class SendViewModel(
      * Reads a signet wallet's coins from ordinary signet nodes; null to read them from this
      * phone's node instead, as on other networks.
      */
-    private val readFromPeers: (suspend (SpendableDescriptor) -> Result<WalletSummary>)? = {
-        store.syncFromPeers(it, SIGNET_START, PEERS_LIMIT)
-    },
+    private val readFromPeers: (suspend (SpendableDescriptor, (ReadProgress) -> Unit) -> Result<WalletSummary>)? =
+        { spendable, onProgress -> store.syncFromPeers(spendable, SIGNET_START, PEERS_LIMIT, onProgress) },
     /** True while the Wi-Fi only setting holds the app off the internet until Wi-Fi comes. */
     private val waitingForWifi: StateFlow<Boolean> = MutableStateFlow(false),
     /** The wallets kept on this phone, the one in use first. */
@@ -329,26 +329,32 @@ class SendViewModel(
         val nodeUp = node != null && node.network == picked.network.name && node.electrumAddress.isNotEmpty()
         val reading = fromPeers || nodeUp
         val saved = store.summary(picked).getOrNull()
+        val readAt = wallets.readAt(picked.fileKey)
         val offNote = notReadingNote(senderOnly, picked.network, node)
         _uiState.update {
             it.copy(
-                wallet = SendWallet.Ready(saved, picked.hasKeyOrigin),
+                wallet = SendWallet.Ready(saved, picked.hasKeyOrigin, readAt),
                 isSyncing = reading,
+                readProgress = null,
                 syncNote = if (reading) "" else offNote,
             )
         }
         if (!reading) return
         val synced = when {
             peers == null -> store.sync(picked, "tcp://${node?.electrumAddress}")
-            else -> peersBlocked()?.let { Result.failure(IllegalStateException(it)) } ?: peers(picked)
+            else -> peersBlocked()?.let { Result.failure(IllegalStateException(it)) }
+                ?: peers(picked) { progress -> _uiState.update { it.copy(readProgress = progress) } }
         }
+        val now = nowSeconds()
+        if (synced.isSuccess) wallets.markRead(picked.fileKey, now)
         val fresh = synced.getOrNull()
         val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
         val failNote = if (fromPeers) NOTE_PEERS_FAILED else NOTE_SYNC_FAILED
         _uiState.update {
             it.copy(
-                wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin),
+                wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin, if (fresh != null) now else readAt),
                 isSyncing = false,
+                readProgress = null,
                 syncNote = if (fresh != null) "" else failNote + failed,
             )
         }
@@ -498,6 +504,8 @@ data class SendUiState(
     /** The wallets kept on this phone for the picked network, the one in use first. */
     val wallets: List<WalletChoice> = emptyList(),
     val isSyncing: Boolean = false,
+    /** How far a read from the network's nodes is; null when none reports. */
+    val readProgress: ReadProgress? = null,
     /** Why the coins shown may be old; empty when they are what the node has now. */
     val syncNote: String = "",
     val address: String = "",
@@ -550,7 +558,8 @@ sealed interface SendWallet {
     data class Unusable(val reason: Reason) : SendWallet
 
     /** [summary] is null when the saved file could not be read. */
-    data class Ready(val summary: WalletSummary?, val hasKeyOrigin: Boolean) : SendWallet
+    /** [readAt] is when the coins were last read, in seconds; null when never on this phone. */
+    data class Ready(val summary: WalletSummary?, val hasKeyOrigin: Boolean, val readAt: Long? = null) : SendWallet
 
     /** Picked, not yet read; never shown. */
     data class Picked(val descriptor: SpendableDescriptor) : SendWallet

@@ -34,5 +34,8 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     OFFLINE_WALLET_DESCRIPTORS(stringPreferencesKey("OFFLINE_WALLET_DESCRIPTORS")),
 
     /** The networks whose node wallets were copied into the list once, one name per line. */
-    OFFLINE_WALLET_IMPORTED(stringPreferencesKey("OFFLINE_WALLET_IMPORTED"))
+    OFFLINE_WALLET_IMPORTED(stringPreferencesKey("OFFLINE_WALLET_IMPORTED")),
+
+    /** When each wallet file's coins were last read: "fileKey seconds" lines. */
+    OFFLINE_WALLET_READ_AT(stringPreferencesKey("OFFLINE_WALLET_READ_AT"))
 }

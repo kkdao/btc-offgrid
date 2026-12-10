@@ -65,6 +65,22 @@ class SavedWallets(private val preferences: PreferencesDataSource) {
         }.isSuccess
     }
 
+    /** When the coins of the wallet file [fileKey] were last read, in seconds; null if never. */
+    suspend fun readAt(fileKey: String): Long? =
+        runSuspendCatching { preferences.getString(PreferenceKeys.OFFLINE_WALLET_READ_AT, "") }
+            .getOrNull()
+            ?.lines()
+            ?.firstOrNull { it.substringBefore(' ') == fileKey }
+            ?.substringAfter(' ')
+            ?.toLongOrNull()
+
+    /** Notes that the coins of the wallet file [fileKey] were read at [seconds]. */
+    suspend fun markRead(fileKey: String, seconds: Long): Boolean = runSuspendCatching {
+        val before = preferences.getString(PreferenceKeys.OFFLINE_WALLET_READ_AT, "").lines()
+        val kept = before.filter { it.isNotBlank() && it.substringBefore(' ') != fileKey }
+        preferences.setString(PreferenceKeys.OFFLINE_WALLET_READ_AT, (kept + "$fileKey $seconds").joinToString("\n"))
+    }.isSuccess
+
     private suspend fun lines(): List<String>? =
         runSuspendCatching { preferences.getString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, "") }
             .getOrNull()
