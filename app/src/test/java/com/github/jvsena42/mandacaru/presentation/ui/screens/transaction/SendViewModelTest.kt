@@ -609,6 +609,47 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `a waiting send is sped up, kept as a draft, and still offered after a restart`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
+        store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
+        val file = folder.newFolder().resolve("pending.json")
+        pending = PendingSend(file)
+        val vm = viewModel()
+        val waiting = vm.uiState.value.history.first()
+        assertTrue(waiting.canSpeedUp)
+
+        vm.onAction(SendAction.OnBump(waiting.txid, "6"))
+        advanceUntilIdle()
+
+        assertEquals(waiting.txid, vm.uiState.value.built?.replacesTxid)
+        pending = PendingSend(file)
+        val again = viewModel()
+        assertNull(pending.current()!!.hold)
+        assertEquals(waiting.txid, again.uiState.value.built?.replacesTxid)
+        again.onAction(SendAction.OnShowQr)
+        assertTrue(again.uiState.value.isQrVisible)
+    }
+
+    @Test
+    fun `a speed up at a rate that isn't higher says so and builds nothing`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 4)).getOrThrow()
+        val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
+        store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
+        val vm = viewModel()
+
+        vm.onAction(SendAction.OnBump(vm.uiState.value.history.first().txid, "4"))
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.built)
+        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("higher than the old one"))
+    }
+
+    @Test
     fun `Start over while the build is being sent says so and keeps it`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)

@@ -24,14 +24,14 @@ object WalletFixtures {
      * A transaction paying [sats] to [script] from a made up coin [prevByte] repeated. It has no
      * signature, which the wallet does not need to count it as received.
      */
-    fun payment(script: ByteArray, sats: Long, prevByte: Int = 0x11): Transaction {
+    fun payment(script: ByteArray, sats: Long, prevByte: Int = 0x11, sequence: Long = 0xffffffffL): Transaction {
         val out = ByteArrayOutputStream()
         out.write(le(2, 4))
         out.write(1)
         repeat(32) { out.write(prevByte) }
         out.write(le(0, 4))
         out.write(0)
-        out.write(le(0xffffffffL, 4))
+        out.write(le(sequence, 4))
         out.write(1)
         out.write(le(sats, 8))
         out.write(script.size)

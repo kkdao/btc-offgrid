@@ -355,6 +355,12 @@
     <string name="send_history_waiting">Waiting for a block. A send made by radio shows here until a read finds it in a block.</string>
     <string name="send_history_fee">Fee %1$s sats.</string>
     <string name="send_history_copy">copy id</string>
+    <string name="send_speed_up">speed it up</string>
+    <string name="send_speed_up_hint">Its fee rate is about %1$s sat/vB. Type a higher one: the same send is built again with a bigger fee, taken from its change, for your signer to sign.</string>
+    <string name="send_speed_up_hint_no_rate">Type a higher fee rate: the same send is built again with a bigger fee, taken from its change, for your signer to sign.</string>
+    <string name="send_speed_up_rate">New fee rate, sat/vB</string>
+    <string name="send_speed_up_build">Build the faster send</string>
+    <string name="send_replaces">This replaces the waiting send %1$s, with a higher fee. Once one of the two is in a block, the other can never be.</string>
     <string name="receive_button">Receive</string>
     <string name="receive_title">Receive to this wallet</string>
     <string name="receive_copy">copy address</string>

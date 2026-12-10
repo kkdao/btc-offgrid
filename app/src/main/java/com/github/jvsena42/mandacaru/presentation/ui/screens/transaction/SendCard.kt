@@ -114,7 +114,7 @@ internal fun SendCard(
                     shape = RoundedCornerShape(12.dp),
                 ) { Text(stringResource(R.string.receive_button)) }
             }
-            HistoryList(uiState.history)
+            HistoryList(uiState.history, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
             if (built == null) {
@@ -211,7 +211,7 @@ private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
  * block or "waiting for a block", and the id to copy.
  */
 @Composable
-private fun HistoryList(history: List<HistoryLine>) {
+private fun HistoryList(history: List<HistoryLine>, canBuild: Boolean, onAction: (SendAction) -> Unit) {
     if (history.isEmpty()) return
     var isOpen by rememberSaveable { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -242,6 +242,7 @@ private fun HistoryList(history: List<HistoryLine>) {
             } ?: stringResource(R.string.send_history_waiting)
             val fee = line.feeSats?.takeIf { net < 0 }?.let { " " + stringResource(R.string.send_history_fee, sats(it)) }.orEmpty()
             Text(where + fee, style = MaterialTheme.typography.bodySmall)
+            if (line.canSpeedUp && canBuild) SpeedUp(line, onAction)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     line.txid.take(TXID_EDGE) + "…" + line.txid.takeLast(TXID_EDGE),
@@ -255,6 +256,40 @@ private fun HistoryList(history: List<HistoryLine>) {
             }
         }
     }
+}
+
+/**
+ * For a send still waiting for a block: a new fee rate, and a button that builds the same
+ * send again at that rate for the signer.
+ */
+@Composable
+private fun SpeedUp(line: HistoryLine, onAction: (SendAction) -> Unit) {
+    var isOpen by rememberSaveable(line.txid) { mutableStateOf(false) }
+    var rate by rememberSaveable(line.txid) { mutableStateOf("") }
+    if (!isOpen) {
+        TextButton(onClick = { isOpen = true }, modifier = Modifier.testTag("button_send_speed_up")) {
+            Text(stringResource(R.string.send_speed_up))
+        }
+        return
+    }
+    Text(
+        line.feeRateSatPerVb?.let { stringResource(R.string.send_speed_up_hint, "%.1f".format(it)) }
+            ?: stringResource(R.string.send_speed_up_hint_no_rate),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedTextField(
+        value = rate,
+        onValueChange = { rate = it },
+        label = { Text(stringResource(R.string.send_speed_up_rate)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().testTag("input_send_speed_up_rate"),
+    )
+    Button(
+        onClick = { onAction(SendAction.OnBump(line.txid, rate)) },
+        modifier = Modifier.fillMaxWidth().testTag("button_send_speed_up_build"),
+        shape = RoundedCornerShape(12.dp),
+    ) { Text(stringResource(R.string.send_speed_up_build)) }
 }
 
 /** How far a read from the network's nodes is, as the library reports it. */
@@ -486,6 +521,14 @@ private fun SendError(error: String) {
 
 @Composable
 private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
+    built.replacesTxid?.let { old ->
+        Text(
+            stringResource(R.string.send_replaces, old.take(TXID_EDGE) + "…" + old.takeLast(TXID_EDGE)),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.testTag("text_send_replaces"),
+        )
+    }
     Text(stringResource(R.string.send_built_check), style = MaterialTheme.typography.bodyMedium)
     built.outputs.forEach { out ->
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

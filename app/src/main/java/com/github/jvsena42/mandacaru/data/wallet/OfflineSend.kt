@@ -1,5 +1,7 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import org.bitcoindevkit.BumpFeeTxBuilder
+import org.bitcoindevkit.Txid
 import org.bitcoindevkit.Address
 import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Amount
@@ -28,6 +30,8 @@ data class BuiltSend(
     val outputs: List<BuiltOutput>,
     val feeSats: Long,
     val feeRateSatPerVb: Double,
+    /** The txid of this wallet's waiting send this one replaces at a higher fee; null for a new send. */
+    val replacesTxid: String? = null,
 )
 
 data class BuiltInput(val outpoint: String, val sats: Long)
@@ -60,6 +64,13 @@ sealed class SendRefusal(message: String) : Exception(message) {
             if (sats > 0) " $sats sats from unconfirmed spends of this wallet count once a block has those spends." else ""
     }
     class Other(detail: String) : SendRefusal("Couldn't build the transaction: $detail")
+    class NotReplaceable : SendRefusal(
+        "Only a send of this wallet that is still waiting for a block, and allows a higher fee, can be sped up.",
+    )
+    class BumpTooLow : SendRefusal("The new fee rate must be higher than the old one, by at least 1 sat/vB.")
+    class NothingToBump : SendRefusal(
+        "The wallet has nothing left to pay the higher fee: the send has no change, and no other coin can be spent now.",
+    )
 }
 
 /** Builds and describes transactions for one open wallet. Every failure is a [SendRefusal]. */
@@ -85,6 +96,53 @@ object OfflineSend {
         }
         return psbt.use { describe(it, wallet, network) }
     }
+
+    /**
+     * The send [txid] of this wallet again, at [feeRateSatPerVb]: same coins and payments, the
+     * higher fee taken from its change, or from more coins when the change is too small. Only a
+     * send of this wallet with no block yet that signals it can be replaced; a coin a new build
+     * would leave out for now (from another waiting send, or mined too recently) is never added.
+     */
+    fun bump(wallet: Wallet, network: Network, txid: String, feeRateSatPerVb: Long): BuiltSend {
+        val id = checkBumpable(wallet, txid, feeRateSatPerVb)
+        val built = runCatching {
+            BumpFeeTxBuilder(id, FeeRate.fromSatPerVb(feeRateSatPerVb.toULong())).finish(wallet).use { psbt ->
+                if (spendsHeldCoin(psbt, wallet)) null else describe(psbt, wallet, network).copy(replacesTxid = txid)
+            }
+        }.getOrElse { e -> throw bumpRefusal(e) }
+        return built ?: throw SendRefusal.NothingToBump()
+    }
+
+    // The txid of a send [bump] can replace at [feeRateSatPerVb], or the refusal saying why not.
+    private fun checkBumpable(wallet: Wallet, txid: String, feeRateSatPerVb: Long): Txid {
+        val id = runCatching { Txid.fromString(txid) }.getOrNull()
+        return when {
+            feeRateSatPerVb < 1 -> throw SendRefusal.FeeRateOutOfRange()
+            id == null || !isReplaceableSend(wallet, txid) -> throw SendRefusal.NotReplaceable()
+            else -> id
+        }
+    }
+
+    private fun bumpRefusal(e: Throwable): Throwable = when (e) {
+        is CreateTxException.FeeRateTooLow, is CreateTxException.FeeTooLow -> SendRefusal.BumpTooLow()
+        is CreateTxException.InsufficientFunds, is CreateTxException.CoinSelection -> SendRefusal.NothingToBump()
+        is CreateTxException -> SendRefusal.Other(e.message ?: e.javaClass.simpleName)
+        else -> e
+    }
+
+    /**
+     * Whether [txid] is a send of this wallet with no block yet whose every input signals it
+     * can be replaced (BIP 125), as the app's sends do.
+     */
+    fun isReplaceableSend(wallet: Wallet, txid: String): Boolean {
+        val canonical = runCatching { wallet.getTx(Txid.fromString(txid)) }.getOrNull() ?: return false
+        if (canonical.chainPosition !is ChainPosition.Unconfirmed) return false
+        return canonical.transaction.use { tx ->
+            wallet.sentAndReceived(tx).sent.toSat() > 0uL && tx.input().all { it.sequence < RBF_LIMIT }
+        }
+    }
+
+    private const val RBF_LIMIT = 0xfffffffeu
 
     /**
      * A coin made by a send of this wallet that no block has yet, change or a payment to its own
@@ -153,17 +211,30 @@ object OfflineSend {
      * Whether every coin [psbt] spends is an unspent coin of [wallet], with the script and
      * amount the PSBT says it has.
      */
-    fun spendsOnlyOwnCoins(psbt: Psbt, wallet: Wallet): Boolean = psbt.extractTxUncheckedFeeRate().use { tx ->
+    fun spendsOnlyOwnCoins(psbt: Psbt, wallet: Wallet, replaces: String? = null): Boolean = psbt.extractTxUncheckedFeeRate().use { tx ->
         val psbtInputs = psbt.input()
+        // A replacement may also spend what the send it replaces spends, while that send waits.
+        val replacedCoins = replaces?.takeIf { isReplaceableSend(wallet, it) }
+            ?.let { id -> wallet.getTx(Txid.fromString(id))?.transaction?.use { r -> r.input().map { it.previousOutput.key() } } }
+            .orEmpty()
         tx.input().withIndex().all { (i, txIn) ->
             val input = psbtInputs.getOrNull(i)
             val claimed = input?.witnessUtxo
                 ?: input?.nonWitnessUtxo?.output()?.getOrNull(txIn.previousOutput.vout.toInt())
             val coin = wallet.getUtxo(txIn.previousOutput)?.txout
+                ?: txIn.previousOutput.takeIf { it.key() in replacedCoins }?.let { ownOutput(wallet, it) }
             claimed != null && coin != null && claimed.value.toSat() == coin.value.toSat() &&
                 claimed.scriptPubkey.toBytes().contentEquals(coin.scriptPubkey.toBytes())
         }
     }
+
+    private fun org.bitcoindevkit.OutPoint.key(): String = "$txid:$vout"
+
+    // The output [outPoint] names, from this wallet's own copy of its transaction, if it pays this wallet.
+    private fun ownOutput(wallet: Wallet, outPoint: org.bitcoindevkit.OutPoint): org.bitcoindevkit.TxOut? =
+        wallet.getTx(outPoint.txid)?.transaction?.use { parent ->
+            parent.output().getOrNull(outPoint.vout.toInt())?.takeIf { wallet.isMine(it.scriptPubkey) }
+        }
 
     /** What [psbt] spends, and the address and amount of each output, read from the PSBT alone. */
     fun coinsAndPayments(psbt: Psbt, network: Network): Pair<List<BuiltInput>, List<Pair<String, Long>>> =

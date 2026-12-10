@@ -116,18 +116,8 @@ class SendViewModel(
             is SendAction.WalletAction -> changeWallet(action)
             is SendAction.ReceiveAction -> onReceive(action)
             is SendAction.OnAddressChanged -> onAddressChanged(action.text)
-            is SendAction.OnPaymentScanned -> {
-                // A new payee starts with no amount: nothing typed for the last one carries over.
-                val payment = parsePaymentText(action.text)
-                _uiState.update {
-                    it.copy(
-                        address = payment.address,
-                        amount = payment.amountSats?.toString().orEmpty(),
-                        isSendAll = false,
-                        error = payment.problem.orEmpty(),
-                    )
-                }
-            }
+            is SendAction.OnPaymentScanned -> onPaymentScanned(action.text)
+            is SendAction.OnBump -> bump(action.txid, action.feeRate)
             // Kept as typed: a build refuses what isn't a whole number, rather than guessing.
             is SendAction.OnAmountChanged -> _uiState.update { it.copy(amount = action.text, error = "") }
             is SendAction.OnSendAllChanged -> _uiState.update { it.copy(isSendAll = action.on, error = "") }
@@ -137,19 +127,50 @@ class SendViewModel(
                 it.copy(isQrVisible = it.built != null && it.hold == null && !it.isSentNotRecorded)
             }
             SendAction.OnDismissQr -> _uiState.update { it.copy(isQrVisible = false) }
-            SendAction.OnStartOver -> {
-                // A draft that can't be removed stays, with its buttons, rather than coming back later.
-                val isSending = pending.isSending()
-                val cleared = !isSending && pending.clear()
-                _uiState.update {
-                    when {
-                        cleared -> it.copy(built = null, isQrVisible = false, error = "")
-                        isSending -> it.copy(error = SENDING)
-                        else -> it.copy(error = NOT_CLEARED)
-                    }
-                }
+            SendAction.OnStartOver -> startOver()
+        }
+    }
+
+    private fun onPaymentScanned(text: String) {
+        // A new payee starts with no amount: nothing typed for the last one carries over.
+        val payment = parsePaymentText(text)
+        _uiState.update {
+            it.copy(
+                address = payment.address,
+                amount = payment.amountSats?.toString().orEmpty(),
+                isSendAll = false,
+                error = payment.problem.orEmpty(),
+            )
+        }
+    }
+
+    private fun startOver() {
+        // A draft that can't be removed stays, with its buttons, rather than coming back later.
+        val isSending = pending.isSending()
+        val cleared = !isSending && pending.clear()
+        _uiState.update {
+            when {
+                cleared -> it.copy(built = null, isQrVisible = false, error = "")
+                isSending -> it.copy(error = SENDING)
+                else -> it.copy(error = NOT_CLEARED)
             }
         }
+    }
+
+    /**
+     * Builds the waiting send [txid] again at the fee rate typed, for the signer, as a draft
+     * like any build: the signer signs it, and it is sent and recorded the same way.
+     */
+    private fun bump(txid: String, feeRateText: String) {
+        val picked = spendable ?: return
+        if (_uiState.value.isBuilding) return
+        val feeRate = wholeNumber(feeRateText)
+        if (feeRate == null) {
+            _uiState.update { it.copy(error = "Type the new fee rate as a whole number of sat/vB.") }
+            return
+        }
+        _uiState.update { it.copy(isBuilding = true, error = "") }
+        viewModelScope.launch { keepBuilt(picked, store.bump(picked, txid, feeRate)) }
     }
 
     private fun onAddressChanged(text: String) {
@@ -313,8 +334,9 @@ class SendViewModel(
             ?: return
         val described = store.withWallet(draft.wallet) { wallet, _ ->
             Psbt(draft.built.psbtBase64).use { psbt ->
-                val usable = OfflineSend.spendsOnlyOwnCoins(psbt, wallet) && !OfflineSend.spendsHeldCoin(psbt, wallet)
-                if (usable) OfflineSend.describe(psbt, wallet, draft.wallet.network) else null
+                val replaces = draft.built.replacesTxid
+                val usable = OfflineSend.spendsOnlyOwnCoins(psbt, wallet, replaces) && !OfflineSend.spendsHeldCoin(psbt, wallet)
+                if (usable) OfflineSend.describe(psbt, wallet, draft.wallet.network).copy(replacesTxid = replaces) else null
             }
         }
         val again = described.getOrNull()
@@ -443,23 +465,28 @@ class SendViewModel(
             return
         }
         _uiState.update { it.copy(isBuilding = true, error = "") }
-        viewModelScope.launch {
-            store.build(picked, SendRequest(state.address, amount, feeRate))
-                .onSuccess { built ->
-                    // Not kept means not checked after a restart, so it isn't offered to the signer.
-                    pending.set(built, picked)
-                        .onSuccess { _uiState.update { it.copy(isBuilding = false, built = built) } }
-                        .onFailure { e ->
-                            _uiState.update { it.copy(isBuilding = false, error = "$NOT_KEPT (${e.message})") }
-                        }
-                }
-                .onFailure { e ->
-                    val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
-                    _uiState.update { it.copy(isBuilding = false, error = text) }
-                }
-            // The change address the build used is saved, so refresh what the card shows.
-            store.summary(picked).getOrNull()?.let { summary ->
-                _uiState.update { it.copy(wallet = SendWallet.Ready(summary, picked.hasKeyOrigin)) }
+        viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate))) }
+    }
+
+    private suspend fun keepBuilt(picked: SpendableDescriptor, result: Result<BuiltSend>) {
+        result
+            .onSuccess { built ->
+                // Not kept means not checked after a restart, so it isn't offered to the signer.
+                pending.set(built, picked)
+                    .onSuccess { _uiState.update { it.copy(isBuilding = false, built = built) } }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isBuilding = false, error = "$NOT_KEPT (${e.message})") }
+                    }
+            }
+            .onFailure { e ->
+                val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
+                _uiState.update { it.copy(isBuilding = false, error = text) }
+            }
+        // The change address the build used is saved, so refresh what the card shows.
+        store.summary(picked).getOrNull()?.let { summary ->
+            _uiState.update {
+                val readAt = (it.wallet as? SendWallet.Ready)?.readAt
+                it.copy(wallet = SendWallet.Ready(summary, picked.hasKeyOrigin, readAt))
             }
         }
     }
@@ -606,6 +633,9 @@ sealed interface SendWallet {
 
 sealed interface SendAction {
     data object OnRefresh : SendAction
+
+    /** Build the waiting send [txid] again at the fee rate [feeRate], as typed. */
+    data class OnBump(val txid: String, val feeRate: String) : SendAction
     /** Showing or hiding the receive address. */
     sealed interface ReceiveAction : SendAction
     data object OnShowReceive : ReceiveAction

@@ -210,6 +210,12 @@ class OfflineWalletStore(
             OfflineSend.build(wallet, spendable.network, request).also { wallet.persist(persister) }
         }
 
+    /** Builds the waiting send [txid] again at [feeRateSatPerVb] ([OfflineSend.bump]); needs no node. */
+    suspend fun bump(spendable: SpendableDescriptor, txid: String, feeRateSatPerVb: Long): Result<BuiltSend> =
+        withWallet(spendable) { wallet, persister ->
+            OfflineSend.bump(wallet, spendable.network, txid, feeRateSatPerVb).also { wallet.persist(persister) }
+        }
+
     /**
      * Records [signedRawHex], a transaction of this wallet that was just sent, as seen but not
      * yet in a block: its coins count as spent and its change as coming, so the next send works
@@ -322,6 +328,8 @@ class OfflineWalletStore(
             feeSats = fee,
             height = height,
             time = time,
+            canSpeedUp = height == null && OfflineSend.isReplaceableSend(wallet, tx.computeTxid().use { it.toString() }),
+            feeRateSatPerVb = fee?.let { it.toDouble() / tx.vsize().toLong() },
         )
     }.sortedWith(HISTORY_ORDER)
 
@@ -406,6 +414,10 @@ data class HistoryLine(
     val feeSats: Long?,
     val height: Long?,
     val time: Long?,
+    /** A send of this wallet still waiting for a block that can be replaced at a higher fee. */
+    val canSpeedUp: Boolean = false,
+    /** The fee over its size, once [feeSats] is known. */
+    val feeRateSatPerVb: Double? = null,
 ) {
     /** What the wallet gained (above 0) or lost (below 0), fee included. */
     val netSats: Long get() = receivedSats - sentSats
