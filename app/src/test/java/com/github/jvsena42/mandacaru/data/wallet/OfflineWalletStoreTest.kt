@@ -284,6 +284,20 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `copies a stopped read left behind are removed, and a read leaves none`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val leftover = java.io.File(folder.root, spendable.fileKey + ".reading-1.sqlite").apply { writeText("old") }
+        val journal = java.io.File(folder.root, spendable.fileKey + ".reading-1.sqlite-journal").apply { writeText("old") }
+
+        peersStore({ w -> WalletFixtures.receive(w, coin0(w)) })
+            .syncFromPeers(spendable, start, kotlin.time.Duration.parse("1m")).getOrThrow()
+
+        assertTrue(!leftover.exists() && !journal.exists())
+        assertTrue(folder.root.listFiles()!!.none { it.name.contains(".reading-") })
+        assertEquals(1, OfflineWalletStore(folder.root).summary(spendable).getOrThrow().coinCount)
+    }
+
+    @Test
     fun `a read whose passes keep finding new transactions saves nothing`() = runTest {
         val store = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
             scans += scan

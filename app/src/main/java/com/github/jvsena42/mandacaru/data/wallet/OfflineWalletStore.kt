@@ -79,15 +79,17 @@ class OfflineWalletStore(
         withContext(io) {
             lock.withLock {
                 runSuspendCatching {
-                    // The read works on a copy of the wallet's file; the file itself changes only
-                    // once the whole read has worked.
+                    // The read works on a copy of the wallet's file, under a name of its own each
+                    // time; the file itself changes only once the whole read has worked, by one
+                    // rename as the last step.
                     openLocked(spendable)
                     dropOpen()
-                    val copy = File(dir, spendable.fileKey + READING_SUFFIX)
-                    walletFile(spendable).copyTo(copy, overwrite = true)
+                    removeCopies(spendable)
+                    val copy = File(dir, spendable.fileKey + READING_MARK + System.nanoTime() + ".sqlite")
                     try {
+                        walletFile(spendable).copyTo(copy)
                         var reading = load(copy, spendable)
-                        try {
+                        val summary = try {
                             val from = readFrom(reading.wallet.checkpoints(), start)
                             val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
                             val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
@@ -111,17 +113,24 @@ class OfflineWalletStore(
                                     known = seen(reading.wallet)
                                 } while (known != before)
                             } ?: error("no answer from the network's nodes in time")
+                            summaryOf(reading.wallet)
                         } finally {
                             reading.close()
                         }
-                        Files.move(copy.toPath(), walletFile(spendable).toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        summaryOf(openLocked(spendable).wallet)
+                        // Atomic or not at all: a rename that fails leaves the wallet's file as it was.
+                        Files.move(copy.toPath(), walletFile(spendable).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                        summary
                     } finally {
-                        copy.delete()
+                        removeCopies(spendable)
                     }
                 }
             }
         }
+
+    // Copies a read left behind, a stopped app's included, with SQLite's files beside them.
+    private fun removeCopies(spendable: SpendableDescriptor) {
+        dir.listFiles { f -> f.name.startsWith(spendable.fileKey + READING_MARK) }?.forEach { it.delete() }
+    }
 
     // What a pass can add: transactions, coins the wallet has held (a known transaction can gain
     // one once a further address is watched), and the addresses watched.
@@ -273,7 +282,7 @@ class OfflineWalletStore(
         // peers looks for as many, and drops a block's payment to an address past them.
         const val LOOKAHEAD = 100u
         const val PEERS_DIR_PREFIX = "peers-"
-        const val READING_SUFFIX = ".reading.sqlite"
+        const val READING_MARK = ".reading-"
         // Addresses a read's filters look for, counted from the first past the last used one:
         // LOOKAHEAD + 1, as the client stops one short of what the wallet watches.
         const val SCAN_SCRIPTS = 101u
