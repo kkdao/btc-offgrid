@@ -29,6 +29,23 @@ class DescriptorQrScannerTest {
     }
 
     @Test
+    fun `a signer's public key QR completes as its single-key wallet`() {
+        val state = scanner.ingest("[73c5da0a/84h/1h/0h]${WalletFixtures.XPUB_84}")
+
+        assertEquals(
+            DescriptorScanState.Complete("wpkh([73c5da0a/84h/1h/0h]${WalletFixtures.XPUB_84}/<0;1>/*)"),
+            state,
+        )
+    }
+
+    @Test
+    fun `a signer's public key QR whose path isn't the key's says why`() {
+        val state = scanner.ingest("[73c5da0a/84h/1h/5h]${WalletFixtures.XPUB_84}")
+
+        assertTrue((state as DescriptorScanState.Error).reason.contains("doesn't match the key"))
+    }
+
+    @Test
     fun `single-frame bare extended key completes`() {
         val state = scanner.ingest(XPUB)
 

@@ -90,7 +90,10 @@ class DefaultDescriptorQrScanner : DescriptorQrScanner {
     }
 
     private fun ingestSingleFrame(text: String): DescriptorScanState =
-        completeWith(DescriptorUtils.extractDescriptor(text))
+        DescriptorUtils.keyExpressionDescriptor(text)?.fold(
+            onSuccess = { completeWith(it) },
+            onFailure = { failWith(it.message ?: NOT_A_DESCRIPTOR) },
+        ) ?: completeWith(DescriptorUtils.extractDescriptor(text))
 
     private fun completeWith(descriptor: String?): DescriptorScanState {
         if (descriptor.isNullOrBlank()) return failWith("This QR code doesn't contain a wallet descriptor")
@@ -107,6 +110,7 @@ class DefaultDescriptorQrScanner : DescriptorQrScanner {
         const val UR_PREFIX = "ur:"
         const val BBQR_PREFIX = "B$"
         const val PROGRESS_CEILING = 0.99f
+        const val NOT_A_DESCRIPTOR = "This QR code doesn't contain a wallet descriptor"
         const val LEGACY_UR_ERROR =
             "This UR type isn't supported yet — on your signer choose " +
                 "'output descriptor' / 'coordination setup', or paste the descriptor"

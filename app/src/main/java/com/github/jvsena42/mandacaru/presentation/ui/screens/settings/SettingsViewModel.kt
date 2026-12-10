@@ -550,7 +550,8 @@ class SettingsViewModel(
     private fun descriptorRejection(input: String): String? = when {
         DescriptorUtils.isPrivateKey(input) ->
             "Private keys are not supported. Please use a public key (xpub, zpub, etc.) or a full descriptor."
-        else -> DescriptorUtils.extendedKeyError(input)
+        else -> DescriptorUtils.keyExpressionDescriptor(input)?.exceptionOrNull()?.message
+            ?: DescriptorUtils.extendedKeyError(input)
     }
 
     private fun openDescriptorScanner() {

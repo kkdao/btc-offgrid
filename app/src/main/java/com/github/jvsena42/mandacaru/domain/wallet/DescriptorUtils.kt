@@ -27,6 +27,13 @@ object DescriptorUtils {
         "xpub", "ypub", "zpub", "tpub", "upub", "vpub",
         "Ypub", "Zpub", "Upub", "Vpub",
     )
+    // A public key as a signer shows it (BIP 380): "[fingerprint/path]key", nothing around it.
+    private val KEY_EXPRESSION_REGEX =
+        Regex("""\[([0-9a-fA-F]{8})((?:/[0-9]{1,10}[hH']?)+)]([xyztuv]pub[1-9A-HJ-NP-Za-km-z]{100,115})""")
+    private const val HARDENED_MARKS = "hH'"
+
+    // The script each single-key path's first step names: BIP 44, 49, 84 and 86.
+    private val SCRIPT_BY_PURPOSE = mapOf(44L to "pkh(%s)", 49L to "sh(wpkh(%s))", 84L to "wpkh(%s)", 86L to "tr(%s)")
     private val JSON_DESCRIPTOR_KEYS = listOf("descriptor", "desc", "output_descriptor")
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
@@ -87,6 +94,7 @@ object DescriptorUtils {
     fun wrapDescriptorIfNeeded(rawInput: String): String {
         val input = sanitize(rawInput)
         if (input.contains("(")) return input
+        keyExpressionDescriptor(input)?.getOrNull()?.let { return it }
 
         val converted = convertSlip132ToStandard(input)
         val keyWithPath = if (converted.contains("/")) converted else "$converted/<0;1>/*"
@@ -126,6 +134,59 @@ object DescriptorUtils {
     }
 
     /**
+     * The single-key descriptor for [text] when it is a public key as a signer shows it,
+     * "[fingerprint/path]xpub" (BIP 380), receiving on path 0 and change on path 1. The script type
+     * comes from the path's first step (BIP 44, 49, 84 or 86), which must be hardened, and a
+     * SLIP-132 key (ypub, zpub and their testnet forms) must name the same type. The key's depth
+     * and child number must be those of the path's length and last step. Null when [text] is not
+     * of that shape; a failure saying why when it is but can't be used.
+     */
+    @Suppress("ReturnCount")
+    fun keyExpressionDescriptor(text: String): Result<String>? {
+        val match = KEY_EXPRESSION_REGEX.matchEntire(sanitize(text)) ?: return null
+        val (fingerprint, path, key) = match.destructured
+        val decoded = base58CheckDecode(key)?.takeIf { it.size == EXTENDED_KEY_LENGTH }
+            ?: return refuse(BAD_KEY)
+        val steps = path.trimStart('/').split('/')
+        val purpose = steps.first()
+        val script = SCRIPT_BY_PURPOSE[purpose.trimEnd { it in HARDENED_MARKS }.toLong()]
+            ?.takeIf { purpose.last() in HARDENED_MARKS }
+            ?: return refuse(NOT_SINGLE_KEY_PATH)
+        val named = when (key.take(PREFIX_CHARS)) {
+            "zpub", "vpub" -> "wpkh(%s)"
+            "ypub", "upub" -> "sh(wpkh(%s))"
+            else -> null
+        }
+        if (named != null && named != script) return refuse(TYPES_DIFFER)
+        val last = steps.last()
+        val child = last.trimEnd { it in HARDENED_MARKS }.toLong() or (if (last.last() in HARDENED_MARKS) HARDENED_BIT else 0L)
+        val keyChild = decoded.sliceArray(CHILD_START until CHILD_START + Int.SIZE_BYTES)
+            .fold(0L) { acc, b -> (acc shl Byte.SIZE_BITS) or (b.toLong() and BYTE_MASK) }
+        if (decoded[DEPTH_INDEX].toInt() and BYTE_MASK.toInt() != steps.size || keyChild != child) {
+            return refuse(PATH_NOT_KEY)
+        }
+        val standard = convertSlip132ToStandard(key)
+        return Result.success(script.format("[${fingerprint.lowercase()}$path]$standard/<0;1>/*"))
+    }
+
+    private fun refuse(reason: String): Result<String> = Result.failure(IllegalArgumentException(reason))
+
+    private const val EXTENDED_KEY_LENGTH = 78
+    private const val DEPTH_INDEX = 4
+    private const val CHILD_START = 9
+    private const val PREFIX_CHARS = 4
+    private const val HARDENED_BIT = 0x80000000L
+    private const val BYTE_MASK = 0xFFL
+    private const val BAD_KEY =
+        "This public key is not valid (bad checksum). Show it on your signer again and scan it."
+    private const val NOT_SINGLE_KEY_PATH =
+        "This public key's path is not one for a single-key wallet. Load the wallet's descriptor instead."
+    private const val TYPES_DIFFER =
+        "This public key's path and its first letters name different address types. Load the wallet's descriptor instead."
+    private const val PATH_NOT_KEY =
+        "This public key's path doesn't match the key. Show it on your signer again and scan it."
+
+    /**
      * Whether [input] holds a private key anywhere a key goes: on its own, or inside a
      * descriptor, after "(", "]" or ",". Both extended keys (xprv and the like) and single
      * keys in WIF count.
@@ -156,6 +217,7 @@ object DescriptorUtils {
         if (trimmed.isEmpty()) return null
         if (looksLikeMultisigSetupFile(trimmed)) return parseMultisigSetupFile(trimmed)
         extractDescriptorFromJson(trimmed)?.let { return it }
+        keyExpressionDescriptor(trimmed)?.let { return it.getOrNull() }
         return if (isDescriptorLike(trimmed)) trimmed else null
     }
 
