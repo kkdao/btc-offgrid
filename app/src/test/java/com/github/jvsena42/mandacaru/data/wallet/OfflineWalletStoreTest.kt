@@ -174,35 +174,87 @@ class OfflineWalletStoreTest {
     private val elsewhere = ByteArray(22).also { it[1] = 0x14 }
     private val scans = mutableListOf<org.bitcoindevkit.ScanType>()
 
-    // Stands in for reads from peers that see a coin and, a block later, its spend paying nothing
-    // back to the wallet. A read applies its blocks newest first, so the spend is only kept once
-    // the coin is known: in a read after the one that found the coin.
-    private fun peersStore(failSecond: Boolean = false) = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
-        scans += scan
-        val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
-        val coin = WalletFixtures.payment(script, 50_000)
-        if (scans.size == 1) {
-            WalletFixtures.receive(wallet, coin)
-        } else {
-            check(!failSecond) { "no peers" }
-            WalletFixtures.receive(wallet, WalletFixtures.sweep(coin, elsewhere, 49_000))
-        }
-    })
+    private fun script(wallet: org.bitcoindevkit.Wallet, index: UInt) =
+        wallet.peekAddress(KeychainKind.EXTERNAL, index).address.scriptPubkey().toBytes()
+
+    // Stands in for passes of a read from peers: pass n does passes[n - 1], or finds nothing new
+    // past the end. A pass applies its blocks newest first, so a coin's spend paying nothing back
+    // to the wallet is only kept by a pass after the one that found the coin.
+    private fun peersStore(vararg passes: (org.bitcoindevkit.Wallet) -> Unit) =
+        OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
+            scans += scan
+            passes.getOrNull(scans.size - 1)?.invoke(wallet)
+        })
+
+    private val coin0 = { w: org.bitcoindevkit.Wallet -> WalletFixtures.payment(script(w, 0u), 50_000, prevByte = 0x21) }
+    private val coin1 = { w: org.bitcoindevkit.Wallet -> WalletFixtures.payment(script(w, 1u), 40_000, prevByte = 0x22) }
 
     @Test
     fun `a coin spent within one read from peers is found spent`() = runTest {
-        val summary = peersStore().syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m")).getOrThrow()
+        val store = peersStore(
+            { w -> WalletFixtures.receive(w, coin0(w)) },
+            { w -> WalletFixtures.receive(w, WalletFixtures.sweep(coin0(w), elsewhere, 49_000)) },
+        )
+
+        val summary = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m")).getOrThrow()
 
         assertEquals(0, summary.coinCount)
-        assertEquals(2, scans.size)
-        // The second read goes over the same blocks, from where the first began.
-        val again = scans[1] as org.bitcoindevkit.ScanType.Recovery
-        assertEquals(296_870u, (again.checkpoint as org.bitcoindevkit.RecoveryPoint.Other).birthday.height)
+        // Until a pass finds nothing new, each over the same blocks from the same start.
+        assertEquals(3, scans.size)
+        scans.forEach {
+            val again = it as org.bitcoindevkit.ScanType.Recovery
+            assertEquals(296_870u, (again.checkpoint as org.bitcoindevkit.RecoveryPoint.Other).birthday.height)
+        }
+    }
+
+    @Test
+    fun `a coin found only by a later pass is found spent too`() = runTest {
+        // The second pass watches a further address and finds its coin, but not yet its spend.
+        val store = peersStore(
+            { w -> WalletFixtures.receive(w, coin0(w)) },
+            { w -> WalletFixtures.receive(w, coin1(w)) },
+            { w -> WalletFixtures.receive(w, WalletFixtures.sweep(coin1(w), elsewhere, 39_000)) },
+        )
+
+        val summary = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m")).getOrThrow()
+
+        assertEquals(1, summary.coinCount)
+        assertEquals(50_000L, summary.pendingSats)
+        assertEquals(4, scans.size)
+    }
+
+    @Test
+    fun `a read whose passes keep finding new transactions saves nothing`() = runTest {
+        val store = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
+            scans += scan
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script(wallet, 0u), 1_000, prevByte = scans.size))
+        })
+
+        val result = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m"))
+
+        assertTrue(result.isFailure)
+        assertEquals(0, store.summary(WalletFixtures.spendable()).getOrThrow().coinCount)
+    }
+
+    @Test
+    fun `a later read starts seven saved blocks back, never before the start`() {
+        fun at(height: Int) = org.bitcoindevkit.BlockId(
+            height.toUInt(),
+            org.bitcoindevkit.BlockHash.fromString("%064x".format(height)),
+        )
+        val genesis = at(0)
+
+        assertEquals(296_870u, readFrom(listOf(genesis), start).height)
+        assertEquals(300_002u, readFrom(listOf(genesis) + (300_000..300_009).map(::at), start).height)
+        assertEquals(296_870u, readFrom(listOf(genesis) + (300_000..300_002).map(::at), start).height)
     }
 
     @Test
     fun `a read from peers that fails part way saves nothing and keeps nothing in memory`() = runTest {
-        val store = peersStore(failSecond = true)
+        val store = peersStore(
+            { w -> WalletFixtures.receive(w, coin0(w)) },
+            { _ -> error("no peers") },
+        )
 
         val result = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m"))
 

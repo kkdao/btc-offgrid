@@ -65,31 +65,33 @@ class OfflineWalletStore(
      * Reads the coins again from ordinary nodes of the wallet's network over compact block
      * filters (BIP 157/158) and saves them; no node of this phone takes part. A wallet never
      * read before is scanned from [start], which must be a block of the chain; after that each
-     * read starts near where the last one ended. Gives up after [limit]. Nothing is saved
-     * unless the whole read works.
+     * read starts a few saved blocks before where the last one ended ([readFrom]). Gives up after
+     * [limit]. Nothing is saved unless the whole read works.
      */
     suspend fun syncFromPeers(spendable: SpendableDescriptor, start: BlockId, limit: Duration): Result<WalletSummary> =
         withContext(io) {
             lock.withLock {
                 runSuspendCatching {
-                    check(stopLastPeers()) { "the last read from the network's nodes is still stopping; try again" }
                     val opened = openLocked(spendable)
                     var saved = false
                     try {
                         val wallet = opened.wallet
-                        val known = wallet.latestCheckpoint()
-                        val firstRead = known.height == 0u
-                        val from = if (firstRead) start else known
+                        val from = readFrom(wallet.checkpoints(), start)
                         val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
                         val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
-                        withTimeoutOrNull(limit) {
-                            val before = wallet.transactions().size
-                            read(wallet, headers, if (firstRead) recovery(start) else ScanType.Sync)
-                            // A read applies its blocks newest first, so a spend paying nothing back to
-                            // this wallet is missed when the coin it spends came in the same read. The
-                            // same blocks read again, with every coin known by then, find it.
-                            if (wallet.transactions().size != before) read(wallet, headers, recovery(from))
+                        // A pass applies its blocks newest first, so a spend paying nothing back to this
+                        // wallet is missed when the coin it spends is found in the same pass. Passes over
+                        // the same blocks go on until one finds nothing new: by then every coin it could
+                        // find was known before it began, so it saw each one's spend.
+                        val settled = withTimeoutOrNull(limit) {
+                            var known = txids(wallet)
+                            (1..MAX_PASSES).any {
+                                read(wallet, headers, ScanType.Recovery(LOOKAHEAD, RecoveryPoint.Other(from)))
+                                val now = txids(wallet)
+                                (now == known).also { known = now }
+                            }
                         } ?: error("no answer from the network's nodes in time")
+                        check(settled) { "the network's nodes kept giving new transactions; try again" }
                         wallet.persist(opened.persister)
                         saved = true
                         summaryOf(wallet)
@@ -101,10 +103,12 @@ class OfflineWalletStore(
             }
         }
 
-    private fun recovery(from: BlockId) = ScanType.Recovery(LOOKAHEAD, RecoveryPoint.Other(from))
+    private fun txids(wallet: Wallet): Set<String> =
+        wallet.transactions().map { it.transaction.use { tx -> tx.computeTxid().use { id -> id.toString() } } }.toSet()
 
     // One read from peers: its node runs on a thread of its own until stopped here.
     private suspend fun readPeers(wallet: Wallet, headers: File, scan: ScanType) {
+        check(stopLastPeers()) { "the last read from the network's nodes is still stopping; try again" }
         val parts = CbfBuilder().dataDir(headers.absolutePath).scanType(scan).build(wallet)
         parts.node.run()
         try {
@@ -240,6 +244,8 @@ class OfflineWalletStore(
         const val PEERS_DIR_PREFIX = "peers-"
         const val SHUTDOWN_WAIT_NANOS = 5_000_000_000L
         const val STOP_POLL_MILLIS = 50L
+        // Passes over the same blocks before a read that keeps finding new transactions gives up.
+        const val MAX_PASSES = 5
     }
 }
 
@@ -256,3 +262,17 @@ data class WalletSummary(
     val awaitingSats: Long = 0,
     val youngSats: Long = 0,
 )
+
+// Saved blocks back from the newest where a later read starts: bdk's own reorg depth.
+private const val REORG_DEPTH = 7
+
+/**
+ * Where a read from peers starts, given the wallet's [saved] blocks: the one [REORG_DEPTH] back
+ * from the newest, as bdk does in case the newest were replaced, and [start] for a wallet never
+ * read. Never before [start]: a wallet with few saved blocks would go back to the first block.
+ */
+internal fun readFrom(saved: List<BlockId>, start: BlockId): BlockId {
+    val newestFirst = saved.sortedByDescending { it.height }
+    val back = newestFirst.getOrNull(REORG_DEPTH) ?: newestFirst.lastOrNull()
+    return back?.takeIf { it.height > start.height } ?: start
+}
