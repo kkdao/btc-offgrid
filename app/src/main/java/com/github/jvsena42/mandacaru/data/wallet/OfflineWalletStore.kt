@@ -242,6 +242,13 @@ class OfflineWalletStore(
     suspend fun summary(spendable: SpendableDescriptor): Result<WalletSummary> =
         withWallet(spendable) { wallet, _ -> summaryOf(wallet) }
 
+    /**
+     * The wallet's transactions as last read, newest first: waiting ones (sent by this phone,
+     * or seen but in no block yet) before confirmed ones, which go by height.
+     */
+    suspend fun history(spendable: SpendableDescriptor): Result<List<HistoryLine>> =
+        withWallet(spendable) { wallet, _ -> historyOf(wallet) }
+
     /** Runs [block] on the open wallet for [spendable], opening its file first if needed. */
     suspend fun <T> withWallet(spendable: SpendableDescriptor, block: (Wallet, Persister) -> T): Result<T> =
         withContext(io) {
@@ -287,6 +294,26 @@ class OfflineWalletStore(
 
     // Coins from unconfirmed spends of this wallet are shown apart, not as money to spend; mined
     // coins too young to spend count as pending, with what no block has yet.
+    private fun historyOf(wallet: Wallet): List<HistoryLine> = wallet.transactions().map { canonical ->
+        val tx = canonical.transaction
+        val values = wallet.sentAndReceived(tx)
+        val fee = runCatching { wallet.calculateFee(tx).toSat().toLong() }.getOrNull()
+        val position = canonical.chainPosition
+        val height: Long? = (position as? ChainPosition.Confirmed)?.confirmationBlockTime?.blockId?.height?.toLong()
+        val time: Long? = when (position) {
+            is ChainPosition.Confirmed -> position.confirmationBlockTime.confirmationTime.toLong()
+            is ChainPosition.Unconfirmed -> position.timestamp?.toLong()
+        }
+        HistoryLine(
+            txid = tx.computeTxid().use { id -> id.toString() },
+            sentSats = values.sent.toSat().toLong(),
+            receivedSats = values.received.toSat().toLong(),
+            feeSats = fee,
+            height = height,
+            time = time,
+        )
+    }.sortedWith(HISTORY_ORDER)
+
     private fun summaryOf(wallet: Wallet): WalletSummary {
         val (awaiting, others) = wallet.listUnspent().partition { OfflineSend.awaitsBlock(wallet, it) }
         val (young, coins) = others.partition { OfflineSend.isImmature(wallet, it) }
@@ -315,6 +342,11 @@ class OfflineWalletStore(
         const val SCAN_SCRIPTS = 101u
         const val SHUTDOWN_WAIT_NANOS = 5_000_000_000L
         const val STOP_POLL_MILLIS = 50L
+
+        // Waiting ones first, then by height and time, newest first.
+        val HISTORY_ORDER: Comparator<HistoryLine> = compareBy<HistoryLine> { it.height != null }
+            .thenByDescending { it.height ?: 0L }
+            .thenByDescending { it.time ?: 0L }
     }
 }
 
@@ -350,3 +382,20 @@ internal fun readFrom(saved: List<BlockId>, start: BlockId): BlockId {
 data class ReadProgress(val pass: Int, val percent: Int, val height: Long)
 
 private const val PERCENT = 100
+
+/**
+ * One transaction of the wallet: what it took from the wallet ([sentSats], fee included) and
+ * paid into it ([receivedSats]); [feeSats] when the wallet knows every coin it spends. [height]
+ * is null while it waits for a block; [time] is the block's time, or when it was first seen.
+ */
+data class HistoryLine(
+    val txid: String,
+    val sentSats: Long,
+    val receivedSats: Long,
+    val feeSats: Long?,
+    val height: Long?,
+    val time: Long?,
+) {
+    /** What the wallet gained (above 0) or lost (below 0), fee included. */
+    val netSats: Long get() = receivedSats - sentSats
+}

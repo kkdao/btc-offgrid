@@ -340,6 +340,18 @@
     <string name="send_wallet_read_starting">Finding the network\'s nodes…</string>
     <string name="send_wallet_read_progress">%1$d%% of pass %2$d, at block %3$d. A pass that finds something new is followed by another.</string>
     <string name="send_wallet_read_at">Read %1$s.</string>
+    <plurals name="send_history_open">
+        <item quantity="one">recent transactions (%d)</item>
+        <item quantity="other">recent transactions (%d)</item>
+    </plurals>
+    <string name="send_history_close">hide the transactions</string>
+    <string name="send_history_in">Received %1$s sats</string>
+    <string name="send_history_out">Sent %1$s sats, fee included</string>
+    <string name="send_history_block">In block %1$d.</string>
+    <string name="send_history_block_at">In block %1$d, %2$s.</string>
+    <string name="send_history_waiting">Waiting for a block. A send made by radio shows here until a read finds it in a block.</string>
+    <string name="send_history_fee">Fee %1$s sats.</string>
+    <string name="send_history_copy">copy id</string>
     <string name="send_wallet_refresh">Read the coins again</string>
     <string name="send_wallet_name">Wallet: key %1$s, %2$s, %3$s</string>
     <string name="send_wallet_name_no_key">Wallet: no key fingerprint, %1$s, %2$s</string>

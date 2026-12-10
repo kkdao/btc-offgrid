@@ -55,6 +55,8 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
+import androidx.compose.ui.platform.LocalClipboardManager
 import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
 import android.text.format.DateUtils
 import androidx.compose.material3.LinearProgressIndicator
@@ -104,6 +106,7 @@ internal fun SendCard(
             }
             WalletPicker(uiState.wallets, onAction)
             WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
+            HistoryList(uiState.history)
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
             if (built == null) {
@@ -190,6 +193,57 @@ private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
     PendingSend.Hold.MISMATCH -> R.string.send_hold_mismatch
     PendingSend.Hold.UNCHECKED -> R.string.send_hold_unchecked
     PendingSend.Hold.RECEIPT_UNREADABLE -> R.string.send_hold_receipt
+}
+
+/**
+ * The wallet's transactions as last read, folded away by default: the amount in or out, the
+ * block or "waiting for a block", and the id to copy.
+ */
+@Composable
+private fun HistoryList(history: List<HistoryLine>) {
+    if (history.isEmpty()) return
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    TextButton(onClick = { isOpen = !isOpen }, modifier = Modifier.testTag("button_send_history")) {
+        Text(
+            if (isOpen) {
+                stringResource(R.string.send_history_close)
+            } else {
+                pluralStringResource(R.plurals.send_history_open, history.size, history.size)
+            },
+        )
+    }
+    if (!isOpen) return
+    history.take(HISTORY_SHOWN).forEach { line ->
+        Column(modifier = Modifier.fillMaxWidth().testTag("item_send_history")) {
+            val net = line.netSats
+            Text(
+                stringResource(if (net >= 0) R.string.send_history_in else R.string.send_history_out, sats(kotlin.math.abs(net))),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (net >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            val where = line.height?.let { h ->
+                val date = line.time?.let { t ->
+                    DateUtils.formatDateTime(context, t * MILLIS, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+                }
+                if (date != null) stringResource(R.string.send_history_block_at, h, date) else stringResource(R.string.send_history_block, h)
+            } ?: stringResource(R.string.send_history_waiting)
+            val fee = line.feeSats?.takeIf { net < 0 }?.let { " " + stringResource(R.string.send_history_fee, sats(it)) }.orEmpty()
+            Text(where + fee, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    line.txid.take(TXID_EDGE) + "…" + line.txid.takeLast(TXID_EDGE),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(line.txid)) }) {
+                    Text(stringResource(R.string.send_history_copy))
+                }
+            }
+        }
+    }
 }
 
 /** How far a read from the network's nodes is, as the library reports it. */
@@ -551,3 +605,5 @@ private const val QR_DISPLAY_DP = 280
 
 private const val MILLIS = 1000L
 private const val PERCENT_F = 100f
+private const val HISTORY_SHOWN = 20
+private const val TXID_EDGE = 8

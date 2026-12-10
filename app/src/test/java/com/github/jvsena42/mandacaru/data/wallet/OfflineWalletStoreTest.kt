@@ -94,6 +94,33 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `the history lists a send made here before the coin it spent, with its fee`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        store.withWallet(spendable) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
+            wallet.persist(persister)
+        }.getOrThrow()
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val change = built.outputs.single { it.kind == OutputKind.CHANGE }.sats
+        val sentHex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
+            psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
+        }
+        store.applySent(spendable, sentHex, nowSeconds = 2).getOrThrow()
+
+        val history = store.history(spendable).getOrThrow()
+
+        assertEquals(2, history.size)
+        val (sent, received) = history
+        assertEquals(change - 50_000, sent.netSats)
+        assertEquals(50_000 - 30_000 - change, sent.feeSats)
+        assertEquals(null, sent.height)
+        assertEquals(2L, sent.time)
+        assertEquals(50_000L, received.netSats)
+    }
+
+    @Test
     fun `a sent transaction spending coins this wallet never held is not recorded`() = runTest {
         val store = OfflineWalletStore(folder.root)
         // Built from a coin of another wallet file: this one never held it.

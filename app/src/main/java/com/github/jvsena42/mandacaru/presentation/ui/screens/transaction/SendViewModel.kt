@@ -7,6 +7,7 @@ import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.wallet.BuiltMatch
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
+import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
@@ -202,7 +203,7 @@ class SendViewModel(
             spendable = (wallet as? SendWallet.Picked)?.descriptor
             val picked = spendable
             if (picked == null) {
-                _uiState.update { it.copy(wallet = wallet, wallets = choices, isSyncing = false, syncNote = "") }
+                _uiState.update { it.copy(wallet = wallet, wallets = choices, history = emptyList(), isSyncing = false, syncNote = "") }
             } else {
                 _uiState.update { it.copy(wallets = choices) }
                 readCoins(picked, node, senderOnly, asked)
@@ -331,28 +332,28 @@ class SendViewModel(
         val saved = store.summary(picked).getOrNull()
         val readAt = wallets.readAt(picked.fileKey)
         val offNote = notReadingNote(senderOnly, picked.network, node)
+        val savedHistory = store.history(picked).getOrNull().orEmpty()
         _uiState.update {
             it.copy(
                 wallet = SendWallet.Ready(saved, picked.hasKeyOrigin, readAt),
+                history = savedHistory,
                 isSyncing = reading,
                 readProgress = null,
                 syncNote = if (reading) "" else offNote,
             )
         }
         if (!reading) return
-        val synced = when {
-            peers == null -> store.sync(picked, "tcp://${node?.electrumAddress}")
-            else -> peersBlocked()?.let { Result.failure(IllegalStateException(it)) }
-                ?: peers(picked) { progress -> _uiState.update { it.copy(readProgress = progress) } }
-        }
+        val synced = readNow(picked, peers, node)
         val now = nowSeconds()
         if (synced.isSuccess) wallets.markRead(picked.fileKey, now)
         val fresh = synced.getOrNull()
+        val freshHistory = if (fresh != null) store.history(picked).getOrNull().orEmpty() else savedHistory
         val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
         val failNote = if (fromPeers) NOTE_PEERS_FAILED else NOTE_SYNC_FAILED
         _uiState.update {
             it.copy(
                 wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin, if (fresh != null) now else readAt),
+                history = freshHistory,
                 isSyncing = false,
                 readProgress = null,
                 syncNote = if (fresh != null) "" else failNote + failed,
@@ -360,6 +361,16 @@ class SendViewModel(
         }
         // The read may show a coin of the draft spent by now, or still waiting for a block.
         if (fresh != null) checkRestoredDraft()
+    }
+
+    private suspend fun readNow(
+        picked: SpendableDescriptor,
+        peers: (suspend (SpendableDescriptor, (ReadProgress) -> Unit) -> Result<WalletSummary>)?,
+        node: RunningNode?,
+    ): Result<WalletSummary> = when {
+        peers == null -> store.sync(picked, "tcp://${node?.electrumAddress}")
+        else -> peersBlocked()?.let { Result.failure(IllegalStateException(it)) }
+            ?: peers(picked) { progress -> _uiState.update { it.copy(readProgress = progress) } }
     }
 
     // Why the coins shown weren't read now.
@@ -504,6 +515,8 @@ data class SendUiState(
     /** The wallets kept on this phone for the picked network, the one in use first. */
     val wallets: List<WalletChoice> = emptyList(),
     val isSyncing: Boolean = false,
+    /** The wallet's transactions as last read, waiting ones first. */
+    val history: List<HistoryLine> = emptyList(),
     /** How far a read from the network's nodes is; null when none reports. */
     val readProgress: ReadProgress? = null,
     /** Why the coins shown may be old; empty when they are what the node has now. */
