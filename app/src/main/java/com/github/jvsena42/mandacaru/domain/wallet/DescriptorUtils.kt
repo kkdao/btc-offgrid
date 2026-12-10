@@ -297,6 +297,9 @@ object DescriptorUtils {
         return base58CheckEncode(decoded)
     }
 
+    /** The Base58Check text of [payload]: the payload, then the first 4 bytes of its double SHA-256. */
+    fun base58Check(payload: ByteArray): String = base58CheckEncode(payload)
+
     // --- Base58Check ---
 
     private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"

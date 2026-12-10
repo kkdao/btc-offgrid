@@ -69,7 +69,8 @@ class DefaultDescriptorQrScanner : DescriptorQrScanner {
                 is URAccountDescriptor ->
                     completeWith(decoded.outputDescriptors.firstOrNull()?.source)
                 is ByteArray -> completeWith(DescriptorUtils.extractDescriptor(String(decoded)))
-                is CryptoOutput, is CryptoAccount -> failWith(LEGACY_UR_ERROR)
+                is CryptoOutput -> completeWith(decoded.toDescriptorText())
+                is CryptoAccount -> failWith(LEGACY_UR_ERROR)
                 else -> failWith("This QR code doesn't contain a wallet descriptor")
             }
         }.getOrElse { failWith(it.message ?: "Failed to decode the wallet descriptor") }

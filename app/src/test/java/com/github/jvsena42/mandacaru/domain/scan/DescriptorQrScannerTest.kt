@@ -2,7 +2,11 @@ package com.github.jvsena42.mandacaru.domain.scan
 
 import com.sparrowwallet.hummingbird.UR
 import com.sparrowwallet.hummingbird.UREncoder
+import com.github.jvsena42.mandacaru.data.wallet.WalletFixtures
+import com.sparrowwallet.hummingbird.registry.CryptoCoinInfo
 import com.sparrowwallet.hummingbird.registry.CryptoHDKey
+import com.sparrowwallet.hummingbird.registry.CryptoKeypath
+import com.sparrowwallet.hummingbird.registry.pathcomponent.IndexPathComponent
 import com.sparrowwallet.hummingbird.registry.CryptoOutput
 import com.sparrowwallet.hummingbird.registry.ScriptExpression
 import com.sparrowwallet.hummingbird.registry.UROutputDescriptor
@@ -91,6 +95,69 @@ class DescriptorQrScannerTest {
         )
 
         val state = scanner.ingest(UREncoder.encode(cryptoOutput.toUR()))
+
+        assertTrue(state is DescriptorScanState.Error)
+    }
+
+    // Sparrow's descriptor QR for a single key wallet: a crypto-output with the account key, its
+    // fingerprint, path and network, as SettingsController.getUROutputDescriptor makes it.
+    private fun sparrowOutput(
+        tpub: String = WalletFixtures.XPUB_84,
+        scripts: List<ScriptExpression> = listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH),
+        private: Boolean = false,
+    ): CryptoOutput {
+        val raw = base58(tpub)
+        val origin = CryptoKeypath(
+            listOf(IndexPathComponent(84, true), IndexPathComponent(1, true), IndexPathComponent(0, true)),
+            byteArrayOf(0x73, 0xc5.toByte(), 0xda.toByte(), 0x0a),
+        )
+        val key = CryptoHDKey(
+            false, raw.copyOfRange(45, 78), raw.copyOfRange(13, 45),
+            CryptoCoinInfo(CryptoCoinInfo.Type.BITCOIN, CryptoCoinInfo.Network.TESTNET), origin, null,
+            raw.copyOfRange(5, 9),
+        )
+        val hd = if (private) {
+            CryptoHDKey(true, ByteArray(33) { 1 }, raw.copyOfRange(13, 45), null, origin, null, raw.copyOfRange(5, 9))
+        } else {
+            key
+        }
+        return CryptoOutput(scripts, hd)
+    }
+
+    // Base58Check payload (no checksum) of an extended key.
+    private fun base58(text: String): ByteArray {
+        val alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        var n = java.math.BigInteger.ZERO
+        text.forEach { n = n * java.math.BigInteger.valueOf(58) + java.math.BigInteger.valueOf(alphabet.indexOf(it).toLong()) }
+        val bytes = n.toByteArray().let { if (it.size > 82) it.copyOfRange(it.size - 82, it.size) else it }
+        return bytes.copyOfRange(0, 78)
+    }
+
+    @Test
+    fun `sparrow's crypto-output descriptor QR completes with the wallet's descriptor`() {
+        val state = scanner.ingest(UREncoder.encode(sparrowOutput().toUR()))
+
+        assertEquals(
+            DescriptorScanState.Complete("wpkh([73c5da0a/84h/1h/0h]${WalletFixtures.XPUB_84}/<0;1>/*)"),
+            state,
+        )
+    }
+
+    @Test
+    fun `a nested segwit crypto-output keeps both script wrappers`() {
+        val scripts = listOf(ScriptExpression.SCRIPT_HASH, ScriptExpression.WITNESS_PUBLIC_KEY_HASH)
+
+        val state = scanner.ingest(UREncoder.encode(sparrowOutput(scripts = scripts).toUR()))
+
+        assertEquals(
+            DescriptorScanState.Complete("sh(wpkh([73c5da0a/84h/1h/0h]${WalletFixtures.XPUB_84}/<0;1>/*))"),
+            state,
+        )
+    }
+
+    @Test
+    fun `a crypto-output with a private key is refused`() {
+        val state = scanner.ingest(UREncoder.encode(sparrowOutput(private = true).toUR()))
 
         assertTrue(state is DescriptorScanState.Error)
     }
