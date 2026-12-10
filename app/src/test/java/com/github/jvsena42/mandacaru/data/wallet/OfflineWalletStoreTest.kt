@@ -204,6 +204,8 @@ class OfflineWalletStoreTest {
         scans.forEach {
             val again = it as org.bitcoindevkit.ScanType.Recovery
             assertEquals(296_870u, (again.checkpoint as org.bitcoindevkit.RecoveryPoint.Other).birthday.height)
+            // The client looks at this many addresses from the first: one past the 100 the wallet watches.
+            assertEquals(101u, again.usedScriptIndex)
         }
     }
 
@@ -225,22 +227,60 @@ class OfflineWalletStoreTest {
 
     @Test
     fun `a coin of a known transaction found by a later pass is found spent too`() = runTest {
-        // One payment to the 141st address, past the 100 watched at first, and to the 51st: the
-        // first pass holds it with one coin (the wallet watches further only after the 51st), the
-        // second sees its other coin but not yet that coin's spend, with no new transaction.
+        // One payment to the 141st address, past the 100 watched at first, and to the 51st: taken
+        // in once, the wallet holds only the second coin. A pass sees a coin's spend only if that
+        // coin was held before it began.
         val batch = { w: org.bitcoindevkit.Wallet ->
             WalletFixtures.batch(listOf(script(w, 140u) to 20_000L, script(w, 50u) to 30_000L), prevByte = 0x23)
         }
-        val store = peersStore(
-            { w -> WalletFixtures.receive(w, batch(w)) },
-            { w -> WalletFixtures.receive(w, batch(w)) },
-            { w -> WalletFixtures.receive(w, WalletFixtures.sweep(batch(w), elsewhere, 19_000, vout = 0)) },
-        )
+        val store = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
+            scans += scan
+            val payment = batch(wallet)
+            val farCoin = wallet.listOutput().any { out ->
+                out.outpoint.vout == 0u && out.outpoint.txid.toString() == payment.computeTxid().toString()
+            }
+            when {
+                scans.size == 1 -> WalletFixtures.receive(wallet, payment)
+                farCoin -> WalletFixtures.receive(wallet, WalletFixtures.sweep(payment, elsewhere, 19_000, vout = 0))
+            }
+        })
 
         val summary = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m")).getOrThrow()
 
         assertEquals(1, summary.coinCount)
         assertEquals(30_000L, summary.pendingSats)
+    }
+
+    @Test
+    fun `a coin of a held payment the wallet only indexes when reopened is found spent`() = runTest {
+        // One payment to the 231st, 151st and 100th addresses, in that order. Taken in once, the
+        // wallet holds only its last coin; as with a pass's update, later passes don't index a
+        // payment held already. A pass sees a coin's spend only if that coin was held before it.
+        val batch = { w: org.bitcoindevkit.Wallet ->
+            WalletFixtures.batch(
+                listOf(script(w, 230u) to 20_000L, script(w, 150u) to 30_000L, script(w, 99u) to 40_000L),
+                prevByte = 0x24,
+            )
+        }
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
+            scans += scan
+            val payment = batch(wallet)
+            val farCoin = wallet.listOutput().any { out ->
+                out.outpoint.vout == 0u && out.outpoint.txid.toString() == payment.computeTxid().toString()
+            }
+            when {
+                scans.size == 1 -> WalletFixtures.receive(wallet, payment)
+                farCoin -> WalletFixtures.receive(wallet, WalletFixtures.sweep(payment, elsewhere, 19_000, vout = 0))
+            }
+        })
+
+        store.syncFromPeers(spendable, start, kotlin.time.Duration.parse("1m")).getOrThrow()
+
+        // Opened again from its file, as after a restart, the wallet shows only coins not spent.
+        val reopened = OfflineWalletStore(folder.root).summary(spendable).getOrThrow()
+        assertEquals(2, reopened.coinCount)
+        assertEquals(70_000L, reopened.pendingSats)
     }
 
     @Test

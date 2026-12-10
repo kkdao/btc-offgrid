@@ -22,6 +22,8 @@ import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.UnconfirmedTx
 import org.bitcoindevkit.Wallet
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlin.time.Duration
 
 /**
@@ -44,7 +46,11 @@ class OfflineWalletStore(
     private var stopping: CbfComponents? = null
 
     private class OpenWallet(val key: String, val wallet: Wallet, val persister: Persister) {
+        private var closed = false
+
         fun close() {
+            if (closed) return
+            closed = true
             wallet.close()
             persister.close()
         }
@@ -73,32 +79,45 @@ class OfflineWalletStore(
         withContext(io) {
             lock.withLock {
                 runSuspendCatching {
-                    val opened = openLocked(spendable)
-                    var saved = false
+                    // The read works on a copy of the wallet's file; the file itself changes only
+                    // once the whole read has worked.
+                    openLocked(spendable)
+                    dropOpen()
+                    val copy = File(dir, spendable.fileKey + READING_SUFFIX)
+                    walletFile(spendable).copyTo(copy, overwrite = true)
                     try {
-                        val wallet = opened.wallet
-                        val from = readFrom(wallet.checkpoints(), start)
-                        val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
-                        val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
-                        // A pass applies its blocks newest first, so a spend paying nothing back to this
-                        // wallet is missed when the coin it spends is found in the same pass. Passes over
-                        // the same blocks go on until one finds nothing new, no transaction, coin or
-                        // address: by then every coin it could find was known before it began, so it saw
-                        // each one's spend. Only the time limit ends a read that keeps finding more.
-                        withTimeoutOrNull(limit) {
-                            var known = seen(wallet)
-                            do {
-                                read(wallet, headers, ScanType.Recovery(LOOKAHEAD, RecoveryPoint.Other(from)))
-                                val before = known
-                                known = seen(wallet)
-                            } while (known != before)
-                        } ?: error("no answer from the network's nodes in time")
-                        wallet.persist(opened.persister)
-                        saved = true
-                        summaryOf(wallet)
+                        var reading = load(copy, spendable)
+                        try {
+                            val from = readFrom(reading.wallet.checkpoints(), start)
+                            val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
+                            val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
+                            // A pass applies its blocks newest first, so a spend paying nothing back to
+                            // this wallet is missed when the coin it spends is found in the same pass.
+                            // Passes over the same blocks go on until one finds nothing new, no
+                            // transaction, coin or address: by then every coin it could find was known
+                            // before it began, so it saw each one's spend. After each pass the copy is
+                            // saved and opened again: opening indexes every transaction held against
+                            // every address now watched, which applying a pass doesn't do for a
+                            // transaction held already. Only the time limit ends a read that keeps
+                            // finding more.
+                            withTimeoutOrNull(limit) {
+                                var known = seen(reading.wallet)
+                                do {
+                                    read(reading.wallet, headers, ScanType.Recovery(SCAN_SCRIPTS, RecoveryPoint.Other(from)))
+                                    reading.wallet.persist(reading.persister)
+                                    reading.close()
+                                    reading = load(copy, spendable)
+                                    val before = known
+                                    known = seen(reading.wallet)
+                                } while (known != before)
+                            } ?: error("no answer from the network's nodes in time")
+                        } finally {
+                            reading.close()
+                        }
+                        Files.move(copy.toPath(), walletFile(spendable).toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        summaryOf(openLocked(spendable).wallet)
                     } finally {
-                        // The wallet in memory may hold a read that isn't saved: open the file again next time.
-                        if (!saved) dropOpen()
+                        copy.delete()
                     }
                 }
             }
@@ -206,7 +225,12 @@ class OfflineWalletStore(
         open?.close()
         open = null
         dir.mkdirs()
-        val file = File(dir, spendable.fileKey + ".sqlite")
+        return load(walletFile(spendable), spendable).also { open = it }
+    }
+
+    private fun walletFile(spendable: SpendableDescriptor) = File(dir, spendable.fileKey + ".sqlite")
+
+    private fun load(file: File, spendable: SpendableDescriptor): OpenWallet {
         val persister = Persister.newSqlite(file.absolutePath)
         val wallet = try {
             Descriptor(spendable.text, spendable.network.kind()).use { descriptor ->
@@ -222,7 +246,7 @@ class OfflineWalletStore(
             persister.close()
             throw e
         }
-        return OpenWallet(spendable.fileKey, wallet, persister).also { open = it }
+        return OpenWallet(spendable.fileKey, wallet, persister)
     }
 
     // Coins from unconfirmed spends of this wallet are shown apart, not as money to spend; mined
@@ -249,6 +273,10 @@ class OfflineWalletStore(
         // peers looks for as many, and drops a block's payment to an address past them.
         const val LOOKAHEAD = 100u
         const val PEERS_DIR_PREFIX = "peers-"
+        const val READING_SUFFIX = ".reading.sqlite"
+        // Addresses a read's filters look for, counted from the first past the last used one:
+        // LOOKAHEAD + 1, as the client stops one short of what the wallet watches.
+        const val SCAN_SCRIPTS = 101u
         const val SHUTDOWN_WAIT_NANOS = 5_000_000_000L
         const val STOP_POLL_MILLIS = 50L
     }
