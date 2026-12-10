@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -186,11 +187,12 @@ class MeshtasticRadioLinkTest {
     }
 
     @Test
-    fun `every region but unset can be picked`() = runTest {
+    fun `only regions the firmware has a band for can be picked`() = runTest {
         val regions = MeshtasticRadioLink(RadioLog(), backgroundScope).regions
 
         assertTrue(regions.containsAll(listOf("JP", "EU_868", "US", "PH_915", "TH")))
-        assertFalse(regions.contains("UNSET"))
+        assertEquals(RadioRegions.BANDS.keys, regions.toSet())
+        listOf("UNSET", "UA_868", "EU_874", "EU_917").forEach { assertFalse(it, regions.contains(it)) }
     }
 
     @Test

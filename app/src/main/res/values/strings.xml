@@ -277,7 +277,9 @@
     <string name="radio_region_not_read">not read from the radio yet</string>
     <string name="radio_region_change">change region</string>
     <string name="radio_region_close">close the list</string>
-    <string name="radio_region_hint">Pick the region of the country you are in now. Another country\'s region may be against the law there. The radio may restart.</string>
+    <string name="radio_region_hint">Type the country you are in now, then tap its first line. Tap its second line only if your radio is made for that band: the band is on the radio\'s box or shop page. Another country\'s region may be against the law there. The radio may restart.</string>
+    <string name="radio_region_search">Country you are in now</string>
+    <string name="radio_region_no_match">No country matches. Check the spelling: the list has the countries Meshtastic names a region for.</string>
     <string name="radio_field_pairing">pairing</string>
     <string name="radio_field_battery">battery</string>
     <string name="radio_battery_low">The radio\'s battery is low. Charge it before sending.</string>

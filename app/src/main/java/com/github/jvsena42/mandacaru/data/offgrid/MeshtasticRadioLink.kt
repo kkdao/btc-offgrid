@@ -8,6 +8,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
@@ -427,8 +428,11 @@ class MeshtasticRadioLink(
             else -> RadioSettingResult.NOT_CONFIRMED
         }
 
-        /** Every region a radio can be set to; UNSET would stop it sending. */
-        private val REGIONS = RegionCode.entries.filter { it != RegionCode.UNSET }
+        /**
+         * The regions a radio can be set to: those with a band the firmware knows. UNSET would
+         * stop it sending, and a code the library has but the firmware lacks would too.
+         */
+        private val REGIONS = RegionCode.entries.filter { it.name in RadioRegions.BANDS }
 
         /** [current] with [region] as its region; the rest kept. */
         fun withRegion(current: LoRaConfig, region: RegionCode): LoRaConfig = current.newBuilder().region(region).build()

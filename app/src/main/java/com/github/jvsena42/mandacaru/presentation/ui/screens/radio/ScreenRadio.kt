@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
@@ -245,7 +247,7 @@ private fun OwnRadioDetails(own: OwnRadio) {
         } else {
             TerminalField(
                 label = stringResource(R.string.radio_field_region),
-                value = own.region ?: stringResource(R.string.radio_region_not_read),
+                value = own.region?.let { RadioRegions.describe(it) } ?: stringResource(R.string.radio_region_not_read),
                 modifier = Modifier.testTag("radio_own_region"),
             )
         }
@@ -273,10 +275,14 @@ private fun OwnRadioDetails(own: OwnRadio) {
     }
 }
 
-/** A button that opens the list of regions; picking one sets it on the connected radio. */
+/**
+ * A button that opens a search by country; each match shows the region and its band, and
+ * picking one sets that region on the connected radio.
+ */
 @Composable
 private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     var isOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TerminalButton(
             text = stringResource(if (isOpen) R.string.radio_region_close else R.string.radio_region_change),
@@ -286,13 +292,31 @@ private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioA
         )
         if (!isOpen) return@Column
         TerminalHint(stringResource(R.string.radio_region_hint))
-        uiState.regions.forEach { region ->
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text(stringResource(R.string.radio_region_search)) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("radio_region_search"),
+        )
+        if (query.isBlank()) return@Column
+        val choices = RadioRegions.choices(query, uiState.regions)
+        if (choices.isEmpty()) {
+            TerminalHint(stringResource(R.string.radio_region_no_match), modifier = Modifier.testTag("radio_region_no_match"))
+        }
+        choices.forEach { choice ->
             val onPick = {
                 isOpen = false
-                onAction(RadioAction.OnPickRegion(own.id, region))
+                query = ""
+                onAction(RadioAction.OnPickRegion(own.id, choice.region))
             }
-            PanelRow(onClick = onPick, tag = "radio_region_item", isLit = region == own.region) {
-                Text(region, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
+            PanelRow(onClick = onPick, tag = "radio_region_item", isLit = choice.region == own.region) {
+                Column {
+                    Text(choice.country, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
+                    Text(RadioRegions.describe(choice.region), color = TerminalColors.Text, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
