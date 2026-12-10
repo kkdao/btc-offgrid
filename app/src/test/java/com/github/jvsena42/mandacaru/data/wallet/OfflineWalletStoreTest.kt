@@ -224,13 +224,34 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `a coin of a known transaction found by a later pass is found spent too`() = runTest {
+        // One payment to the 141st address, past the 100 watched at first, and to the 51st: the
+        // first pass holds it with one coin (the wallet watches further only after the 51st), the
+        // second sees its other coin but not yet that coin's spend, with no new transaction.
+        val batch = { w: org.bitcoindevkit.Wallet ->
+            WalletFixtures.batch(listOf(script(w, 140u) to 20_000L, script(w, 50u) to 30_000L), prevByte = 0x23)
+        }
+        val store = peersStore(
+            { w -> WalletFixtures.receive(w, batch(w)) },
+            { w -> WalletFixtures.receive(w, batch(w)) },
+            { w -> WalletFixtures.receive(w, WalletFixtures.sweep(batch(w), elsewhere, 19_000, vout = 0)) },
+        )
+
+        val summary = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m")).getOrThrow()
+
+        assertEquals(1, summary.coinCount)
+        assertEquals(30_000L, summary.pendingSats)
+    }
+
+    @Test
     fun `a read whose passes keep finding new transactions saves nothing`() = runTest {
         val store = OfflineWalletStore(folder.root, peersRead = { wallet, _, scan ->
             scans += scan
-            WalletFixtures.receive(wallet, WalletFixtures.payment(script(wallet, 0u), 1_000, prevByte = scans.size))
+            kotlinx.coroutines.delay(10)
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script(wallet, 0u), 1_000, prevByte = scans.size % 256))
         })
 
-        val result = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("1m"))
+        val result = store.syncFromPeers(WalletFixtures.spendable(), start, kotlin.time.Duration.parse("2s"))
 
         assertTrue(result.isFailure)
         assertEquals(0, store.summary(WalletFixtures.spendable()).getOrThrow().coinCount)

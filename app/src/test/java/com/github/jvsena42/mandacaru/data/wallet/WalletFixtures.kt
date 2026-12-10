@@ -40,19 +40,38 @@ object WalletFixtures {
         return Transaction(out.toByteArray())
     }
 
-    /** A transaction spending output 0 of [coin] whole to [script], with nothing coming back. */
-    fun sweep(coin: Transaction, script: ByteArray, sats: Long): Transaction {
+    /** A transaction spending output [vout] of [coin] whole to [script], with nothing coming back. */
+    fun sweep(coin: Transaction, script: ByteArray, sats: Long, vout: Int = 0): Transaction {
         val out = ByteArrayOutputStream()
         out.write(le(2, 4))
         out.write(1)
         out.write(coin.computeTxid().use { it.serialize() })
-        out.write(le(0, 4))
+        out.write(le(vout.toLong(), 4))
         out.write(0)
         out.write(le(0xffffffffL, 4))
         out.write(1)
         out.write(le(sats, 8))
         out.write(script.size)
         out.write(script)
+        out.write(le(0, 4))
+        return Transaction(out.toByteArray())
+    }
+
+    /** One payment to several [outputs], scripts with their sats, from a made up coin [prevByte] repeated. */
+    fun batch(outputs: List<Pair<ByteArray, Long>>, prevByte: Int): Transaction {
+        val out = ByteArrayOutputStream()
+        out.write(le(2, 4))
+        out.write(1)
+        repeat(32) { out.write(prevByte) }
+        out.write(le(0, 4))
+        out.write(0)
+        out.write(le(0xffffffffL, 4))
+        out.write(outputs.size)
+        outputs.forEach { (script, sats) ->
+            out.write(le(sats, 8))
+            out.write(script.size)
+            out.write(script)
+        }
         out.write(le(0, 4))
         return Transaction(out.toByteArray())
     }

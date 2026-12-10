@@ -12,6 +12,7 @@ import org.bitcoindevkit.CbfBuilder
 import org.bitcoindevkit.CbfComponents
 import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Descriptor
+import org.bitcoindevkit.KeychainKind
 import org.bitcoindevkit.ElectrumClient
 import org.bitcoindevkit.LoadWithPersistException
 import org.bitcoindevkit.Persister
@@ -81,17 +82,17 @@ class OfflineWalletStore(
                         val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
                         // A pass applies its blocks newest first, so a spend paying nothing back to this
                         // wallet is missed when the coin it spends is found in the same pass. Passes over
-                        // the same blocks go on until one finds nothing new: by then every coin it could
-                        // find was known before it began, so it saw each one's spend.
-                        val settled = withTimeoutOrNull(limit) {
-                            var known = txids(wallet)
-                            (1..MAX_PASSES).any {
+                        // the same blocks go on until one finds nothing new, no transaction, coin or
+                        // address: by then every coin it could find was known before it began, so it saw
+                        // each one's spend. Only the time limit ends a read that keeps finding more.
+                        withTimeoutOrNull(limit) {
+                            var known = seen(wallet)
+                            do {
                                 read(wallet, headers, ScanType.Recovery(LOOKAHEAD, RecoveryPoint.Other(from)))
-                                val now = txids(wallet)
-                                (now == known).also { known = now }
-                            }
+                                val before = known
+                                known = seen(wallet)
+                            } while (known != before)
                         } ?: error("no answer from the network's nodes in time")
-                        check(settled) { "the network's nodes kept giving new transactions; try again" }
                         wallet.persist(opened.persister)
                         saved = true
                         summaryOf(wallet)
@@ -103,8 +104,14 @@ class OfflineWalletStore(
             }
         }
 
-    private fun txids(wallet: Wallet): Set<String> =
-        wallet.transactions().map { it.transaction.use { tx -> tx.computeTxid().use { id -> id.toString() } } }.toSet()
+    // What a pass can add: transactions, coins the wallet has held (a known transaction can gain
+    // one once a further address is watched), and the addresses watched.
+    private fun seen(wallet: Wallet): List<Any?> = listOf(
+        wallet.transactions().map { it.transaction.use { tx -> tx.computeTxid().use { id -> id.toString() } } }.toSet(),
+        wallet.listOutput().map { "${it.outpoint.txid}:${it.outpoint.vout}" }.toSet(),
+        wallet.derivationIndex(KeychainKind.EXTERNAL),
+        wallet.derivationIndex(KeychainKind.INTERNAL),
+    )
 
     // One read from peers: its node runs on a thread of its own until stopped here.
     private suspend fun readPeers(wallet: Wallet, headers: File, scan: ScanType) {
@@ -244,8 +251,6 @@ class OfflineWalletStore(
         const val PEERS_DIR_PREFIX = "peers-"
         const val SHUTDOWN_WAIT_NANOS = 5_000_000_000L
         const val STOP_POLL_MILLIS = 50L
-        // Passes over the same blocks before a read that keeps finding new transactions gives up.
-        const val MAX_PASSES = 5
     }
 }
 
