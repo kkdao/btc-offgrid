@@ -668,6 +668,22 @@ class SendViewModelTest {
         }
 
     @Test
+    fun `Receive shows the wallet's next unpaid address, and hides it`() = runTest(dispatcher) {
+        fund(50_000)
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)
+        senderOnly = true
+        val vm = viewModel()
+
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+
+        // Address 0 was paid by the funding, so the next one is shown.
+        assertEquals(1L, vm.uiState.value.receive?.index)
+        vm.onAction(SendAction.OnDismissReceive)
+        assertNull(vm.uiState.value.receive)
+    }
+
+    @Test
     fun `the wallet can't be changed while a built transaction waits`() = runTest(dispatcher) {
         fund(50_000)
         com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)

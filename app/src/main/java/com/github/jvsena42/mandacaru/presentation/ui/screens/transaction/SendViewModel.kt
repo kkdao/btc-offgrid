@@ -13,6 +13,7 @@ import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
+import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.SendRefusal
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
@@ -113,6 +114,7 @@ class SendViewModel(
         when (action) {
             SendAction.OnRefresh -> load(asked = true)
             is SendAction.WalletAction -> changeWallet(action)
+            is SendAction.ReceiveAction -> onReceive(action)
             is SendAction.OnAddressChanged -> onAddressChanged(action.text)
             is SendAction.OnPaymentScanned -> {
                 // A new payee starts with no amount: nothing typed for the last one carries over.
@@ -234,6 +236,25 @@ class SendViewModel(
             }
             _uiState.update { it.copy(error = "") }
             load()
+        }
+    }
+
+    // Hides the receive address, or shows the wallet in use's next unpaid receive address, shown with its key and number so the
+    // signer can confirm the address is its own.
+    private fun onReceive(action: SendAction.ReceiveAction) {
+        if (action == SendAction.OnDismissReceive) {
+            _uiState.update { it.copy(receive = null) }
+            return
+        }
+        val picked = spendable ?: return
+        viewModelScope.launch {
+            val address = store.receiveAddress(picked)
+            _uiState.update { state ->
+                address.fold(
+                    onSuccess = { state.copy(receive = it, error = "") },
+                    onFailure = { e -> state.copy(error = RECEIVE_FAILED + (e.message?.let { m -> " ($m)" }.orEmpty())) },
+                )
+            }
         }
     }
 
@@ -473,6 +494,7 @@ class SendViewModel(
                 " coins the wallet saved before. Restart the node to read them again."
         const val NOTE_TAP_TO_READ =
             "These are the coins this phone saved before. To read them again, connect to Wi-Fi and tap Read the coins again."
+        const val RECEIVE_FAILED = "Couldn't get a receive address from the wallet on this phone."
         const val WALLET_BUSY = "Send or start over the built transaction before changing the wallet."
         const val WALLET_NOT_CHANGED = "Couldn't change the wallets kept on this phone. Try again."
         const val NOT_KEPT =
@@ -515,6 +537,8 @@ data class SendUiState(
     /** The wallets kept on this phone for the picked network, the one in use first. */
     val wallets: List<WalletChoice> = emptyList(),
     val isSyncing: Boolean = false,
+    /** The receive address on show; null when none is. */
+    val receive: ReceiveAddress? = null,
     /** The wallet's transactions as last read, waiting ones first. */
     val history: List<HistoryLine> = emptyList(),
     /** How far a read from the network's nodes is; null when none reports. */
@@ -582,6 +606,10 @@ sealed interface SendWallet {
 
 sealed interface SendAction {
     data object OnRefresh : SendAction
+    /** Showing or hiding the receive address. */
+    sealed interface ReceiveAction : SendAction
+    data object OnShowReceive : ReceiveAction
+    data object OnDismissReceive : ReceiveAction
     /** A change to the wallets kept on this phone. */
     sealed interface WalletAction : SendAction
 

@@ -94,6 +94,25 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `the receive address stays the same until it is paid, then the next one is given`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+
+        val first = store.receiveAddress(spendable).getOrThrow()
+        assertEquals(first, store.receiveAddress(spendable).getOrThrow())
+        assertEquals(0L, first.index)
+        assertTrue(first.address.startsWith("tb1q"))
+
+        store.withWallet(spendable) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
+            wallet.persist(persister)
+        }.getOrThrow()
+
+        assertEquals(1L, OfflineWalletStore(folder.root).receiveAddress(spendable).getOrThrow().index)
+    }
+
+    @Test
     fun `the history lists a send made here before the coin it spent, with its fee`() = runTest {
         val spendable = WalletFixtures.spendable()
         val store = OfflineWalletStore(folder.root)

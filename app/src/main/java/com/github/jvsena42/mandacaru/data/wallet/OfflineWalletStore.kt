@@ -249,6 +249,17 @@ class OfflineWalletStore(
     suspend fun history(spendable: SpendableDescriptor): Result<List<HistoryLine>> =
         withWallet(spendable) { wallet, _ -> historyOf(wallet) }
 
+    /**
+     * The first receive address no transaction has paid yet, with its number on the receive
+     * path; the same one until it is paid, so asking again gives no gap in the addresses.
+     */
+    suspend fun receiveAddress(spendable: SpendableDescriptor): Result<ReceiveAddress> =
+        withWallet(spendable) { wallet, persister ->
+            val info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+            wallet.persist(persister)
+            ReceiveAddress(info.address.use { it.toString() }, info.index.toLong())
+        }
+
     /** Runs [block] on the open wallet for [spendable], opening its file first if needed. */
     suspend fun <T> withWallet(spendable: SpendableDescriptor, block: (Wallet, Persister) -> T): Result<T> =
         withContext(io) {
@@ -399,3 +410,6 @@ data class HistoryLine(
     /** What the wallet gained (above 0) or lost (below 0), fee included. */
     val netSats: Long get() = receivedSats - sentSats
 }
+
+/** A receive address of the wallet and its [index] on the receive path (…/0/index). */
+data class ReceiveAddress(val address: String, val index: Long)

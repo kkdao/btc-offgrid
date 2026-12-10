@@ -55,6 +55,7 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import androidx.compose.ui.platform.LocalClipboardManager
 import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
@@ -106,6 +107,13 @@ internal fun SendCard(
             }
             WalletPicker(uiState.wallets, onAction)
             WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
+            if (uiState.wallet is SendWallet.Ready) {
+                OutlinedButton(
+                    onClick = { onAction(SendAction.OnShowReceive) },
+                    modifier = Modifier.fillMaxWidth().testTag("button_send_receive"),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text(stringResource(R.string.receive_button)) }
+            }
             HistoryList(uiState.history)
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
@@ -182,6 +190,9 @@ internal fun SendCard(
             },
             onDismiss = { isPayeeScannerVisible = false },
         )
+    }
+    uiState.receive?.let { receive ->
+        ReceiveSheet(receive, uiState.wallets.firstOrNull { it.isInUse }, onDismiss = { onAction(SendAction.OnDismissReceive) })
     }
     val built = uiState.built
     if (uiState.isQrVisible && built != null) {
@@ -509,6 +520,65 @@ private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/**
+ * The next unpaid receive address as a QR and as text, with the key and address number it
+ * comes from, and how to check on the signer that the address is its own before using it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val image = remember(receive.address) { encodeQr(receive.address, size = QR_SIZE_PX) }
+    val clipboard = LocalClipboardManager.current
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.receive_title), style = MaterialTheme.typography.titleLarge)
+            if (image != null) {
+                Box(
+                    modifier = Modifier
+                        .size(QR_DISPLAY_DP.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(bitmap = image, contentDescription = null, modifier = Modifier.size((QR_DISPLAY_DP - 16).dp))
+                }
+            }
+            Text(
+                receive.address,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("text_receive_address"),
+            )
+            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(receive.address)) }) {
+                Text(stringResource(R.string.receive_copy))
+            }
+            Text(
+                wallet?.fingerprint?.let { stringResource(R.string.receive_from_key, receive.index, it) }
+                    ?: stringResource(R.string.receive_from_no_key, receive.index),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                stringResource(R.string.receive_check),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.close))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
