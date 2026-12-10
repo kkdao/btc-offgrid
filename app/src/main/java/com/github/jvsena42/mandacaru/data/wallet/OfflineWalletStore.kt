@@ -1,26 +1,34 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.bitcoindevkit.BlockId
+import org.bitcoindevkit.CbfBuilder
 import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.ElectrumClient
 import org.bitcoindevkit.LoadWithPersistException
 import org.bitcoindevkit.Persister
+import org.bitcoindevkit.RecoveryPoint
+import org.bitcoindevkit.ScanType
 import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.UnconfirmedTx
 import org.bitcoindevkit.Wallet
 import java.io.File
+import kotlin.time.Duration
 
 /**
  * The coins of one [SpendableDescriptor], kept in a file so they are there with no internet.
  *
- * The coins come from the phone's own node: its Electrum server on 127.0.0.1 answers from the
- * node's wallet, which keeps answering while the phone is offline. Each descriptor and network
- * has its own file under [dir]. One wallet is open at a time.
+ * The coins come from the phone's own node, whose Electrum server on 127.0.0.1 answers from the
+ * node's wallet ([sync]), or from ordinary nodes of the network over compact block filters
+ * ([syncFromPeers]). Each descriptor and network has its own file under [dir]. One wallet is
+ * open at a time.
  */
 class OfflineWalletStore(
     private val dir: File,
@@ -46,6 +54,43 @@ class OfflineWalletStore(
             }
             wallet.persist(persister)
             summaryOf(wallet)
+        }
+
+    /**
+     * Reads the coins again from ordinary nodes of the wallet's network over compact block
+     * filters (BIP 157/158) and saves them; no node of this phone takes part. A wallet never
+     * read before is scanned from [start], which must be a block of the chain; after that each
+     * read starts where the last one ended. Gives up after [limit].
+     */
+    suspend fun syncFromPeers(spendable: SpendableDescriptor, start: BlockId, limit: Duration): Result<WalletSummary> =
+        withContext(io) {
+            lock.withLock {
+                runSuspendCatching {
+                    val opened = openLocked(spendable)
+                    val wallet = opened.wallet
+                    val scan = if (wallet.latestCheckpoint().height == 0u) {
+                        ScanType.Recovery(RECOVERY_SCRIPTS, RecoveryPoint.Other(start))
+                    } else {
+                        ScanType.Sync
+                    }
+                    val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
+                    val parts = CbfBuilder().dataDir(headers.absolutePath).scanType(scan).build(wallet)
+                    val runner = Thread { runCatching { parts.node.run() } }.apply {
+                        isDaemon = true
+                        start()
+                    }
+                    try {
+                        val update = withTimeoutOrNull(limit) { parts.client.update() }
+                            ?: error("no answer from the network's nodes in time")
+                        update.use { wallet.applyUpdate(it) }
+                    } finally {
+                        runCatching { parts.client.shutdown() }
+                        runner.join(SHUTDOWN_WAIT_MILLIS)
+                    }
+                    wallet.persist(opened.persister)
+                    summaryOf(wallet)
+                }
+            }
         }
 
     /**
@@ -145,6 +190,10 @@ class OfflineWalletStore(
         const val STOP_GAP = 20uL
         const val BATCH_SIZE = 10uL
         const val LOOKAHEAD = 25u
+        // Addresses of each kind a first read from peers looks for, used or not.
+        const val RECOVERY_SCRIPTS = 100u
+        const val PEERS_DIR_PREFIX = "peers-"
+        const val SHUTDOWN_WAIT_MILLIS = 5_000L
     }
 }
 

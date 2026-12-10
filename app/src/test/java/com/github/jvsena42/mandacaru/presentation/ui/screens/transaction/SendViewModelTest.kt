@@ -57,6 +57,12 @@ class SendViewModelTest {
     }
 
     private val preferences = MapPreferences().apply { strings[PreferenceKeys.CURRENT_NETWORK] = "SIGNET" }
+
+    // The node's Electrum server answers for signet in these tests unless a test says otherwise.
+    private var peersOn = false
+    private val peerReads = mutableListOf<com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor>()
+    private var peerAnswer: Result<com.github.jvsena42.mandacaru.data.wallet.WalletSummary> =
+        Result.failure(IllegalStateException("no peers in this test"))
     private var senderOnly = false
     private var node: RunningNode? = null
     private var pending = PendingSend()
@@ -70,6 +76,7 @@ class SendViewModelTest {
         pending = pending,
         // A phone waits for its node with no end; a test that runs until idle can't.
         nodeWaitLimit = kotlin.time.Duration.parse("1m"),
+        readFromPeers = if (peersOn) { { peerReads += it; peerAnswer } } else null,
     ).also { advanceUntilIdle() }
 
     private suspend fun fund(sats: Long) {
@@ -133,6 +140,85 @@ class SendViewModelTest {
 
         val wallet = vm.uiState.value.wallet as SendWallet.Ready
         assertEquals(1, wallet.summary?.coinCount)
+    }
+
+    @Test
+    fun `on signet the coins are read from the network's nodes, with this phone's node not synced`() = runTest(dispatcher) {
+        peersOn = true
+        fund(50_000)
+        peerAnswer = Result.success(store.summary(WalletFixtures.spendable()).getOrThrow().copy(tipHeight = 334_584))
+        loaded(WalletFixtures.WPKH)
+        // The node runs but its Electrum server would not answer: it is never asked.
+        node = RunningNode("SIGNET", "38332", java.io.File("cookie"), "127.0.0.1:1")
+
+        val vm = viewModel()
+
+        assertEquals(listOf(WalletFixtures.spendable()), peerReads)
+        val wallet = vm.uiState.value.wallet as SendWallet.Ready
+        assertEquals(334_584L, wallet.summary?.tipHeight)
+        assertEquals("", vm.uiState.value.syncNote)
+        assertFalse(vm.uiState.value.isSyncing)
+        // Remembered for Sender only runs, as a read from the node is.
+        assertTrue(preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS].orEmpty().startsWith("SIGNET "))
+    }
+
+    @Test
+    fun `a wallet on bitcoin is read from this phone's node, never from other nodes`() = runTest(dispatcher) {
+        peersOn = true
+        preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "BITCOIN"
+        // BIP84's account key for the test mnemonic on bitcoin.
+        loaded(
+            "wpkh([73c5da0a/84'/0'/0']xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvq" +
+                "AQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V/<0;1>/*)",
+        )
+        node = RunningNode("BITCOIN", "8332", java.io.File("cookie"), "127.0.0.1:1")
+
+        val vm = viewModel()
+
+        assertTrue(vm.uiState.value.wallet is SendWallet.Ready)
+        assertTrue(peerReads.isEmpty())
+        assertTrue(vm.uiState.value.syncNote.startsWith("Couldn't read the coins from this phone's node"))
+    }
+
+    @Test
+    fun `a failed read from the network's nodes keeps the saved coins and says why`() = runTest(dispatcher) {
+        peersOn = true
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+
+        val vm = viewModel()
+
+        assertEquals(1, peerReads.size)
+        val wallet = vm.uiState.value.wallet as SendWallet.Ready
+        assertEquals(1, wallet.summary?.coinCount)
+        assertTrue(vm.uiState.value.syncNote.startsWith("Couldn't read the coins from the network's nodes"))
+        assertTrue(vm.uiState.value.syncNote.contains("no peers in this test"))
+    }
+
+    @Test
+    fun `a Sender only run reads nothing from the network's nodes`() = runTest(dispatcher) {
+        peersOn = true
+        fund(50_000)
+        preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS] = "SIGNET " + WalletFixtures.WPKH
+        senderOnly = true
+
+        val vm = viewModel()
+
+        assertTrue(peerReads.isEmpty())
+        assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+    }
+
+    @Test
+    fun `with Tor for every peer the network's nodes are not asked`() = runTest(dispatcher) {
+        peersOn = true
+        preferences.strings[PreferenceKeys.TOR_MODE] = "ALL"
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+
+        val vm = viewModel()
+
+        assertTrue(peerReads.isEmpty())
+        assertTrue(vm.uiState.value.syncNote.contains("Tor for every peer is on"))
     }
 
     @Test
@@ -499,7 +585,7 @@ class SendViewModelTest {
         loaded(WalletFixtures.WPKH)
         node = null
         // Not left to run until idle, which would let the wait for the node run out.
-        val vm = SendViewModel(status, preferences, { node }, { senderOnly }, store, pending)
+        val vm = SendViewModel(status, preferences, { node }, { senderOnly }, store, pending, readFromPeers = null)
         runCurrent()
         assertTrue(vm.uiState.value.syncNote.contains("isn't running"))
 

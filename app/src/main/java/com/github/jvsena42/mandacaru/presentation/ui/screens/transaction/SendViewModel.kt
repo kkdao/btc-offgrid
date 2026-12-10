@@ -19,6 +19,8 @@ import com.github.jvsena42.mandacaru.data.wallet.WalletSummary
 import com.github.jvsena42.mandacaru.data.wallet.bdkNetworkNamed
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.WalletDescriptorStatus
+import com.github.jvsena42.mandacaru.domain.settings.TorMode
+import com.github.jvsena42.mandacaru.domain.settings.getTorMode
 import com.github.jvsena42.mandacaru.domain.wallet.parsePaymentText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,8 +32,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import org.bitcoindevkit.Address
+import org.bitcoindevkit.BlockHash
+import org.bitcoindevkit.BlockId
 import org.bitcoindevkit.Network
 import org.bitcoindevkit.Psbt
 
@@ -39,6 +44,7 @@ import org.bitcoindevkit.Psbt
  * Builds a transaction with no internet, from the coins the wallet saved while the phone's node
  * could see them, and holds it for the signer.
  */
+@Suppress("LongParameterList") // The rest are test hooks with a phone's defaults.
 class SendViewModel(
     private val descriptors: StateFlow<WalletDescriptorStatus>,
     private val preferences: PreferencesDataSource,
@@ -51,6 +57,13 @@ class SendViewModel(
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / MILLIS_PER_SECOND },
     /** How long the card waits for the node to count as running; with no end on a phone. */
     private val nodeWaitLimit: Duration = Duration.INFINITE,
+    /**
+     * Reads a signet wallet's coins from ordinary signet nodes; null to read them from this
+     * phone's node instead, as on other networks.
+     */
+    private val readFromPeers: (suspend (SpendableDescriptor) -> Result<WalletSummary>)? = {
+        store.syncFromPeers(it, SIGNET_START, PEERS_LIMIT)
+    },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -168,7 +181,7 @@ class SendViewModel(
             if (picked == null) {
                 _uiState.update { it.copy(wallet = wallet, isSyncing = false, syncNote = "") }
             } else {
-                readCoins(picked, node)
+                readCoins(picked, node, senderOnly)
             }
         }
     }
@@ -247,32 +260,44 @@ class SendViewModel(
     }
 
     /**
-     * Shows the coins [picked] saved, then reads them again from [node], the node running on
-     * this phone, if it runs on the wallet's network.
+     * Shows the coins [picked] saved, then reads them again: on signet with [readFromPeers] from
+     * ordinary nodes, as this phone's node can't count on signet's few proof servers to sync;
+     * on other networks from
+     * [node], the node running on this phone, if it runs on the wallet's network. A Sender only
+     * run reads nothing.
      */
-    private suspend fun readCoins(picked: SpendableDescriptor, node: RunningNode?) {
+    private suspend fun readCoins(picked: SpendableDescriptor, node: RunningNode?, senderOnly: Boolean) {
+        val peers = readFromPeers.takeIf { !senderOnly && picked.network == Network.SIGNET }
+        val fromPeers = peers != null
         // Only a node on the wallet's own network is asked, at the address it was started with,
         // and only its listing is remembered for Sender only runs.
         val nodeUp = node != null && node.network == picked.network.name && node.electrumAddress.isNotEmpty()
-        val notSaved = if (nodeUp && !saveDescriptor(picked)) " $NOTE_NOT_SAVED" else ""
+        val reading = fromPeers || nodeUp
+        val notSaved = if (reading && !saveDescriptor(picked)) " $NOTE_NOT_SAVED" else ""
         val saved = store.summary(picked).getOrNull()
         val offNote = if (node == null) NOTE_NODE_OFF else NOTE_NODE_OTHER_NETWORK
         _uiState.update {
             it.copy(
                 wallet = SendWallet.Ready(saved, picked.hasKeyOrigin),
-                isSyncing = nodeUp,
-                syncNote = (if (nodeUp) "" else offNote) + notSaved,
+                isSyncing = reading,
+                syncNote = (if (reading) "" else offNote) + notSaved,
             )
         }
-        if (node == null || !nodeUp) return
-        val synced = store.sync(picked, "tcp://${node.electrumAddress}")
+        if (!reading) return
+        val synced = when {
+            peers == null -> store.sync(picked, "tcp://${node?.electrumAddress}")
+            runSuspendCatching { preferences.getTorMode() }.getOrDefault(TorMode.ALL) == TorMode.ALL ->
+                Result.failure(IllegalStateException(TOR_ALL_PEERS))
+            else -> peers(picked)
+        }
         val fresh = synced.getOrNull()
         val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
+        val failNote = if (fromPeers) NOTE_PEERS_FAILED else NOTE_SYNC_FAILED
         _uiState.update {
             it.copy(
                 wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin),
                 isSyncing = false,
-                syncNote = (if (fresh != null) "" else NOTE_SYNC_FAILED + failed) + notSaved,
+                syncNote = (if (fresh != null) "" else failNote + failed) + notSaved,
             )
         }
         // The read may show a coin of the draft spent by now, or still waiting for a block.
@@ -401,6 +426,17 @@ class SendViewModel(
             "This phone's node isn't running, so these are the coins the wallet saved before."
         const val NOTE_SYNC_FAILED =
             "Couldn't read the coins from this phone's node, so these are the coins the wallet saved before."
+        const val NOTE_PEERS_FAILED =
+            "Couldn't read the coins from the network's nodes, so these are the coins the wallet saved before."
+        const val TOR_ALL_PEERS = "Tor for every peer is on, and this read doesn't go through Tor"
+        val PEERS_LIMIT = 15.minutes
+
+        // Floresta 0.9.1's own signet checkpoint (chainparams.rs, assume-valid and assume-utreexo):
+        // a first read from signet nodes starts there, so coins received before it aren't found.
+        val SIGNET_START = BlockId(
+            296_870u,
+            BlockHash.fromString("000000068d38e9cfa53268a08b32dab55118a58e5212729b016ee3c9c66387a6"),
+        )
     }
 }
 
