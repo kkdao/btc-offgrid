@@ -337,6 +337,7 @@
     <string name="send_hold_receipt">The saved copy says this transaction may have been sent, but its signed transaction can\'t be read. Nothing can be sent from it. Search for it once online, then tap Start over.</string>
     <string name="send_sent_not_recorded">This transaction was sent, and this phone hasn\'t finished recording it. Tap Read the coins again to finish.</string>
     <string name="send_wallet_never_read">The wallet hasn\'t read its coins yet. While online, tap Read the coins again.</string>
+    <string name="send_wallet_read_just_now">just now</string>
     <string name="send_wallet_none_yet">No coins read yet.</string>
     <string name="send_wallet_unreadable">Couldn\'t open the saved wallet file.</string>
     <string name="send_wallet_no_origin">This wallet\'s key has no fingerprint and path in front of it, so most signers won\'t sign what is built here. Load the descriptor your signer exports, which has them.</string>

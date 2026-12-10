@@ -424,12 +424,7 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
             )
             val awaiting = if (s.awaitingSats > 0) " " + stringResource(R.string.send_wallet_awaiting, sats(s.awaitingSats)) else ""
             val young = if (s.youngSats > 0) " " + stringResource(R.string.send_wallet_young, sats(s.youngSats)) else ""
-            val readAt = wallet.readAt?.let {
-                " " + stringResource(
-                    R.string.send_wallet_read_at,
-                    DateUtils.getRelativeTimeSpanString(it * MILLIS, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS),
-                )
-            }.orEmpty()
+            val readAt = wallet.readAt?.let { " " + readAtText(it) }.orEmpty()
             ready + awaiting + young + readAt
         } ?: stringResource(R.string.send_wallet_unreadable)
         is SendWallet.Picked -> stringResource(R.string.send_wallet_loading)
@@ -573,6 +568,18 @@ private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+private fun readAtText(readAtSeconds: Long): String {
+    val now = System.currentTimeMillis()
+    // Under a minute reads as "0 minutes ago" otherwise.
+    val ago = if (now - readAtSeconds * MILLIS < DateUtils.MINUTE_IN_MILLIS) {
+        stringResource(R.string.send_wallet_read_just_now)
+    } else {
+        DateUtils.getRelativeTimeSpanString(readAtSeconds * MILLIS, now, DateUtils.MINUTE_IN_MILLIS)
+    }
+    return stringResource(R.string.send_wallet_read_at, ago)
 }
 
 /**
