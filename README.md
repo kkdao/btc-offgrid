@@ -82,12 +82,12 @@ flowchart LR
    find a radio: if it is off, tap **turn on location**, turn it on, then
    come back and scan again.
 3. **Load your wallet on the sender, while it is online.** Settings,
-   **Public key or descriptor**: **Scan QR** and scan the public key QR your signer
-   shows, or paste it and tap **Load**. Let the node sync,
-   then open the Transactions tab: the **Send with no internet** card reads
-   your coins from the node and saves them on the phone. Wait until it stops
-   saying it is reading the coins, and check that its balance and block
-   height match your wallet before you go offline.
+   **Public key or descriptor**: **Scan QR** and scan the public key QR your
+   signer shows, or paste it and tap **Load**. Let the node sync, then open
+   the Transactions tab: the **Send with no internet** card reads your coins
+   from the node, shows how far the read is, and saves them on the phone.
+   Wait until it stops saying it is reading the coins, and check that its
+   balance and block height match your wallet before you go offline.
 4. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the sender, turn on **Sender only** if you
    like, once step 3 is done: no bitcoin node runs on it then, and it builds
@@ -96,6 +96,8 @@ flowchart LR
 5. **Let the radios meet.** Leave both on near each other for a minute. On
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
+   Then tap **check this exit**: it says which network the exit's node runs,
+   or that none runs.
 6. **Send.** Transactions tab, **Send with no internet**: type, paste or scan
    the address, type the amount in sats (or tick **Send every coin**) and a
    fee rate, then **Build the transaction**. Check the addresses and amounts,
@@ -104,6 +106,11 @@ flowchart LR
    **send by radio**, and wait for **The exit says it sent it.** The exit
    lists the transaction on its Radio tab and, if notifications are on,
    shows its id in a notification.
+
+The same card has **Receive**, an address of your wallet to check with your
+signer before you give it out, and **recent transactions**. A send still
+waiting for a block shows **speed it up**: type a higher fee rate, and the
+same send is built again for your signer to sign and send.
 
 A transaction built and signed somewhere else can still go by radio too:
 **Scan to broadcast**, scan it, **send by radio**. While one built on this
@@ -134,29 +141,24 @@ on mobile data only needs **Also use mobile data** turned on in Settings.
 
 ## Try it on signet
 
-Signet coins have no value, so it is a safe first test. The steps below
-build the transaction in [Sparrow](https://sparrowwallet.com) on a laptop,
-as in the test below. To build it on the sender phone instead, set both
-phones to **Signet**, load your signing device's signet wallet on the
-sender, and follow [Get started](#get-started) from step 3.
+Signet coins have no value, so it is a safe first test. It needs only your
+signer, the two phones and the two radios.
 
-1. On both phones, Settings, Network, **Signet**. Let the exit finish
+1. On your signer, make a new seed used only for signet testing, and write
+   its words down before going on. Never use a seed anyone else knows, such
+   as the "abandon ... about" test seed: coins sent to it are taken.
+2. On both phones, Settings, Network, **Signet**. Let the exit finish
    syncing.
-2. In Sparrow, Tools, **Restart In**, **Signet**. Add your signing device
-   as a wallet and get coins from a signet faucet such as
+3. On your signer, with that seed loaded for testnet or signet, show its
+   public key QR. On the sender, Settings, **Public key or descriptor**,
+   **Scan QR**, scan it, and tap **Load**.
+4. Transactions tab, **Send with no internet**, **Receive**. Check the
+   address with your signer's address check, then send coins to it from a
+   signet faucet such as
    [bitcoinsignetfaucet.com](https://bitcoinsignetfaucet.com).
-3. Once Sparrow shows the coins, turn off the laptop's internet. In
-   Sparrow, **Create Transaction**, and type the fee in sats in **Fee**. A
-   small fee is fine on signet: the test below paid 15 sats.
-4. **Finalize Transaction for Signing**, **Show QR**. Scan it with your
-   signing device and sign.
-5. In Sparrow, **Scan QR** and scan the signed QR back from the signing
-   device, then **Show Transaction as QR**.
-6. On the sender phone, Transactions tab, **Scan to broadcast**, scan
-   Sparrow's QR, tap **send by radio**.
-
-Sparrow's finished transaction does not carry the amounts it spends, so the
-sender phone shows no fee for it.
+5. Once a block has the faucet's payment, about ten minutes, tap **Read the
+   coins again** with Wi-Fi on. Then follow [Get started](#get-started)
+   from step 4.
 
 ## Tested so far
 
