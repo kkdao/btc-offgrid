@@ -27,10 +27,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -64,6 +66,8 @@ class SendViewModel(
     private val readFromPeers: (suspend (SpendableDescriptor) -> Result<WalletSummary>)? = {
         store.syncFromPeers(it, SIGNET_START, PEERS_LIMIT)
     },
+    /** True while the Wi-Fi only setting holds the app off the internet until Wi-Fi comes. */
+    private val waitingForWifi: StateFlow<Boolean> = MutableStateFlow(false),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -286,9 +290,7 @@ class SendViewModel(
         if (!reading) return
         val synced = when {
             peers == null -> store.sync(picked, "tcp://${node?.electrumAddress}")
-            runSuspendCatching { preferences.getTorMode() }.getOrDefault(TorMode.ALL) == TorMode.ALL ->
-                Result.failure(IllegalStateException(TOR_ALL_PEERS))
-            else -> peers(picked)
+            else -> peersBlocked()?.let { Result.failure(IllegalStateException(it)) } ?: peers(picked)
         }
         val fresh = synced.getOrNull()
         val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
@@ -302,6 +304,18 @@ class SendViewModel(
         }
         // The read may show a coin of the draft spent by now, or still waiting for a block.
         if (fresh != null) checkRestoredDraft()
+    }
+
+    // Why the read from peers can't go now, or null. It doesn't go through Tor, and with Wi-Fi only
+    // set it waits for Wi-Fi, as the app isn't held off mobile data before then.
+    private suspend fun peersBlocked(): String? {
+        val tor = runSuspendCatching { preferences.getTorMode() }.getOrNull()
+        return when {
+            tor == null -> TOR_UNREAD
+            tor == TorMode.ALL -> TOR_ALL_PEERS
+            withTimeoutOrNull(WIFI_WAIT) { waitingForWifi.first { !it } } == null -> NO_WIFI
+            else -> null
+        }
     }
 
     /** The saved "NETWORK descriptor" lines; null when they can't be read, which is not "none". */
@@ -429,6 +443,9 @@ class SendViewModel(
         const val NOTE_PEERS_FAILED =
             "Couldn't read the coins from the network's nodes, so these are the coins the wallet saved before."
         const val TOR_ALL_PEERS = "Tor for every peer is on, and this read doesn't go through Tor"
+        const val TOR_UNREAD = "Couldn't read the Tor setting, and this read doesn't go through Tor"
+        const val NO_WIFI = "No Wi-Fi, and mobile data is off in Settings"
+        val WIFI_WAIT = 20.seconds
         val PEERS_LIMIT = 15.minutes
 
         // Floresta 0.9.1's own signet checkpoint (chainparams.rs, assume-valid and assume-utreexo):

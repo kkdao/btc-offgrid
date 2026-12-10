@@ -169,6 +169,7 @@ val presentationModule = module {
             isSenderOnly = offgrid::isSenderOnly,
             store = get(),
             pending = get(),
+            waitingForWifi = get<NetworkPolicy>().isWaitingForWifi,
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }

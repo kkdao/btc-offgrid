@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.bitcoindevkit.KeychainKind
@@ -60,6 +61,7 @@ class SendViewModelTest {
 
     // The node's Electrum server answers for signet in these tests unless a test says otherwise.
     private var peersOn = false
+    private val wifiWaiting = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val peerReads = mutableListOf<com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor>()
     private var peerAnswer: Result<com.github.jvsena42.mandacaru.data.wallet.WalletSummary> =
         Result.failure(IllegalStateException("no peers in this test"))
@@ -77,6 +79,7 @@ class SendViewModelTest {
         // A phone waits for its node with no end; a test that runs until idle can't.
         nodeWaitLimit = kotlin.time.Duration.parse("1m"),
         readFromPeers = if (peersOn) { { peerReads += it; peerAnswer } } else null,
+        waitingForWifi = wifiWaiting,
     ).also { advanceUntilIdle() }
 
     private suspend fun fund(sats: Long) {
@@ -219,6 +222,35 @@ class SendViewModelTest {
 
         assertTrue(peerReads.isEmpty())
         assertTrue(vm.uiState.value.syncNote.contains("Tor for every peer is on"))
+    }
+
+    @Test
+    fun `with Wi-Fi only set and no Wi-Fi the network's nodes are not asked`() = runTest(dispatcher) {
+        peersOn = true
+        wifiWaiting.value = true
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+
+        val vm = viewModel()
+
+        assertTrue(peerReads.isEmpty())
+        assertTrue(vm.uiState.value.syncNote.contains("No Wi-Fi"))
+    }
+
+    @Test
+    fun `the read from the network's nodes waits for Wi-Fi to come`() = runTest(dispatcher) {
+        peersOn = true
+        wifiWaiting.value = true
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        backgroundScope.launch {
+            kotlinx.coroutines.delay(5_000)
+            wifiWaiting.value = false
+        }
+
+        viewModel()
+
+        assertEquals(1, peerReads.size)
     }
 
     @Test
