@@ -40,6 +40,23 @@ object WalletFixtures {
         return Transaction(out.toByteArray())
     }
 
+    /** A transaction spending output 0 of [coin] whole to [script], with nothing coming back. */
+    fun sweep(coin: Transaction, script: ByteArray, sats: Long): Transaction {
+        val out = ByteArrayOutputStream()
+        out.write(le(2, 4))
+        out.write(1)
+        out.write(coin.computeTxid().use { it.serialize() })
+        out.write(le(0, 4))
+        out.write(0)
+        out.write(le(0xffffffffL, 4))
+        out.write(1)
+        out.write(le(sats, 8))
+        out.write(script.size)
+        out.write(script)
+        out.write(le(0, 4))
+        return Transaction(out.toByteArray())
+    }
+
     /** A coinbase transaction paying [sats] to [script]: its one input spends no coin. */
     fun coinbase(script: ByteArray, sats: Long): Transaction {
         val out = ByteArrayOutputStream()

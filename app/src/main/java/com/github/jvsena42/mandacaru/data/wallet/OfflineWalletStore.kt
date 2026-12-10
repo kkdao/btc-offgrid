@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoindevkit.BlockId
 import org.bitcoindevkit.CbfBuilder
+import org.bitcoindevkit.CbfComponents
 import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.ElectrumClient
@@ -33,9 +34,13 @@ import kotlin.time.Duration
 class OfflineWalletStore(
     private val dir: File,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** One read from peers into the wallet; a test's stand in for the network. */
+    private val peersRead: (suspend (Wallet, File, ScanType) -> Unit)? = null,
 ) {
     private val lock = Mutex()
     private var open: OpenWallet? = null
+    // The last read from peers, until its node has stopped.
+    private var stopping: CbfComponents? = null
 
     private class OpenWallet(val key: String, val wallet: Wallet, val persister: Persister) {
         fun close() {
@@ -60,38 +65,75 @@ class OfflineWalletStore(
      * Reads the coins again from ordinary nodes of the wallet's network over compact block
      * filters (BIP 157/158) and saves them; no node of this phone takes part. A wallet never
      * read before is scanned from [start], which must be a block of the chain; after that each
-     * read starts where the last one ended. Gives up after [limit].
+     * read starts near where the last one ended. Gives up after [limit]. Nothing is saved
+     * unless the whole read works.
      */
     suspend fun syncFromPeers(spendable: SpendableDescriptor, start: BlockId, limit: Duration): Result<WalletSummary> =
         withContext(io) {
             lock.withLock {
                 runSuspendCatching {
+                    check(stopLastPeers()) { "the last read from the network's nodes is still stopping; try again" }
                     val opened = openLocked(spendable)
-                    val wallet = opened.wallet
-                    val scan = if (wallet.latestCheckpoint().height == 0u) {
-                        ScanType.Recovery(RECOVERY_SCRIPTS, RecoveryPoint.Other(start))
-                    } else {
-                        ScanType.Sync
-                    }
-                    val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
-                    val parts = CbfBuilder().dataDir(headers.absolutePath).scanType(scan).build(wallet)
-                    val runner = Thread { runCatching { parts.node.run() } }.apply {
-                        isDaemon = true
-                        start()
-                    }
+                    var saved = false
                     try {
-                        val update = withTimeoutOrNull(limit) { parts.client.update() }
-                            ?: error("no answer from the network's nodes in time")
-                        update.use { wallet.applyUpdate(it) }
+                        val wallet = opened.wallet
+                        val known = wallet.latestCheckpoint()
+                        val firstRead = known.height == 0u
+                        val from = if (firstRead) start else known
+                        val headers = File(dir, PEERS_DIR_PREFIX + spendable.fileKey).apply { mkdirs() }
+                        val read = peersRead ?: { w, h, scan -> readPeers(w, h, scan) }
+                        withTimeoutOrNull(limit) {
+                            val before = wallet.transactions().size
+                            read(wallet, headers, if (firstRead) recovery(start) else ScanType.Sync)
+                            // A read applies its blocks newest first, so a spend paying nothing back to
+                            // this wallet is missed when the coin it spends came in the same read. The
+                            // same blocks read again, with every coin known by then, find it.
+                            if (wallet.transactions().size != before) read(wallet, headers, recovery(from))
+                        } ?: error("no answer from the network's nodes in time")
+                        wallet.persist(opened.persister)
+                        saved = true
+                        summaryOf(wallet)
                     } finally {
-                        runCatching { parts.client.shutdown() }
-                        runner.join(SHUTDOWN_WAIT_MILLIS)
+                        // The wallet in memory may hold a read that isn't saved: open the file again next time.
+                        if (!saved) dropOpen()
                     }
-                    wallet.persist(opened.persister)
-                    summaryOf(wallet)
                 }
             }
         }
+
+    private fun recovery(from: BlockId) = ScanType.Recovery(LOOKAHEAD, RecoveryPoint.Other(from))
+
+    // One read from peers: its node runs on a thread of its own until stopped here.
+    private suspend fun readPeers(wallet: Wallet, headers: File, scan: ScanType) {
+        val parts = CbfBuilder().dataDir(headers.absolutePath).scanType(scan).build(wallet)
+        parts.node.run()
+        try {
+            parts.client.update().use { wallet.applyUpdate(it) }
+        } finally {
+            runCatching { parts.client.shutdown() }
+            stopping = parts
+            stopLastPeers()
+        }
+    }
+
+    // Waits a little for the last read's node to stop, then frees it; false while it still runs,
+    // as a new read would share its headers folder.
+    private fun stopLastPeers(): Boolean {
+        val last = stopping ?: return true
+        val until = System.nanoTime() + SHUTDOWN_WAIT_NANOS
+        while (last.client.isRunning()) {
+            if (System.nanoTime() > until) return false
+            Thread.sleep(STOP_POLL_MILLIS)
+        }
+        last.destroy()
+        stopping = null
+        return true
+    }
+
+    private fun dropOpen() {
+        open?.let { runCatching { it.close() } }
+        open = null
+    }
 
     /**
      * Builds a transaction for the signer from the saved coins; needs no node. A failure is a
@@ -141,6 +183,9 @@ class OfflineWalletStore(
                 runCatching {
                     val opened = openLocked(spendable)
                     block(opened.wallet, opened.persister)
+                }.onFailure {
+                    // The wallet in memory may hold a change that isn't saved: open the file again next time.
+                    dropOpen()
                 }
             }
         }
@@ -189,11 +234,12 @@ class OfflineWalletStore(
         // Unused addresses in a row after which a scan stops looking further.
         const val STOP_GAP = 20uL
         const val BATCH_SIZE = 10uL
-        const val LOOKAHEAD = 25u
-        // Addresses of each kind a first read from peers looks for, used or not.
-        const val RECOVERY_SCRIPTS = 100u
+        // Unused addresses of each kind past the last used one that the wallet watches. A read from
+        // peers looks for as many, and drops a block's payment to an address past them.
+        const val LOOKAHEAD = 100u
         const val PEERS_DIR_PREFIX = "peers-"
-        const val SHUTDOWN_WAIT_MILLIS = 5_000L
+        const val SHUTDOWN_WAIT_NANOS = 5_000_000_000L
+        const val STOP_POLL_MILLIS = 50L
     }
 }
 
