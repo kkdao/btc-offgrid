@@ -162,6 +162,57 @@ class DescriptorQrScannerTest {
         assertTrue(state is DescriptorScanState.Error)
     }
 
+    // A crypto-output of the test account key with each field as given.
+    private fun accountOutput(
+        key: ByteArray = base58(WalletFixtures.XPUB_84).copyOfRange(45, 78),
+        coin: CryptoCoinInfo? = CryptoCoinInfo(CryptoCoinInfo.Type.BITCOIN, CryptoCoinInfo.Network.TESTNET),
+        origin: CryptoKeypath = CryptoKeypath(
+            listOf(IndexPathComponent(84, true), IndexPathComponent(1, true), IndexPathComponent(0, true)),
+            byteArrayOf(0x73, 0xc5.toByte(), 0xda.toByte(), 0x0a),
+        ),
+        children: CryptoKeypath? = null,
+        parent: ByteArray? = base58(WalletFixtures.XPUB_84).copyOfRange(5, 9),
+    ): String {
+        val raw = base58(WalletFixtures.XPUB_84)
+        val hd = CryptoHDKey(false, key, raw.copyOfRange(13, 45), coin, origin, children, parent)
+        val state = scanner.ingest(UREncoder.encode(CryptoOutput(listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH), hd).toUR()))
+        return (state as? DescriptorScanState.Complete)?.descriptor ?: "refused"
+    }
+
+    @Test
+    fun `a key one step below the master with no parent fingerprint takes the master's`() {
+        val origin = CryptoKeypath(listOf(IndexPathComponent(84, true)), byteArrayOf(0x73, 0xc5.toByte(), 0xda.toByte(), 0x0a))
+
+        val descriptor = accountOutput(origin = origin, parent = null)
+
+        val xpub = Regex("\\](tpub\\w+)/").find(descriptor)!!.groupValues[1]
+        val raw = base58(xpub)
+        assertEquals(1, raw[4].toInt())
+        assertEquals("73c5da0a", raw.copyOfRange(5, 9).joinToString("") { "%02x".format(it) })
+    }
+
+    @Test
+    fun `a key that isn't a compressed public key is refused`() {
+        val privateLooking = ByteArray(33).also { it[1] = 1 }
+
+        assertEquals("refused", accountOutput(key = privateLooking))
+    }
+
+    @Test
+    fun `a key for another coin or network is refused`() {
+        assertEquals("refused", accountOutput(coin = CryptoCoinInfo(CryptoCoinInfo.Type.ETHEREUM, CryptoCoinInfo.Network.MAINNET)))
+        // A network number this app doesn't know, which hummingbird reads as none.
+        assertEquals("refused", accountOutput(coin = CryptoCoinInfo(0, 7)))
+        assertEquals("refused", accountOutput(coin = CryptoCoinInfo(9, 0)))
+    }
+
+    @Test
+    fun `an empty children path counts as none`() {
+        val descriptor = accountOutput(children = CryptoKeypath(emptyList(), null))
+
+        assertEquals("wpkh([73c5da0a/84h/1h/0h]${WalletFixtures.XPUB_84}/<0;1>/*)", descriptor)
+    }
+
     @Test
     fun `reset clears partial ur state`() {
         val ur = UR.fromBytes(ByteArray(180) { it.toByte() })

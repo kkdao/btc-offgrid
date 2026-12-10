@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.domain.scan
 
 import com.github.jvsena42.mandacaru.domain.wallet.DescriptorUtils
 import com.sparrowwallet.hummingbird.registry.CryptoCoinInfo
+import com.sparrowwallet.hummingbird.registry.CryptoHDKey
 import com.sparrowwallet.hummingbird.registry.CryptoKeypath
 import com.sparrowwallet.hummingbird.registry.CryptoOutput
 import com.sparrowwallet.hummingbird.registry.ScriptExpression
@@ -20,23 +21,10 @@ internal fun CryptoOutput.toDescriptorText(): String {
     val hd = hdKey ?: throw IllegalArgumentException(ONLY_SINGLE_KEY)
     require(!hd.isPrivateKey) { "This QR holds a private key. Show the wallet's public descriptor instead" }
     require(!hd.isMaster) { ONLY_SINGLE_KEY }
+    val xpub = extendedKeyText(hd)
     val origin = hd.origin
-    val components = origin?.components.orEmpty()
-    val last = components.lastOrNull() as? IndexPathComponent
-    val depth = origin?.depth ?: components.size
-    val childNumber = last?.let { it.index.toLong() or (if (it.isHardened) HARDENED else 0L) } ?: 0L
-    val testnet = hd.useInfo?.network == CryptoCoinInfo.Network.TESTNET
-    val parent = hd.parentFingerprint ?: ByteArray(FINGERPRINT_SIZE)
-    val chainCode = hd.chainCode ?: throw IllegalArgumentException(ONLY_SINGLE_KEY)
-    require(parent.size == FINGERPRINT_SIZE && chainCode.size == CHAIN_CODE_SIZE) { NOT_A_KEY }
-    require(hd.key.size == KEY_SIZE && depth in 0..MAX_DEPTH) { NOT_A_KEY }
-    // BIP32 serialization: version, depth, parent fingerprint, child number, chain code, key.
-    val child = ByteArray(FINGERPRINT_SIZE) { i -> (childNumber shr (BITS_PER_BYTE * (FINGERPRINT_SIZE - 1 - i))).toByte() }
-    val xpub = DescriptorUtils.base58Check(
-        (if (testnet) TPUB else XPUB) + byteArrayOf(depth.toByte()) + parent + child + chainCode + hd.key,
-    )
     val originText = origin?.let { originText(it) }.orEmpty()
-    val children = hd.children?.components?.let { pathText(it) } ?: DEFAULT_CHILDREN
+    val children = hd.children?.components?.takeIf { it.isNotEmpty() }?.let { pathText(it) } ?: DEFAULT_CHILDREN
     val key = "$originText$xpub/$children"
     return when (scriptExpressions.map { it }) {
         listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH) -> "wpkh($key)"
@@ -45,6 +33,40 @@ internal fun CryptoOutput.toDescriptorText(): String {
         listOf(ScriptExpression.TAPROOT) -> "tr($key)"
         else -> throw IllegalArgumentException(ONLY_SINGLE_KEY)
     }
+}
+
+// The key's BIP32 text, xpub or tpub.
+private fun extendedKeyText(hd: CryptoHDKey): String {
+    val origin = hd.origin
+    val components = origin?.components.orEmpty()
+    val last = components.lastOrNull() as? IndexPathComponent
+    val depth = origin?.depth ?: components.size
+    val childNumber = last?.let { it.index.toLong() or (if (it.isHardened) HARDENED else 0L) } ?: 0L
+    val testnet = isBitcoinTestnet(hd.useInfo)
+    // One step below the master key, the master's fingerprint is the parent's. Left out further
+    // down, it stays zero: no address depends on it.
+    val parent = hd.parentFingerprint
+        ?: origin?.sourceFingerprint?.takeIf { depth == 1 }
+        ?: ByteArray(FINGERPRINT_SIZE)
+    val chainCode = hd.chainCode ?: throw IllegalArgumentException(ONLY_SINGLE_KEY)
+    require(parent.size == FINGERPRINT_SIZE && chainCode.size == CHAIN_CODE_SIZE) { NOT_A_KEY }
+    require(hd.key.size == KEY_SIZE && depth in 0..MAX_DEPTH) { NOT_A_KEY }
+    // A compressed public key starts with 2 or 3; a private key in this field starts with 0.
+    require(hd.key[0] == EVEN_Y || hd.key[0] == ODD_Y) { NOT_A_KEY }
+    // BIP32 serialization: version, depth, parent fingerprint, child number, chain code, key.
+    val child = ByteArray(FINGERPRINT_SIZE) { i -> (childNumber shr (BITS_PER_BYTE * (FINGERPRINT_SIZE - 1 - i))).toByte() }
+    return DescriptorUtils.base58Check(
+        (if (testnet) TPUB else XPUB) + byteArrayOf(depth.toByte()) + parent + child + chainCode + hd.key,
+    )
+}
+
+// Whether the key is for bitcoin's testnets; throws for another coin or network. Left out, the
+// coin is bitcoin and the network mainnet; a number hummingbird doesn't know reads as null.
+private fun isBitcoinTestnet(coin: CryptoCoinInfo?): Boolean {
+    require(coin == null || coin.type == CryptoCoinInfo.Type.BITCOIN) { ONLY_SINGLE_KEY }
+    val network = coin?.network ?: CryptoCoinInfo.Network.MAINNET.takeIf { coin == null }
+    require(network == CryptoCoinInfo.Network.MAINNET || network == CryptoCoinInfo.Network.TESTNET) { ONLY_SINGLE_KEY }
+    return network == CryptoCoinInfo.Network.TESTNET
 }
 
 // "[d34db33f/84h/1h/0h]", or "" when the QR names no fingerprint.
@@ -71,6 +93,8 @@ private const val CHAIN_CODE_SIZE = 32
 private const val KEY_SIZE = 33
 private const val MAX_DEPTH = 255
 private const val BITS_PER_BYTE = 8
+private const val EVEN_Y: Byte = 0x02
+private const val ODD_Y: Byte = 0x03
 private const val NOT_A_KEY = "The key in this QR is not a valid extended public key"
 private const val DEFAULT_CHILDREN = "<0;1>/*"
 private val XPUB = byteArrayOf(0x04, 0x88.toByte(), 0xB2.toByte(), 0x1E)
