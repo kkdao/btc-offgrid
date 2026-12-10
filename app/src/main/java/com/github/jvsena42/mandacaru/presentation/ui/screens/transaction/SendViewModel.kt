@@ -268,12 +268,19 @@ class SendViewModel(
             return
         }
         val picked = spendable ?: return
+        if (_uiState.value.isReceiveWaiting) return
+        _uiState.update { it.copy(isReceiveWaiting = true) }
         viewModelScope.launch {
             val address = store.receiveAddress(picked)
             _uiState.update { state ->
                 address.fold(
-                    onSuccess = { state.copy(receive = it, error = "") },
-                    onFailure = { e -> state.copy(error = RECEIVE_FAILED + (e.message?.let { m -> " ($m)" }.orEmpty())) },
+                    onSuccess = { state.copy(receive = it, error = "", isReceiveWaiting = false) },
+                    onFailure = { e ->
+                        state.copy(
+                            error = RECEIVE_FAILED + (e.message?.let { m -> " ($m)" }.orEmpty()),
+                            isReceiveWaiting = false,
+                        )
+                    },
                 )
             }
         }
@@ -566,6 +573,8 @@ data class SendUiState(
     val isSyncing: Boolean = false,
     /** The receive address on show; null when none is. */
     val receive: ReceiveAddress? = null,
+    // Receive was tapped and waits for the wallet, which a coin read holds until it ends.
+    val isReceiveWaiting: Boolean = false,
     /** The wallet's transactions as last read, waiting ones first. */
     val history: List<HistoryLine> = emptyList(),
     /** How far a read from the network's nodes is; null when none reports. */

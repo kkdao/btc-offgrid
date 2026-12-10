@@ -523,12 +523,19 @@ class SettingsViewModel(
                 return@launch
             }
 
-            _uiState.update { it.copy(isLoading = true) }
             val descriptor = withContext(dispatchers.default) {
                 DescriptorUtils.wrapDescriptorIfNeeded(input)
             }
+            val network = preferencesDataSource.pickedNetwork()
+            // Text that reads as no wallet on any network, a key cut short among others, is
+            // neither kept nor handed to the node, which refuses it too.
+            if (readsAsNoWallet(descriptor)) {
+                _uiState.update { it.copy(snackBarMessage = UNREADABLE_KEY) }
+                return@launch
+            }
+            _uiState.update { it.copy(isLoading = true) }
             // Kept by the app first, and put in use on the send card, so it works with no node.
-            val kept = preferencesDataSource.pickedNetwork()?.let { savedWallets.keepInUse(descriptor, it) } ?: false
+            val kept = network?.let { savedWallets.keepInUse(descriptor, it) } ?: false
             if (runSuspendCatching { isSenderOnly() }.getOrDefault(false)) {
                 if (kept) onSuccess()
                 val shown = savedWallets.listFor(preferencesDataSource)
@@ -698,6 +705,13 @@ private fun loadFailureText(error: Throwable): String {
     return if (known) "This wallet is already loaded." else message
 }
 
+private const val UNREADABLE_KEY =
+    "This doesn't read as a public key or descriptor. Check that nothing is missing from it."
+
+// Main and test networks read keys differently, so each is tried: a key of the other network
+// is left to the checks that name it.
+private fun readsAsNoWallet(descriptor: String): Boolean =
+    listOf(Network.BITCOIN, Network.SIGNET).all { SpendableDescriptor.check(descriptor, it) == SpendableCheck.Unreadable }
 private const val WALLET_NOT_KEPT = "Couldn't keep this wallet on this phone. Try again."
 
 private suspend fun PreferencesDataSource.pickedNetwork(): Network? = bdkNetworkNamed(

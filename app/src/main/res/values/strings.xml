@@ -337,6 +337,7 @@
     <string name="send_hold_receipt">The saved copy says this transaction may have been sent, but its signed transaction can\'t be read. Nothing can be sent from it. Search for it once online, then tap Start over.</string>
     <string name="send_sent_not_recorded">This transaction was sent, and this phone hasn\'t finished recording it. Tap Read the coins again to finish.</string>
     <string name="send_wallet_never_read">The wallet hasn\'t read its coins yet. While online, tap Read the coins again.</string>
+    <string name="send_wallet_none_yet">No coins read yet.</string>
     <string name="send_wallet_unreadable">Couldn\'t open the saved wallet file.</string>
     <string name="send_wallet_no_origin">This wallet\'s key has no fingerprint and path in front of it, so most signers won\'t sign what is built here. Load the descriptor your signer exports, which has them.</string>
     <string name="send_wallet_syncing">Reading the coins. A first read can take several minutes; later reads start where the last one ended and are quick.</string>
@@ -362,6 +363,8 @@
     <string name="send_speed_up_build">Build the faster send</string>
     <string name="send_replaces">This replaces the waiting send %1$s, with a higher fee. Once one of the two is in a block, the other can never be.</string>
     <string name="receive_button">Receive</string>
+    <string name="receive_waiting_read">The address shows once the coin read above ends.</string>
+    <string name="receive_waiting">Getting the address…</string>
     <string name="receive_title">Receive to this wallet</string>
     <string name="receive_copy">copy address</string>
     <string name="receive_from_key">Receive address number %1$d of key %2$s. It stays the same until a payment to it is read.</string>

@@ -720,6 +720,7 @@ class SendViewModelTest {
 
         // Address 0 was paid by the funding, so the next one is shown.
         assertEquals(1L, vm.uiState.value.receive?.index)
+        assertFalse(vm.uiState.value.isReceiveWaiting)
         vm.onAction(SendAction.OnDismissReceive)
         assertNull(vm.uiState.value.receive)
     }

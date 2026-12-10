@@ -113,6 +113,13 @@ internal fun SendCard(
                     modifier = Modifier.fillMaxWidth().testTag("button_send_receive"),
                     shape = RoundedCornerShape(12.dp),
                 ) { Text(stringResource(R.string.receive_button)) }
+                if (uiState.isReceiveWaiting) {
+                    Text(
+                        stringResource(if (uiState.isSyncing) R.string.receive_waiting_read else R.string.receive_waiting),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("text_receive_waiting"),
+                    )
+                }
             }
             HistoryList(uiState.history, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
             // A built transaction keeps its buttons even when the wallet can't be read now.
@@ -404,7 +411,10 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
             SendWallet.Reason.NODE_OTHER_NETWORK -> stringResource(R.string.send_wallet_node_other_network)
         }
         is SendWallet.Ready -> wallet.summary?.let { s ->
-            if (s.tipHeight == 0L) return@let stringResource(R.string.send_wallet_never_read)
+            if (s.tipHeight == 0L) {
+                // While a read runs, it is not the moment to ask for one.
+                return@let stringResource(if (uiState.isSyncing) R.string.send_wallet_none_yet else R.string.send_wallet_never_read)
+            }
             val ready = pluralStringResource(
                 R.plurals.send_wallet_ready,
                 s.coinCount,

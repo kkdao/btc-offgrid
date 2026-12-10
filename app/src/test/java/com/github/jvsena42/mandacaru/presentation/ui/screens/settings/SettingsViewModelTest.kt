@@ -212,7 +212,7 @@ class SettingsViewModelTest {
                 .inUse(org.bitcoindevkit.Network.SIGNET)
             assertEquals("Wallet loaded", vm.uiState.value.snackBarMessage)
             assertTrue(rpc.loadedDescriptors.isEmpty())
-            assertTrue(kept.orEmpty(), kept.orEmpty().contains("tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LgAFKvDsdsBPzMw3RGYbjeMs9dGcTLeUw6f7c"))
+            assertTrue(kept.orEmpty(), kept.orEmpty().contains("tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M"))
             assertEquals(listOf(kept), vm.uiState.value.keptWallets)
         } finally {
             // observeRescanState polls forever; runTest would otherwise wait for it
@@ -241,6 +241,25 @@ class SettingsViewModelTest {
         assertTrue(vm.uiState.value.snackBarMessage.contains("checksum"))
         assertEquals(emptyList<String>(), rpc.loadedDescriptors)
         assertFalse(vm.uiState.value.isLoading)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `a key cut short is neither kept nor sent to the node`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
+        val vm = buildViewModel()
+
+        // A signer's key text with the end of its key lost while pasting.
+        vm.onAction(SettingsAction.OnDescriptorChanged("[73c5da0a/84h/1h/0h]" + DESCRIPTOR.substringAfter("]").take(72)))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+
+        assertTrue(vm.uiState.value.snackBarMessage, vm.uiState.value.snackBarMessage.startsWith("This doesn't read as"))
+        assertEquals(emptyList<String>(), rpc.loadedDescriptors)
+        assertEquals(
+            emptyList<String>(),
+            com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).list(org.bitcoindevkit.Network.SIGNET),
+        )
         vm.viewModelScope.cancel()
     }
 
@@ -321,7 +340,7 @@ class SettingsViewModelTest {
     private companion object {
         const val LOADING_HOLD_MS = 2_001L
         const val DESCRIPTOR =
-            "wpkh([73c5da0a/84h/1h/0h]tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LgAFKvDsdsBPzMw3RGYbjeMs9dGcTLeUw6f7c/0/*)"
+            "wpkh([73c5da0a/84h/1h/0h]tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M/0/*)"
         const val ZPUB =
             "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
     }
