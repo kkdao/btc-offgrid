@@ -8,12 +8,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.common.CoroutineDispatchers
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.AppUpdateRepository
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.WalletDescriptorRepository
+import com.github.jvsena42.mandacaru.data.wallet.SavedWallets
+import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
+import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
+import com.github.jvsena42.mandacaru.data.wallet.bdkNetworkNamed
+import org.bitcoindevkit.Network
 import com.github.jvsena42.mandacaru.domain.floresta.WalletBirthday
 import com.github.jvsena42.mandacaru.domain.geoip.isPeerFlagsEnabled
 import com.github.jvsena42.mandacaru.domain.logs.LogExport
@@ -66,6 +72,10 @@ class SettingsViewModel(
     /** Whether this phone is an exit, which is never asked for a wallet. */
     private val exitMode: Flow<Boolean> = flowOf(false),
     private val dispatchers: CoroutineDispatchers = CoroutineDispatchers(),
+    /** This run started with no node (Sender only): a wallet is kept on the phone only. */
+    private val isSenderOnly: suspend () -> Boolean = { false },
+    /** The wallets the send card builds from, the one in use first. */
+    private val savedWallets: SavedWallets = SavedWallets(preferencesDataSource),
 ) : ViewModel(), EventFlow<SettingsEvents> by EventFlowImpl() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -101,6 +111,10 @@ class SettingsViewModel(
             updateElectrumAddress()
         }
         observeDescriptors()
+        viewModelScope.launch {
+            val kept = savedWallets.listFor(preferencesDataSource)
+            _uiState.update { it.copy(keptWallets = kept) }
+        }
         observeUpdateStatus()
         observeRescanState()
     }
@@ -507,6 +521,14 @@ class SettingsViewModel(
             val descriptor = withContext(dispatchers.default) {
                 DescriptorUtils.wrapDescriptorIfNeeded(input)
             }
+            // Kept by the app first, and put in use on the send card, so it works with no node.
+            val kept = preferencesDataSource.pickedNetwork()?.let { savedWallets.keepInUse(descriptor, it) } ?: false
+            if (runSuspendCatching { isSenderOnly() }.getOrDefault(false)) {
+                if (kept) onSuccess()
+                val shown = savedWallets.listFor(preferencesDataSource)
+                _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else WALLET_NOT_KEPT, keptWallets = shown) }
+                return@launch
+            }
             florestaRpc.loadDescriptor(descriptor)
                 .collect { result ->
                     result.onSuccess { _ ->
@@ -668,3 +690,18 @@ private fun loadFailureText(error: Throwable): String {
     val known = message.contains("already", ignoreCase = true) && message.contains("cache", ignoreCase = true)
     return if (known) "This wallet is already loaded." else message
 }
+
+private const val WALLET_NOT_KEPT = "Couldn't keep this wallet on this phone. Try again."
+
+private suspend fun PreferencesDataSource.pickedNetwork(): Network? = bdkNetworkNamed(
+    runSuspendCatching { getString(PreferenceKeys.CURRENT_NETWORK, FlorestaNetwork.BITCOIN.name) }.getOrDefault(""),
+)
+
+// Kept as the send card writes it, so the same wallet is kept once, and put in use.
+private suspend fun SavedWallets.keepInUse(descriptor: String, network: Network): Boolean {
+    val text = (SpendableDescriptor.check(descriptor, network) as? SpendableCheck.Usable)?.descriptor?.text ?: descriptor
+    return add(network, text)
+}
+
+private suspend fun SavedWallets.listFor(preferences: PreferencesDataSource): List<String> =
+    preferences.pickedNetwork()?.let { list(it) }.orEmpty()

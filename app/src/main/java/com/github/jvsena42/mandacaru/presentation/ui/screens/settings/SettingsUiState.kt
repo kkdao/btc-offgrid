@@ -33,6 +33,8 @@ data class SettingsUiState(
     val selectedNetwork: String = "",
     val isLoading: Boolean = false,
     val descriptors: List<String> = emptyList(),
+    /** The wallets kept on this phone for building sends, shown when the node lists none. */
+    val keptWallets: List<String> = emptyList(),
     val needsDescriptor: Boolean = false,
     val network: List<Network> = Network.entries,
     val isDescriptorsExpanded: Boolean = false,

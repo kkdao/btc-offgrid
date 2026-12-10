@@ -186,6 +186,41 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `with Sender only a wallet is kept on the phone and the node is not asked`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
+        val vm = SettingsViewModel(
+            florestaRpc = rpc,
+            preferencesDataSource = preferences,
+            appUpdateRepository = appUpdateRepository,
+            geoIpDatabaseRepository = FakeGeoIpDatabaseRepository(),
+            descriptorScanner = descriptorScanner,
+            walletDescriptorRepository = walletDescriptorRepository,
+            context = mock(Context::class.java),
+            logFile = { null },
+            exitMode = exitMode,
+            dispatchers = CoroutineDispatchers(io = dispatcher, default = dispatcher),
+            isSenderOnly = { true },
+        )
+        runCurrent()
+
+        try {
+            vm.onAction(SettingsAction.OnDescriptorChanged(DESCRIPTOR))
+            vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+            runCurrent()
+
+            val kept = com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences)
+                .inUse(org.bitcoindevkit.Network.SIGNET)
+            assertEquals("Wallet loaded", vm.uiState.value.snackBarMessage)
+            assertTrue(rpc.loadedDescriptors.isEmpty())
+            assertTrue(kept.orEmpty(), kept.orEmpty().contains("tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LgAFKvDsdsBPzMw3RGYbjeMs9dGcTLeUw6f7c"))
+            assertEquals(listOf(kept), vm.uiState.value.keptWallets)
+        } finally {
+            // observeRescanState polls forever; runTest would otherwise wait for it
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `typed descriptor text loses any whitespace`() {
         val vm = buildViewModel()
 

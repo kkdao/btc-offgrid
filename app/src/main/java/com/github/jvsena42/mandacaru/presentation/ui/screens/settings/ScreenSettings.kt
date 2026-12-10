@@ -333,8 +333,9 @@ private fun ScreenSettings(
                         modifier = Modifier.animateItem(),
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            if (uiState.descriptors.isNotEmpty()) {
-                                uiState.descriptors.forEach { descriptor ->
+                            val shown = uiState.descriptors.ifEmpty { uiState.keptWallets }
+                            if (shown.isNotEmpty()) {
+                                shown.forEach { descriptor ->
                                     Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()

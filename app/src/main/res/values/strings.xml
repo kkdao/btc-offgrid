@@ -317,7 +317,7 @@
     <string name="send_title">Send with no internet</string>
     <string name="send_wallet_loading">Reading the wallet…</string>
     <string name="send_wallet_none">Load your signer\'s public key in Settings first. This phone has to read its coins once, while online.</string>
-    <string name="send_wallet_none_saved">No wallet is saved on this phone yet. Turn Sender only off once, while online, so this phone\'s node can read the wallet and its coins.</string>
+    <string name="send_wallet_none_saved">No wallet on this phone yet. In Settings, Public key or descriptor, scan your signer\'s public key.</string>
     <string name="send_wallet_not_single_key">This wallet uses more than one key. Building transactions here works for single key wallets only, for now.</string>
     <string name="send_wallet_no_change_path">This wallet\'s descriptor doesn\'t have the usual receive and change paths, so change could go somewhere the signer doesn\'t expect. Load it with both, ending in &lt;0;1&gt;/*.</string>
     <string name="send_wallet_saved_unreadable">Couldn\'t read the wallet saved on this phone. Tap Read the coins again to try again.</string>
@@ -338,6 +338,24 @@
     <string name="send_wallet_no_origin">This wallet\'s key has no fingerprint and path in front of it, so most signers won\'t sign what is built here. Load the descriptor your signer exports, which has them.</string>
     <string name="send_wallet_syncing">Reading the coins. This can take a few minutes…</string>
     <string name="send_wallet_refresh">Read the coins again</string>
+    <string name="send_wallet_name">Wallet: key %1$s, %2$s, %3$s</string>
+    <string name="send_wallet_name_no_key">Wallet: no key fingerprint, %1$s, %2$s</string>
+    <string name="send_wallet_type_native">native segwit</string>
+    <string name="send_wallet_type_nested">nested segwit</string>
+    <string name="send_wallet_type_taproot">taproot</string>
+    <string name="send_wallet_type_legacy">legacy</string>
+    <string name="send_wallet_type_multisig">multisig</string>
+    <string name="send_wallet_type_other">other kind</string>
+    <string name="send_wallet_public_seed">This key comes from the 12 words \"abandon … about\" printed in developer guides. Anyone can spend its coins, and they do. Make a new seed on your signer and load its key instead.</string>
+    <plurals name="send_wallets_open">
+        <item quantity="one">wallets on this phone (%d)</item>
+        <item quantity="other">wallets on this phone (%d)</item>
+    </plurals>
+    <string name="send_wallets_close">close the list</string>
+    <string name="send_wallet_in_use">in use</string>
+    <string name="send_wallet_use">use this one</string>
+    <string name="send_wallet_remove">remove</string>
+    <string name="send_wallets_add_hint">To add one, scan your signer\'s public key in Settings, Public key or descriptor. The one added last is put in use.</string>
     <string name="send_address">Address to pay</string>
     <string name="send_scan_address">Scan an address</string>
     <string name="send_amount">Amount in sats</string>

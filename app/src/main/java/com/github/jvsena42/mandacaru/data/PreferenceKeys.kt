@@ -27,6 +27,12 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     OFFGRID_EXIT_ID(stringPreferencesKey("OFFGRID_EXIT_ID")),
     OFFGRID_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RADIO_ADDRESS")),
 
-    /** The wallet a phone with no node builds from: one "NETWORK descriptor" line per network. */
-    OFFLINE_WALLET_DESCRIPTORS(stringPreferencesKey("OFFLINE_WALLET_DESCRIPTORS"))
+    /**
+     * The wallets the send card can build from, as "NETWORK descriptor" lines; the first line of
+     * a network is the one in use.
+     */
+    OFFLINE_WALLET_DESCRIPTORS(stringPreferencesKey("OFFLINE_WALLET_DESCRIPTORS")),
+
+    /** The networks whose node wallets were copied into the list once, one name per line. */
+    OFFLINE_WALLET_IMPORTED(stringPreferencesKey("OFFLINE_WALLET_IMPORTED"))
 }

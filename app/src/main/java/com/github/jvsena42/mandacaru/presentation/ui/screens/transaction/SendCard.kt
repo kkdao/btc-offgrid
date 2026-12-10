@@ -55,6 +55,9 @@ import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.WalletChoice
+import org.bitcoindevkit.Network
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.github.jvsena42.mandacaru.domain.wallet.PsbtQr
 import com.github.jvsena42.mandacaru.presentation.ui.components.QrCameraPreview
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
@@ -96,6 +99,7 @@ internal fun SendCard(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+            WalletPicker(uiState.wallets, onAction)
             WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
@@ -183,6 +187,86 @@ private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
     PendingSend.Hold.MISMATCH -> R.string.send_hold_mismatch
     PendingSend.Hold.UNCHECKED -> R.string.send_hold_unchecked
     PendingSend.Hold.RECEIPT_UNREADABLE -> R.string.send_hold_receipt
+}
+
+/**
+ * The wallet in use, named by its key's fingerprint, kind and network, with a warning for the
+ * public test seed; and the wallets kept on this phone, to use another or remove one.
+ */
+@Composable
+private fun WalletPicker(wallets: List<WalletChoice>, onAction: (SendAction) -> Unit) {
+    val inUse = wallets.firstOrNull { it.isInUse } ?: return
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    Text(
+        walletName(inUse),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.testTag("text_send_wallet_name"),
+    )
+    if (inUse.isPublicTestSeed) {
+        Text(
+            stringResource(R.string.send_wallet_public_seed),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("text_send_wallet_public_seed"),
+        )
+    }
+    TextButton(onClick = { isOpen = !isOpen }, modifier = Modifier.testTag("button_send_wallets")) {
+        Text(
+            if (isOpen) {
+                stringResource(R.string.send_wallets_close)
+            } else {
+                pluralStringResource(R.plurals.send_wallets_open, wallets.size, wallets.size)
+            },
+        )
+    }
+    if (!isOpen) return
+    wallets.forEach { wallet ->
+        Column(modifier = Modifier.fillMaxWidth().testTag("item_send_wallet")) {
+            Text(walletName(wallet), style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (wallet.isInUse) {
+                    Text(
+                        stringResource(R.string.send_wallet_in_use),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    TextButton(onClick = { onAction(SendAction.OnUseWallet(wallet.descriptor)) }) {
+                        Text(stringResource(R.string.send_wallet_use))
+                    }
+                }
+                TextButton(onClick = { onAction(SendAction.OnRemoveWallet(wallet.descriptor)) }) {
+                    Text(stringResource(R.string.send_wallet_remove), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+    Text(
+        stringResource(R.string.send_wallets_add_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun walletName(wallet: WalletChoice): String {
+    val type = stringResource(
+        when (wallet.type) {
+            WalletChoice.Type.NATIVE_SEGWIT -> R.string.send_wallet_type_native
+            WalletChoice.Type.NESTED_SEGWIT -> R.string.send_wallet_type_nested
+            WalletChoice.Type.TAPROOT -> R.string.send_wallet_type_taproot
+            WalletChoice.Type.LEGACY -> R.string.send_wallet_type_legacy
+            WalletChoice.Type.MULTISIG -> R.string.send_wallet_type_multisig
+            WalletChoice.Type.OTHER -> R.string.send_wallet_type_other
+        },
+    )
+    val network = when (wallet.network) {
+        Network.BITCOIN -> "mainnet"
+        null -> "?"
+        else -> wallet.network.name.lowercase()
+    }
+    return wallet.fingerprint?.let { stringResource(R.string.send_wallet_name, it, type, network) }
+        ?: stringResource(R.string.send_wallet_name_no_key, type, network)
 }
 
 @Composable

@@ -129,6 +129,7 @@ val presentationModule = module {
             context = androidContext(),
             logFile = get<FlorestaDaemon>()::logFile,
             exitMode = get<OffgridSettings>().exitMode,
+            isSenderOnly = get<OffgridSettings>()::isSenderOnly,
         )
     }
     viewModel {

@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import org.bitcoindevkit.Network
 import com.github.jvsena42.mandacaru.data.wallet.BuiltOutput
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
@@ -199,7 +200,7 @@ class SendViewModelTest {
     }
 
     @Test
-    fun `a Sender only run reads nothing from the network's nodes`() = runTest(dispatcher) {
+    fun `a Sender only run reads signet coins from the network's nodes only when asked`() = runTest(dispatcher) {
         peersOn = true
         fund(50_000)
         preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS] = "SIGNET " + WalletFixtures.WPKH
@@ -209,6 +210,12 @@ class SendViewModelTest {
 
         assertTrue(peerReads.isEmpty())
         assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+        assertTrue(vm.uiState.value.syncNote.contains("tap Read the coins again"))
+
+        vm.onAction(SendAction.OnRefresh)
+        advanceUntilIdle()
+
+        assertEquals(1, peerReads.size)
     }
 
     @Test
@@ -627,6 +634,51 @@ class SendViewModelTest {
 
         assertEquals(PendingSend.Hold.UNCHECKED, pending.current()!!.hold)
         assertEquals(PendingSend.Hold.UNCHECKED, vm.uiState.value.hold)
+    }
+
+    @Test
+    fun `the wallet added last is used, another kept one can be put in use, and one can be removed`() =
+        runTest(dispatcher) {
+            fund(50_000)
+            val other = "pkh(${WalletFixtures.ORIGIN_84}${WalletFixtures.XPUB_84}/<0;1>/*)"
+            val wallets = com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences)
+            wallets.add(Network.SIGNET, other)
+            wallets.add(Network.SIGNET, WalletFixtures.spendable().text)
+            senderOnly = true
+
+            val vm = viewModel()
+
+            assertEquals(2, vm.uiState.value.wallets.size)
+            assertTrue(vm.uiState.value.wallets.first().isInUse)
+            assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+
+            vm.onAction(SendAction.OnUseWallet(other))
+            advanceUntilIdle()
+            assertEquals(other, wallets.inUse(Network.SIGNET))
+            // The other wallet holds none of the coins funded here.
+            assertEquals(0, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount ?: 0)
+            assertEquals(other, vm.uiState.value.wallets.first().descriptor)
+
+            vm.onAction(SendAction.OnRemoveWallet(other))
+            advanceUntilIdle()
+            assertEquals(listOf(WalletFixtures.spendable().text), wallets.list(Network.SIGNET))
+            assertTrue(vm.uiState.value.wallet is SendWallet.Ready)
+        }
+
+    @Test
+    fun `the wallet can't be changed while a built transaction waits`() = runTest(dispatcher) {
+        fund(50_000)
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)
+        senderOnly = true
+        val vm = viewModel()
+        buildOne(vm)
+        val inUse = vm.uiState.value.wallets.first().descriptor
+
+        vm.onAction(SendAction.OnRemoveWallet(inUse))
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.error.startsWith("Send or start over"))
+        assertEquals(inUse, com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).inUse(Network.SIGNET))
     }
 
     @Test
