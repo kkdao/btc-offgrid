@@ -68,7 +68,8 @@ private fun isPublicKey(key: ByteArray): Boolean {
     if (x >= FIELD) return false
     val ySquared = (x.pow(CUBE) + SEVEN).mod(FIELD)
     val y = ySquared.modPow((FIELD + BigInteger.ONE).shiftRight(2), FIELD)
-    return y.modPow(BigInteger.TWO, FIELD) == ySquared
+    // Not BigInteger.TWO: Android has it only from API 33.
+    return y.multiply(y).mod(FIELD) == ySquared
 }
 
 // Whether the key is for bitcoin's testnets; throws for another coin or network. Left out, the
