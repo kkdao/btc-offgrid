@@ -511,12 +511,12 @@ class SettingsViewModel(
                 .collect { result ->
                     result.onSuccess { _ ->
                         onSuccess()
-                        _uiState.update { it.copy(snackBarMessage = "Descriptor loaded successfully") }
+                        _uiState.update { it.copy(snackBarMessage = "Wallet loaded") }
                         walletDescriptorRepository.refresh()
                         Log.d(TAG, "loadDescriptorString: success")
                     }.onFailure { error ->
                         Log.d(TAG, "loadDescriptorString: failed")
-                        _uiState.update { it.copy(snackBarMessage = error.message.toString()) }
+                        _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
                     }
 
                     delay(2.seconds)
@@ -660,4 +660,11 @@ private fun ElectrumPortInput.errorRes(): Int? = when (this) {
     ElectrumPortInput.OutOfRange -> R.string.electrum_port_error_range
     ElectrumPortInput.ConflictsWithRpc -> R.string.electrum_port_error_rpc
     ElectrumPortInput.Default, is ElectrumPortInput.Custom -> null
+}
+
+// The node's own words for a wallet it has already, "already cached", mean nothing to a user.
+private fun loadFailureText(error: Throwable): String {
+    val message = error.message.toString()
+    val known = message.contains("already", ignoreCase = true) && message.contains("cache", ignoreCase = true)
+    return if (known) "This wallet is already loaded." else message
 }

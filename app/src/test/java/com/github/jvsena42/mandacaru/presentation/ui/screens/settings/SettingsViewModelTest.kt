@@ -160,6 +160,32 @@ class SettingsViewModelTest {
         }
 
     @Test
+    fun `a wallet the node has already is told in plain words`() = runTest(dispatcher) {
+        rpc.loadDescriptorResult = Result.failure(Exception("Descriptor already cached"))
+        val vm = buildViewModel()
+
+        vm.onAction(SettingsAction.OnDescriptorChanged(DESCRIPTOR))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+
+        assertEquals("This wallet is already loaded.", vm.uiState.value.snackBarMessage)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `another load failure keeps the node's words`() = runTest(dispatcher) {
+        rpc.loadDescriptorResult = Result.failure(Exception("Invalid descriptor"))
+        val vm = buildViewModel()
+
+        vm.onAction(SettingsAction.OnDescriptorChanged(DESCRIPTOR))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+
+        assertEquals("Invalid descriptor", vm.uiState.value.snackBarMessage)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun `typed descriptor text loses any whitespace`() {
         val vm = buildViewModel()
 

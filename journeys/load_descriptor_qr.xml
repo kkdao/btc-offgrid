@@ -20,7 +20,7 @@
         <action>Launch the Mandacaru app and wait for the splash screen to dismiss (poll until nav_node is present)</action>
         <action>Tap the Node Info navigation item (nav_node) and read the node's network from node_network (e.g. "bitcoin", "signet", "testnet"); remember it for the descriptor choice below</action>
         <action>Tap the Settings navigation item (nav_settings)</action>
-        <action>Expand the Descriptors section if it is collapsed</action>
+        <action>Expand the "Public key or descriptor" section if it is collapsed</action>
         <action>Tap the Scan QR button (button_scan_descriptor)</action>
         <action>If a camera permission dialog appears, grant it (tap Allow). Then verify the descriptor scan sheet opens — a camera preview titled "Scan wallet descriptor", or, if camera permission is denied/unavailable, a "Camera permission is required" fallback (SKIPPABLE: depends on device camera)</action>
         <action>Tap the "Paste instead" button (target by text) to switch the sheet to paste mode</action>

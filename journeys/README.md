@@ -120,10 +120,10 @@ two prompts cannot overlap. Reset it for a journey with
 answered `listdescriptors` twice with an empty wallet, so expect it to be **absent for the first
 few seconds after the splash**, and absent entirely once any descriptor is loaded. It sits above
 the bottom navigation bar and persists until acted on or dismissed — it has no timeout. Its "Add
-descriptor" action switches to the Settings tab with the Descriptors section already expanded and
+descriptor" action switches to the Settings tab with the "Public key or descriptor" section already expanded and
 scrolled into view, so `input_descriptor` is on screen without any further scrolling; its ✕
 dismisses it for the rest of the process (it returns on the next launch while no descriptor is
-loaded). Target the action and the ✕ by their "Add descriptor" text and "Dismiss"
+loaded). Target the action and the ✕ by their "Add public key or descriptor" text and "Dismiss"
 content-description.
 
 `node_peer_flag` repeats once per peer, but **only for peers whose IP resolves to a country** —
@@ -177,7 +177,7 @@ action) on open. The snackbar is part of the Scaffold subtree, so its text and a
 | `input_rawtx`            | raw-tx broadcast field        |
 | `button_broadcast`       | "Broadcast"                   |
 | `button_scan_broadcast`  | "Scan to broadcast"           |
-| `button_add_descriptor`  | "Add descriptor" in the no-wallet empty state (see below) |
+| `button_add_descriptor`  | "Add public key or descriptor" in the no-wallet empty state (see below) |
 
 `button_add_descriptor` follows the same conditionality as `snackbar_add_descriptor`: it replaces
 the grey "Only transactions from your loaded wallet descriptors can be found" hint at the bottom
@@ -243,7 +243,7 @@ the status, the switches and the log can be asserted.
 | resource-id                  | element                                |
 |-----------------------------|----------------------------------------|
 | `input_descriptor`          | wallet descriptor field                |
-| `button_update_descriptor`  | "Update descriptor"                    |
+| `button_update_descriptor`  | "Load"                                 |
 | `button_scan_descriptor`    | "Scan QR" (opens the descriptor scanner)|
 | `button_share_descriptor`   | a loaded descriptor row — tap to open the share sheet |
 | `tab_descriptor`            | "Descriptor" tab inside the share sheet (see popup caveat) |

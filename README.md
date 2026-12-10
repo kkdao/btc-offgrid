@@ -82,8 +82,8 @@ flowchart LR
    find a radio: if it is off, tap **turn on location**, turn it on, then
    come back and scan again.
 3. **Load your wallet on the sender, while it is online.** Settings,
-   **Descriptors**: **Scan QR** and scan the wallet QR your signing device
-   exports, or paste it and tap **Update Descriptor**. Let the node sync,
+   **Public key or descriptor**: **Scan QR** and scan the public key QR your signer
+   shows, or paste it and tap **Load**. Let the node sync,
    then open the Transactions tab: the **Send with no internet** card reads
    your coins from the node and saves them on the phone. Wait until it stops
    saying it is reading the coins, and check that its balance and block

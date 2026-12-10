@@ -29,9 +29,9 @@
     <string name="sync_stalled_message">The node is stuck far behind the chain tip. This usually means a storage problem. Reinstall btc-offgrid on internal storage.</string>
     <string name="splash_tagline">Your mobile Bitcoin node</string>
     <string name="settings">Settings</string>
-    <string name="set_your_wallet_descriptor">Set your wallet descriptor</string>
+    <string name="set_your_wallet_descriptor">Public key or descriptor</string>
     <string name="descriptor_placeholder">zpub…, xpub…, or wpkh([fp/path]xpub…/0/*)</string>
-    <string name="update_descriptor">Update Descriptor</string>
+    <string name="update_descriptor">Load</string>
     <string name="rescan">Rescan</string>
     <string name="rescanning">Rescanning…</string>
     <string name="rescanning_progress">Rescanning %1$d/%2$d</string>
@@ -77,17 +77,17 @@
     <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
     <string name="waiting_for_wifi_subtitle">Sync paused — connect to Wi-Fi or allow mobile data in Settings</string>
     <string name="validated_blocks">Validated Blocks</string>
-    <string name="descriptors">Descriptors</string>
-    <string name="no_descriptors_loaded">No descriptors loaded yet</string>
-    <string name="add_descriptor">Add descriptor</string>
-    <string name="no_descriptor_snackbar_message">Add a wallet descriptor so the node can watch your addresses</string>
+    <string name="descriptors">Public key or descriptor</string>
+    <string name="no_descriptors_loaded">No public key or descriptor loaded yet</string>
+    <string name="add_descriptor">Add public key or descriptor</string>
+    <string name="no_descriptor_snackbar_message">Add your signer\'s public key so this phone can find your coins</string>
     <string name="dismiss">Dismiss</string>
     <string name="notification_permission_message">Enable notifications to see when the node is running</string>
     <string name="notification_permission_denied_warning">Notifications are disabled, wallets can\'t access your Electrum server</string>
     <string name="notification_permission_enable">Enable</string>
     <string name="notification_permission_settings">Open settings</string>
     <string name="no_descriptor_transactions_title">No wallet loaded</string>
-    <string name="no_descriptor_transactions_body">Load your wallet descriptor so the node can watch your addresses. Until then, none of your transactions will be found.</string>
+    <string name="no_descriptor_transactions_body">Load your signer\'s public key or a descriptor in Settings. Until then, none of your transactions will be found.</string>
     <string name="share_descriptor">Share</string>
     <string name="tab_descriptor">Descriptor</string>
     <string name="tab_extended_key">Extended key</string>
@@ -115,8 +115,8 @@
     <string name="bits">Bits</string>
     <string name="uptime">Uptime</string>
     <string name="transaction_lookup">Transaction Lookup</string>
-    <string name="transaction_lookup_hint">Only transactions from your loaded wallet descriptors can be found</string>
-    <string name="descriptor_hint">Accepts public keys (xpub, zpub, ypub) or full descriptors. Private keys are not supported.</string>
+    <string name="transaction_lookup_hint">Only transactions of a loaded public key or descriptor can be found</string>
+    <string name="descriptor_hint">Your signer\'s public key (xpub, zpub, vpub, tpub…) or a full descriptor. Never a private key.</string>
     <string name="broadcast_hint">The transaction must be fully signed before broadcasting</string>
     <string name="broadcast_transaction">Broadcast Transaction</string>
     <string name="raw_tx_hint">Raw transaction hex</string>
@@ -214,11 +214,11 @@
     <string name="scan_submit">Decode</string>
 
     <string name="scan_descriptor">Scan QR</string>
-    <string name="scan_descriptor_title">Scan wallet descriptor</string>
-    <string name="scan_descriptor_hint">Point the camera at a descriptor QR from your signer (Krux, BlueWallet, Coldcard, Sparrow…). Single-frame and animated (UR/BBQr) QR codes are supported.</string>
-    <string name="scan_descriptor_paste_hint">Paste a wallet descriptor, an extended public key (xpub, zpub…), or a multisig coordination file.</string>
+    <string name="scan_descriptor_title">Scan your public key or descriptor</string>
+    <string name="scan_descriptor_hint">Point the camera at your signer\'s public key QR, or a descriptor QR. Single-frame and animated QR codes work.</string>
+    <string name="scan_descriptor_paste_hint">Paste your signer\'s public key (xpub, zpub…), a descriptor, or a multisig coordination file.</string>
     <string name="scan_descriptor_paste_placeholder">wpkh([…]xpub…/&lt;0;1&gt;/*) / zpub… / # BlueWallet Multisig setup file…</string>
-    <string name="confirm_descriptor_title">Load this descriptor?</string>
+    <string name="confirm_descriptor_title">Load this wallet?</string>
     <string name="confirm_descriptor_script_type">Script type</string>
     <string name="confirm_descriptor_multisig">Policy</string>
     <string name="confirm_descriptor_fingerprint">Fingerprint</string>
@@ -316,7 +316,7 @@
     <!-- Send with no internet -->
     <string name="send_title">Send with no internet</string>
     <string name="send_wallet_loading">Reading the wallet…</string>
-    <string name="send_wallet_none">Load your wallet\'s descriptor in Settings first. This phone\'s node has to see its coins once, while online.</string>
+    <string name="send_wallet_none">Load your signer\'s public key in Settings first. This phone has to read its coins once, while online.</string>
     <string name="send_wallet_none_saved">No wallet is saved on this phone yet. Turn Sender only off once, while online, so this phone\'s node can read the wallet and its coins.</string>
     <string name="send_wallet_not_single_key">This wallet uses more than one key. Building transactions here works for single key wallets only, for now.</string>
     <string name="send_wallet_no_change_path">This wallet\'s descriptor doesn\'t have the usual receive and change paths, so change could go somewhere the signer doesn\'t expect. Load it with both, ending in &lt;0;1&gt;/*.</string>
