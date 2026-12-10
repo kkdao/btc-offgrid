@@ -254,6 +254,24 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `Tor for every peer set while waiting for Wi-Fi stops the read`() = runTest(dispatcher) {
+        peersOn = true
+        wifiWaiting.value = true
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        backgroundScope.launch {
+            kotlinx.coroutines.delay(5_000)
+            preferences.strings[PreferenceKeys.TOR_MODE] = "ALL"
+            wifiWaiting.value = false
+        }
+
+        val vm = viewModel()
+
+        assertTrue(peerReads.isEmpty())
+        assertTrue(vm.uiState.value.syncNote.contains("Tor for every peer is on"))
+    }
+
+    @Test
     fun `with no node and no wallet saved it says so`() = runTest(dispatcher) {
         senderOnly = true
 

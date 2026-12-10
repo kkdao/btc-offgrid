@@ -67,8 +67,12 @@ class NetworkPolicyManager(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 Log.i(TAG, "WiFi available — binding process to it")
-                cm.bindProcessToNetwork(network)
-                _isWaitingForWifi.value = false
+                // Unbound, new sockets could still take mobile data: keep waiting until it binds.
+                if (cm.bindProcessToNetwork(network)) {
+                    _isWaitingForWifi.value = false
+                } else {
+                    Log.w(TAG, "WiFi available but binding to it failed — still waiting")
+                }
             }
 
             override fun onLost(network: Network) {

@@ -309,11 +309,11 @@ class SendViewModel(
     // Why the read from peers can't go now, or null. It doesn't go through Tor, and with Wi-Fi only
     // set it waits for Wi-Fi, as the app isn't held off mobile data before then.
     private suspend fun peersBlocked(): String? {
-        val tor = runSuspendCatching { preferences.getTorMode() }.getOrNull()
-        return when {
-            tor == null -> TOR_UNREAD
-            tor == TorMode.ALL -> TOR_ALL_PEERS
-            withTimeoutOrNull(WIFI_WAIT) { waitingForWifi.first { !it } } == null -> NO_WIFI
+        if (withTimeoutOrNull(WIFI_WAIT) { waitingForWifi.first { !it } } == null) return NO_WIFI
+        // Read after the wait, so a Tor setting changed meanwhile counts.
+        return when (runSuspendCatching { preferences.getTorMode() }.getOrNull()) {
+            null -> TOR_UNREAD
+            TorMode.ALL -> TOR_ALL_PEERS
             else -> null
         }
     }
