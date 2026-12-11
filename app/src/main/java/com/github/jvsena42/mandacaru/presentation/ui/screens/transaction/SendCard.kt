@@ -199,7 +199,7 @@ internal fun SendCard(
         )
     }
     uiState.receive?.let { receive ->
-        ReceiveSheet(receive, uiState.wallets.firstOrNull { it.isInUse }, onDismiss = { onAction(SendAction.OnDismissReceive) })
+        ReceiveSheet(receive, uiState.receiveWallet, onDismiss = { onAction(SendAction.OnDismissReceive) })
     }
     val built = uiState.built
     if (uiState.isQrVisible && built != null) {
@@ -388,11 +388,13 @@ private fun walletName(wallet: WalletChoice): String {
             WalletChoice.Type.OTHER -> R.string.send_wallet_type_other
         },
     )
-    val network = when (wallet.network) {
+    val baseNetwork = when (wallet.network) {
         Network.BITCOIN -> "mainnet"
         null -> "?"
         else -> wallet.network.name.lowercase()
     }
+    // Two accounts of one signer share its fingerprint: the account tells them apart.
+    val network = wallet.account?.let { baseNetwork + ", " + stringResource(R.string.send_wallet_account, it) } ?: baseNetwork
     return wallet.fingerprint?.let { stringResource(R.string.send_wallet_name, it, type, network) }
         ?: stringResource(R.string.send_wallet_name_no_key, type, network)
 }

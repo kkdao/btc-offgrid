@@ -37,4 +37,20 @@ class WalletChoiceTest {
         assertTrue(WalletChoice.of("wpkh([73c5da0a/84h/1h/0h]tpubX/<0;1>/*)", Network.SIGNET, true).isPublicTestSeed)
         assertTrue(WalletChoice.of("wpkh([73C5DA0A/84'/0'/0']xpubX/0/*)", Network.BITCOIN, true).isPublicTestSeed)
     }
+
+    @Test
+    fun `the public test seed's key is named so whatever fingerprint is written before it`() {
+        val relabelled = WalletChoice.of("wpkh([0badf00d/84h/1h/0h]${WalletFixtures.XPUB_84}/<0;1>/*)", Network.SIGNET, isInUse = true)
+
+        org.junit.Assert.assertTrue(relabelled.isPublicTestSeed)
+    }
+
+    @Test
+    fun `an account other than 0 is named`() {
+        val first = WalletChoice.of(WalletFixtures.WPKH, Network.SIGNET, isInUse = true)
+        val second = WalletChoice.of("wpkh([73c5da0a/84h/1h/1h]${WalletFixtures.XPUB_84}/<0;1>/*)", Network.SIGNET, isInUse = false)
+
+        org.junit.Assert.assertNull(first.account)
+        org.junit.Assert.assertEquals(1L, second.account)
+    }
 }

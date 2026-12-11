@@ -3,6 +3,11 @@ package com.github.jvsena42.mandacaru.data.wallet
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.bitcoindevkit.Network
 
 /**
@@ -34,8 +39,12 @@ class SavedWallets(private val preferences: PreferencesDataSource) {
     /** Puts [descriptor], one already kept for [network], in use; false when it isn't kept. */
     suspend fun use(network: Network, descriptor: String): Boolean {
         val line = network.name + " " + descriptor
-        if (lines()?.contains(line) != true) return false
-        return change { lines -> listOf(line) + lines.filter { it != line } }
+        var kept = false
+        val changed = change { lines ->
+            kept = line in lines
+            if (kept) listOf(line) + lines.filter { it != line } else lines
+        }
+        return changed && kept
     }
 
     /** Forgets [descriptor] on [network]; the next one kept for that network is then in use. */
@@ -87,11 +96,33 @@ class SavedWallets(private val preferences: PreferencesDataSource) {
             ?.lines()
             ?.filter { it.isNotBlank() }
 
-    private suspend fun change(edit: (List<String>) -> List<String>): Boolean {
-        val lines = lines() ?: return false
-        return runSuspendCatching {
-            preferences.setString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, edit(lines).joinToString("\n"))
-        }.isSuccess
+    // One change at a time in this app, each read and written whole, so two changes at once
+    // (a load in Settings and a pick on the send card) never write over each other.
+    private suspend fun change(edit: (List<String>) -> List<String>): Boolean = editLock.withLock {
+        val lines = lines() ?: return@withLock false
+        val after = edit(lines)
+        if (after == lines) return@withLock true
+        runSuspendCatching {
+            preferences.setString(PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS, after.joinToString("\n"))
+        }.isSuccess.also { written -> if (written) changes.value++ }
+    }
+
+    // Shared by every SavedWallets over the same preferences: the app has one, so a change on
+    // one screen reaches the others.
+    private class Shared {
+        val editLock = Mutex()
+        val changes = MutableStateFlow(0L)
+    }
+
+    private val shared: Shared = synchronized(byPreferences) { byPreferences.getOrPut(preferences) { Shared() } }
+    private val editLock get() = shared.editLock
+    private val changes get() = shared.changes
+
+    /** Goes up each time the list changes, whoever changed it, so screens showing it read it again. */
+    val version: StateFlow<Long> get() = shared.changes.asStateFlow()
+
+    private companion object {
+        val byPreferences = java.util.WeakHashMap<PreferencesDataSource, Shared>()
     }
 
     private val String.network get() = substringBefore(' ')

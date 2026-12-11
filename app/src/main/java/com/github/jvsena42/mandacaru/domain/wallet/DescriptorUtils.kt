@@ -96,7 +96,9 @@ object DescriptorUtils {
         if (input.contains("(")) return input
         keyExpressionDescriptor(input)?.getOrNull()?.let { return it }
 
-        val converted = convertSlip132ToStandard(input)
+        // The key alone is converted: a path after it ("zpub.../0/*") is not part of its checksum.
+        val bareKey = input.substringBefore("/")
+        val converted = convertSlip132ToStandard(bareKey) + input.removePrefix(bareKey)
         val keyWithPath = if (converted.contains("/")) converted else "$converted/<0;1>/*"
 
         return when {
@@ -166,7 +168,8 @@ object DescriptorUtils {
             return refuse(PATH_NOT_KEY)
         }
         val standard = convertSlip132ToStandard(key)
-        return Result.success(script.format("[${fingerprint.lowercase()}$path]$standard/<0;1>/*"))
+        // BIP 380 allows H for hardened; the descriptor reader here takes only h or '.
+        return Result.success(script.format("[${fingerprint.lowercase()}${path.replace('H', 'h')}]$standard/<0;1>/*"))
     }
 
     private fun refuse(reason: String): Result<String> = Result.failure(IllegalArgumentException(reason))

@@ -139,6 +139,8 @@ class SettingsViewModelTest {
     @Test
     fun `loading a descriptor refreshes the repository so the prompts clear immediately`() =
         runTest(dispatcher) {
+            // A signet key: on mainnet, the default, it is refused as another network's.
+            preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
             rpc.loadDescriptorResult = Result.success(JSONObject())
             val vm = buildViewModel()
 
@@ -161,6 +163,8 @@ class SettingsViewModelTest {
 
     @Test
     fun `a wallet the node has already is told in plain words`() = runTest(dispatcher) {
+        // A signet key: on mainnet, the default, it is refused as another network's.
+        preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         rpc.loadDescriptorResult = Result.failure(Exception("Descriptor already cached"))
         val vm = buildViewModel()
 
@@ -174,6 +178,8 @@ class SettingsViewModelTest {
 
     @Test
     fun `another load failure keeps the node's words`() = runTest(dispatcher) {
+        // A signet key: on mainnet, the default, it is refused as another network's.
+        preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         rpc.loadDescriptorResult = Result.failure(Exception("Invalid descriptor"))
         val vm = buildViewModel()
 
@@ -212,6 +218,8 @@ class SettingsViewModelTest {
                 .inUse(org.bitcoindevkit.Network.SIGNET)
             assertEquals("Wallet loaded", vm.uiState.value.snackBarMessage)
             assertTrue(rpc.loadedDescriptors.isEmpty())
+            // The field, Scan and Load are usable again.
+            assertFalse(vm.uiState.value.isLoading)
             assertTrue(kept.orEmpty(), kept.orEmpty().contains("tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M"))
             assertEquals(listOf(kept), vm.uiState.value.keptWallets)
         } finally {
@@ -245,22 +253,47 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `a key of another network than the one picked is neither kept nor sent to the node`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
+        val vm = buildViewModel()
+        // A failed check must still stop its rescan polling, or the run waits on it forever.
+        try {
+            // A mainnet key while signet is picked.
+            vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+            vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+            runCurrent()
+
+            assertTrue(vm.uiState.value.snackBarMessage, vm.uiState.value.snackBarMessage.startsWith("This key is for another network"))
+            assertEquals(emptyList<String>(), rpc.loadedDescriptors)
+            assertEquals(
+                emptyList<String>(),
+                com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).list(org.bitcoindevkit.Network.SIGNET),
+            )
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `a key cut short is neither kept nor sent to the node`() = runTest(dispatcher) {
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         val vm = buildViewModel()
+        // A failed check must still stop its rescan polling, or the run waits on it forever.
+        try {
+            // A signer's key text with the end of its key lost while pasting.
+            vm.onAction(SettingsAction.OnDescriptorChanged("[73c5da0a/84h/1h/0h]" + DESCRIPTOR.substringAfter("]").take(72)))
+            vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+            runCurrent()
 
-        // A signer's key text with the end of its key lost while pasting.
-        vm.onAction(SettingsAction.OnDescriptorChanged("[73c5da0a/84h/1h/0h]" + DESCRIPTOR.substringAfter("]").take(72)))
-        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
-        runCurrent()
-
-        assertTrue(vm.uiState.value.snackBarMessage, vm.uiState.value.snackBarMessage.startsWith("This doesn't read as"))
-        assertEquals(emptyList<String>(), rpc.loadedDescriptors)
-        assertEquals(
-            emptyList<String>(),
-            com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).list(org.bitcoindevkit.Network.SIGNET),
-        )
-        vm.viewModelScope.cancel()
+            assertTrue(vm.uiState.value.snackBarMessage, vm.uiState.value.snackBarMessage.startsWith("This doesn't read as"))
+            assertEquals(emptyList<String>(), rpc.loadedDescriptors)
+            assertEquals(
+                emptyList<String>(),
+                com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).list(org.bitcoindevkit.Network.SIGNET),
+            )
+        } finally {
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test

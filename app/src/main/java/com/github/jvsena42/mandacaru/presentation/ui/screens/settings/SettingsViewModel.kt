@@ -527,10 +527,10 @@ class SettingsViewModel(
                 DescriptorUtils.wrapDescriptorIfNeeded(input)
             }
             val network = preferencesDataSource.pickedNetwork()
-            // Text that reads as no wallet on any network, a key cut short among others, is
-            // neither kept nor handed to the node, which refuses it too.
-            if (readsAsNoWallet(descriptor)) {
-                _uiState.update { it.copy(snackBarMessage = UNREADABLE_KEY) }
+            // Text that reads as no wallet, a key cut short among others, or a wallet of
+            // another network than the one picked, is neither kept nor handed to the node.
+            loadRefusal(descriptor, network)?.let { refusal ->
+                _uiState.update { it.copy(snackBarMessage = refusal) }
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true) }
@@ -539,14 +539,17 @@ class SettingsViewModel(
             if (runSuspendCatching { isSenderOnly() }.getOrDefault(false)) {
                 if (kept) onSuccess()
                 val shown = savedWallets.listFor(preferencesDataSource)
-                _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else WALLET_NOT_KEPT, keptWallets = shown) }
+                _uiState.update {
+                    it.copy(snackBarMessage = if (kept) "Wallet loaded" else WALLET_NOT_KEPT, keptWallets = shown, isLoading = false)
+                }
                 return@launch
             }
             florestaRpc.loadDescriptor(descriptor)
                 .collect { result ->
                     result.onSuccess { _ ->
                         onSuccess()
-                        _uiState.update { it.copy(snackBarMessage = "Wallet loaded") }
+                        // The node has it; the send card needs the phone's copy too.
+                        _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
                         walletDescriptorRepository.refresh()
                         Log.d(TAG, "loadDescriptorString: success")
                     }.onFailure { error ->
@@ -706,12 +709,23 @@ private fun loadFailureText(error: Throwable): String {
 }
 
 private const val UNREADABLE_KEY =
-    "This doesn't read as a public key or descriptor. Check that nothing is missing from it."
+    "This doesn't read as a public key or descriptor this app can use. Check that nothing is missing from it."
+private const val OTHER_NETWORK_KEY =
+    "This key is for another network than the one picked in Settings. Pick that network, or load this network's key."
+private const val LOADED_NOT_KEPT =
+    "The node has this wallet, but the phone couldn't keep its own copy for sending. Try again."
 
-// Main and test networks read keys differently, so each is tried: a key of the other network
-// is left to the checks that name it.
-private fun readsAsNoWallet(descriptor: String): Boolean =
-    listOf(Network.BITCOIN, Network.SIGNET).all { SpendableDescriptor.check(descriptor, it) == SpendableCheck.Unreadable }
+// Why [descriptor] isn't loaded on [network], or null. Main and test networks read keys
+// differently: one that reads only on the other kind is a key of the other network.
+private fun loadRefusal(descriptor: String, network: Network?): String? {
+    val unreadable = listOf(Network.BITCOIN, Network.SIGNET)
+        .filter { SpendableDescriptor.check(descriptor, it) == SpendableCheck.Unreadable }
+    return when {
+        unreadable.size == 2 -> UNREADABLE_KEY
+        network != null && SpendableDescriptor.check(descriptor, network) == SpendableCheck.Unreadable -> OTHER_NETWORK_KEY
+        else -> null
+    }
+}
 private const val WALLET_NOT_KEPT = "Couldn't keep this wallet on this phone. Try again."
 
 private suspend fun PreferencesDataSource.pickedNetwork(): Network? = bdkNetworkNamed(

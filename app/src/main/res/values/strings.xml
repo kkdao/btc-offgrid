@@ -373,6 +373,7 @@
     <string name="receive_check">Before you give it out, check it on your signer: use the signer\'s address check and scan this QR. If the signer doesn\'t say the address is its own, don\'t use it.</string>
     <string name="send_wallet_refresh">Read the coins again</string>
     <string name="send_wallet_name">Wallet: key %1$s, %2$s, %3$s</string>
+    <string name="send_wallet_account">account %1$d</string>
     <string name="send_wallet_name_no_key">Wallet: no key fingerprint, %1$s, %2$s</string>
     <string name="send_wallet_type_native">native segwit</string>
     <string name="send_wallet_type_nested">nested segwit</string>

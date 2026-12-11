@@ -742,6 +742,97 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `a wallet loaded elsewhere while a draft waits doesn't take the draft's place on the card`() = runTest(dispatcher) {
+        fund(50_000)
+        val wallets = com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences)
+        wallets.add(Network.SIGNET, WalletFixtures.spendable().text)
+        senderOnly = true
+        val vm = viewModel()
+        buildOne(vm)
+        val draftWallet = pending.current()!!.wallet
+
+        // As Settings does on a load: the new wallet goes first in the list.
+        val other = "pkh(${WalletFixtures.ORIGIN_84}${WalletFixtures.XPUB_84}/<0;1>/*)"
+        wallets.add(Network.SIGNET, other)
+        advanceUntilIdle()
+
+        assertEquals(draftWallet.text, vm.uiState.value.wallets.single { it.isInUse }.descriptor)
+        assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+    }
+
+    @Test
+    fun `a wallet removed from the list is not taken back from the node`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        node = RunningNode("SIGNET", "38332", java.io.File("cookie"), "127.0.0.1:1")
+        val vm = viewModel()
+        val inUse = vm.uiState.value.wallets.single().descriptor
+
+        vm.onAction(SendAction.OnRemoveWallet(inUse))
+        advanceUntilIdle()
+
+        assertEquals(SendWallet.NoneSaved, vm.uiState.value.wallet)
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.receive)
+    }
+
+    @Test
+    fun `with Sender only a wallet loaded in Settings shows on an open card`() = runTest(dispatcher) {
+        fund(50_000)
+        senderOnly = true
+        val vm = viewModel()
+        assertEquals(SendWallet.NoneSaved, vm.uiState.value.wallet)
+
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)
+        advanceUntilIdle()
+
+        assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+    }
+
+    @Test
+    fun `a speed up is not built while a draft waits`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        val vm = viewModel()
+        val waiting = vm.uiState.value.history.first()
+        // A draft still to be signed, as a build leaves it.
+        val draft = pending.set(WalletFixtures.built(), WalletFixtures.spendable()).getOrThrow()
+
+        vm.onAction(SendAction.OnBump(waiting.txid, "9"))
+        advanceUntilIdle()
+
+        assertEquals(draft.id, pending.current()?.id)
+        assertTrue(vm.uiState.value.error.startsWith("Send or start over"))
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `a saved draft that says it replaces a waiting send it doesn't replace is removed`() = runTest(dispatcher) {
+        fund(50_000)
+        store.withWallet(WalletFixtures.spendable()) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script, 40_000, prevByte = 0x22))
+            wallet.persist(persister)
+        }.getOrThrow()
+        loaded(WalletFixtures.WPKH)
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        val waiting = org.bitcoindevkit.Transaction(WalletFixtures.unsignedHex(first.psbtBase64).hexToByteArray())
+            .use { tx -> tx.computeTxid().use { it.toString() } }
+        // A new payment from the other coin, with a replaces label it has no right to.
+        val unrelated = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 10_000, 9)).getOrThrow()
+        pending.set(unrelated.copy(replacesTxid = waiting), WalletFixtures.spendable())
+
+        val vm = viewModel()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error.contains("didn't match this wallet"))
+    }
+
+    @Test
     fun `the card reads the coins once the node counts as running`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)

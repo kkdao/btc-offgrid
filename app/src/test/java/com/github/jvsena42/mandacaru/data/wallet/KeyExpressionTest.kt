@@ -90,4 +90,17 @@ class KeyExpressionTest {
         assertNull(read("[73c5da0a/84h/1h/0h]$tpub/<0;1>/*"))
         assertNull(read("[73c5da0a/84h/1h/0h]xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi"))
     }
+
+    @Test
+    fun `a capital H for hardened reads as the same wallet, written so it loads`() {
+        val descriptor = read("[73c5da0a/84H/1H/0H]$tpub")!!.getOrThrow()
+
+        assertEquals("wpkh([73c5da0a/84h/1h/0h]$tpub/<0;1>/*)", descriptor)
+        assertTrue(SpendableDescriptor.check(descriptor, org.bitcoindevkit.Network.SIGNET) is SpendableCheck.Usable)
+    }
+
+    @Test
+    fun `a vpub with a path after it is converted, the path kept`() {
+        assertEquals("wpkh($tpub/0/*)", DescriptorUtils.wrapDescriptorIfNeeded("$vpub/0/*"))
+    }
 }

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -86,6 +87,10 @@ class SendViewModel(
     init {
         viewModelScope.launch {
             descriptors.map { it.isKnown to it.descriptors }.distinctUntilChanged().collect { load() }
+        }
+        viewModelScope.launch {
+            // A wallet loaded or removed in Settings shows here at once, Sender only included.
+            wallets.version.drop(1).collect { load() }
         }
         viewModelScope.launch {
             pending.draft.collect { draft ->
@@ -164,6 +169,7 @@ class SendViewModel(
     private fun bump(txid: String, feeRateText: String) {
         val picked = spendable ?: return
         if (_uiState.value.isBuilding) return
+        if (draftWaits()) return
         val feeRate = wholeNumber(feeRateText)
         if (feeRate == null) {
             _uiState.update { it.copy(error = "Type the new fee rate as a whole number of sat/vB.") }
@@ -210,21 +216,15 @@ class SendViewModel(
                 wallets.importOnce(network, usableFirst.map { keptText(it, network) })
             }
             val kept = network?.let { wallets.list(it) }
-            val wallet = when {
-                network == null -> SendWallet.Unusable(SendWallet.Reason.OTHER_NETWORK)
-                kept == null -> SendWallet.SavedUnreadable
-                kept.isNotEmpty() -> pick(listOf(SpendableDescriptor.check(kept.first(), network)))
-                senderOnly -> SendWallet.NoneSaved
-                node != null && node.network != network.name -> SendWallet.Unusable(SendWallet.Reason.NODE_OTHER_NETWORK)
-                !status.isKnown -> SendWallet.Loading
-                // Its descriptors are copied in once the node counts as running; until then the
-                // card shows what its first usable one saved.
-                status.descriptors.isNotEmpty() -> pick(status.descriptors.map { SpendableDescriptor.check(it, network) })
-                else -> SendWallet.NoWallet
+            // A waiting draft keeps the wallet it was built from in use, whatever the list says
+            // now: the card shows the coins and name of the wallet whose coins it spends.
+            val draftWallet = pending.current()?.wallet?.takeIf { it.network == network }
+            val wallet = walletToShow(network, draftWallet, kept, senderOnly, node, status)
+            val picked = (wallet as? SendWallet.Picked)?.descriptor
+            val choices = kept.orEmpty().mapIndexed { i, text ->
+                WalletChoice.of(text, network, isInUse = if (picked != null) text == picked.text else i == 0)
             }
-            val choices = kept.orEmpty().mapIndexed { i, text -> WalletChoice.of(text, network, isInUse = i == 0) }
-            spendable = (wallet as? SendWallet.Picked)?.descriptor
-            val picked = spendable
+            spendable = picked
             if (picked == null) {
                 _uiState.update { it.copy(wallet = wallet, wallets = choices, history = emptyList(), isSyncing = false, syncNote = "") }
             } else {
@@ -234,13 +234,40 @@ class SendViewModel(
         }
     }
 
+    // The wallet the card shows: a waiting draft's, else the first kept, else why there is none.
+    private suspend fun walletToShow(
+        network: Network?,
+        draftWallet: SpendableDescriptor?,
+        kept: List<String>?,
+        senderOnly: Boolean,
+        node: RunningNode?,
+        status: WalletDescriptorStatus,
+    ): SendWallet {
+        return when {
+            network == null -> SendWallet.Unusable(SendWallet.Reason.OTHER_NETWORK)
+            draftWallet != null -> SendWallet.Picked(draftWallet)
+            kept == null -> SendWallet.SavedUnreadable
+            kept.isNotEmpty() -> pick(listOf(SpendableDescriptor.check(kept.first(), network)))
+            // Once the node's wallets were copied in, an empty list means the user removed
+            // them: the node's copy doesn't put one back.
+            senderOnly || wallets.imported(network) != false -> SendWallet.NoneSaved
+            node != null && node.network != network.name -> SendWallet.Unusable(SendWallet.Reason.NODE_OTHER_NETWORK)
+            !status.isKnown -> SendWallet.Loading
+            // Its descriptors are copied in once the node counts as running; until then the
+            // card shows what its first usable one saved.
+            status.descriptors.isNotEmpty() -> pick(status.descriptors.map { SpendableDescriptor.check(it, network) })
+            else -> SendWallet.NoWallet
+        }
+    }
+
     /**
      * Puts another kept wallet in use, or removes one, then shows the one in use. Refused while
      * a built transaction waits: it spends the coins of the wallet it was built from.
      */
     private fun changeWallet(action: SendAction.WalletAction) {
         viewModelScope.launch {
-            if (pending.current() != null || _uiState.value.built != null) {
+            val state = _uiState.value
+            if (pending.current() != null || state.built != null || state.isBuilding) {
                 _uiState.update { it.copy(error = WALLET_BUSY) }
                 return@launch
             }
@@ -272,9 +299,15 @@ class SendViewModel(
         _uiState.update { it.copy(isReceiveWaiting = true) }
         viewModelScope.launch {
             val address = store.receiveAddress(picked)
+            // Another wallet put in use meanwhile: its name must not be shown beside this address.
+            if (spendable != picked) {
+                _uiState.update { it.copy(isReceiveWaiting = false) }
+                return@launch
+            }
+            val from = WalletChoice.of(picked.text, picked.network, isInUse = true)
             _uiState.update { state ->
                 address.fold(
-                    onSuccess = { state.copy(receive = it, error = "", isReceiveWaiting = false) },
+                    onSuccess = { state.copy(receive = it, receiveWallet = from, error = "", isReceiveWaiting = false) },
                     onFailure = { e ->
                         state.copy(
                             error = RECEIVE_FAILED + (e.message?.let { m -> " ($m)" }.orEmpty()),
@@ -342,7 +375,9 @@ class SendViewModel(
         val described = store.withWallet(draft.wallet) { wallet, _ ->
             Psbt(draft.built.psbtBase64).use { psbt ->
                 val replaces = draft.built.replacesTxid
-                val usable = OfflineSend.spendsOnlyOwnCoins(psbt, wallet, replaces) && !OfflineSend.spendsHeldCoin(psbt, wallet)
+                // One that says it replaces a waiting send must still do so, in full.
+                val usable = OfflineSend.spendsOnlyOwnCoins(psbt, wallet, replaces) && !OfflineSend.spendsHeldCoin(psbt, wallet) &&
+                    (replaces == null || OfflineSend.replacesFaithfully(psbt, wallet, replaces))
                 if (usable) OfflineSend.describe(psbt, wallet, draft.wallet.network).copy(replacesTxid = replaces) else null
             }
         }
@@ -459,6 +494,7 @@ class SendViewModel(
         val state = _uiState.value
         val picked = spendable ?: return
         if (state.isBuilding) return
+        if (draftWaits()) return
         val amount = if (state.isSendAll) null else wholeNumber(state.amount)
         val feeRate = wholeNumber(state.feeRate)
         val problem = when {
@@ -473,6 +509,14 @@ class SendViewModel(
         }
         _uiState.update { it.copy(isBuilding = true, error = "") }
         viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate))) }
+    }
+
+    // A draft still to be sent or recorded is never replaced by a new build: its receipt is
+    // what records the send once it goes.
+    private fun draftWaits(): Boolean {
+        if (pending.current() == null) return false
+        _uiState.update { it.copy(error = SENDING_OR_START_OVER) }
+        return true
     }
 
     private suspend fun keepBuilt(picked: SpendableDescriptor, result: Result<BuiltSend>) {
@@ -529,6 +573,7 @@ class SendViewModel(
         const val NOTE_TAP_TO_READ =
             "These are the coins this phone saved before. To read them again, connect to Wi-Fi and tap Read the coins again."
         const val RECEIVE_FAILED = "Couldn't get a receive address from the wallet on this phone."
+        const val SENDING_OR_START_OVER = "Send or start over the built transaction before building another."
         const val WALLET_BUSY = "Send or start over the built transaction before changing the wallet."
         const val WALLET_NOT_CHANGED = "Couldn't change the wallets kept on this phone. Try again."
         const val NOT_KEPT =
@@ -573,6 +618,8 @@ data class SendUiState(
     val isSyncing: Boolean = false,
     /** The receive address on show; null when none is. */
     val receive: ReceiveAddress? = null,
+    /** The wallet [receive] comes from, named on the sheet. */
+    val receiveWallet: WalletChoice? = null,
     // Receive was tapped and waits for the wallet, which a coin read holds until it ends.
     val isReceiveWaiting: Boolean = false,
     /** The wallet's transactions as last read, waiting ones first. */
