@@ -38,12 +38,14 @@ flowchart LR
 
 <table>
 <tr>
-<td align="center"><img src="docs/readme/sender-radio.png" alt="Radio tab on the sender: connected, exit picked, key known" width="250"></td>
-<td align="center"><img src="docs/readme/send-by-radio.png" alt="Signed transaction scanned, with the send by radio button" width="250"></td>
-<td align="center"><img src="docs/readme/exit-says-sent.png" alt="The exit says it sent it" width="250"></td>
+<td align="center"><img src="docs/readme/sender-radio.png" alt="Radio tab on the sender: connected, exit picked, key known" width="200"></td>
+<td align="center"><img src="docs/readme/send-built.png" alt="Send with no internet card with a built send, showing what it pays, the change and the fee, with buttons to show it to the signing device and scan it back" width="200"></td>
+<td align="center"><img src="docs/readme/send-by-radio.png" alt="Signed transaction scanned, with the send by radio button" width="200"></td>
+<td align="center"><img src="docs/readme/exit-says-sent.png" alt="The exit says it sent it" width="200"></td>
 </tr>
 <tr>
 <td align="center">Connect your radio, pick the exit</td>
+<td align="center">Build the send, show it to your signing device</td>
 <td align="center">Scan the signed QR, tap <b>send by radio</b></td>
 <td align="center">The exit answers</td>
 </tr>
