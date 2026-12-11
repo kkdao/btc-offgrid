@@ -1207,6 +1207,8 @@ private fun ApplyingSnapshotOverlay() {
 private fun AddDescriptorSnackbar(onAdd: () -> Unit, onDismiss: () -> Unit) {
     Snackbar(
         modifier = Modifier.padding(horizontal = 12.dp),
+        // The button's label is long: beside the message it squeezes the text to a few letters.
+        actionOnNewLine = true,
         action = {
             TextButton(onClick = onAdd) {
                 Text(

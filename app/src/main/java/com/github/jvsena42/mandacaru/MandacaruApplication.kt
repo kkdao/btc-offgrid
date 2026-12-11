@@ -12,6 +12,7 @@ import com.github.jvsena42.mandacaru.data.AppUpdateRepository
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import kotlinx.coroutines.flow.map
 import com.github.jvsena42.mandacaru.data.PreferencesDataSourceImpl
 import com.github.jvsena42.mandacaru.data.WalletDescriptorRepository
 import com.github.jvsena42.mandacaru.data.floresta.FlorestaDaemonImpl
@@ -139,6 +140,7 @@ val presentationModule = module {
             geoIpDatabaseRepository = get(),
             walletDescriptorRepository = get(),
             exitMode = get<OffgridSettings>().exitMode,
+            keptWallet = keptWalletFlow(get()),
         )
     }
     viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get()) }
@@ -245,5 +247,18 @@ val dataModule = module {
             log = get(),
             sends = get(),
         )
+    }
+}
+
+// Whether this phone keeps a wallet for the network picked in Settings, read again each time the
+// kept list changes.
+private fun keptWalletFlow(preferences: PreferencesDataSource): kotlinx.coroutines.flow.Flow<Boolean> {
+    val wallets = com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences)
+    return wallets.version.map {
+        val network = com.github.jvsena42.mandacaru.data.wallet.bdkNetworkNamed(
+            runCatching { preferences.getString(com.github.jvsena42.mandacaru.data.PreferenceKeys.CURRENT_NETWORK, "BITCOIN") }
+                .getOrDefault(""),
+        )
+        network?.let { wallets.list(it) }.orEmpty().isNotEmpty()
     }
 }

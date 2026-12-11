@@ -442,7 +442,8 @@ class SendViewModel(
         val reading = fromPeers || nodeUp
         val saved = store.summary(picked).getOrNull()
         val readAt = wallets.readAt(picked.fileKey)
-        val offNote = notReadingNote(senderOnly, picked.network, node)
+        // With nothing read yet, the card already says to read the coins: no "saved before".
+        val offNote = notReadingNote(senderOnly, picked.network, node).takeUnless { saved == null && it == NOTE_TAP_TO_READ }.orEmpty()
         val savedHistory = store.history(picked).getOrNull().orEmpty()
         _uiState.update {
             it.copy(

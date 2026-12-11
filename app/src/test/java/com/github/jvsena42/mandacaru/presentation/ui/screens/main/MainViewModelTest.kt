@@ -41,12 +41,15 @@ class MainViewModelTest {
         Dispatchers.resetMain()
     }
 
+    private val keptWallet = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     private fun buildViewModel(): MainViewModel {
         val vm = MainViewModel(
             appUpdateRepository = appUpdateRepository,
             geoIpDatabaseRepository = FakeGeoIpDatabaseRepository(),
             walletDescriptorRepository = walletDescriptorRepository,
             exitMode = exitMode,
+            keptWallet = keptWallet,
         )
         dispatcher.scheduler.runCurrent()
         return vm
@@ -133,5 +136,16 @@ class MainViewModelTest {
 
         assertTrue(vm.needsDescriptor.value)
         assertTrue(vm.isSettingsBadgeVisible.value)
+    }
+
+    @Test
+    fun `a wallet kept on this phone is not asked for, though the node lists none`() {
+        val vm = buildViewModel()
+        walletDescriptorRepository.status.value = WalletDescriptorStatus(isKnown = true)
+
+        keptWallet.value = true
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(vm.needsDescriptor.value)
     }
 }
