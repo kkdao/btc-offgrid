@@ -53,14 +53,7 @@ Bluetooth. The radio sends it to a second radio, paired by Bluetooth with a
 phone that does have internet: the **exit**. The exit broadcasts it and
 answers with the transaction id.
 
-```mermaid
-flowchart LR
-  S[Signing device] <-- QR --> P[Phone with no internet]
-  P -- Bluetooth --> R1((Radio))
-  R1 -. LoRa radio .-> R2((Radio))
-  R2 -- Bluetooth --> E[Exit phone with internet]
-  E --> N[bitcoin network]
-```
+<p align="center"><img src="docs/readme/how-it-works.svg" alt="A signing device and a phone with no internet pass the transaction by QR. The phone hands it by Bluetooth to a radio, which sends it by LoRa radio to a second radio. That radio hands it by Bluetooth to an exit phone with internet, which broadcasts it to the bitcoin network." width="100%"></p>
 
 <table>
 <tr>
