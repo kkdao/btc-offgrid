@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.settings
 
 import android.content.Intent
+import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -1105,6 +1106,8 @@ private fun ScreenSettings(
             )
         }
 
+        // The signer's key read from its QR.
+        VibrateOnNew(uiState.pendingScannedDescriptor)
         uiState.pendingScannedDescriptor?.let { pending ->
             DescriptorScanConfirmDialog(
                 pending = pending,

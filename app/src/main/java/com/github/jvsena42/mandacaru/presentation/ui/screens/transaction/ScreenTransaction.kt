@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -131,6 +132,9 @@ fun ScreenTransactionContent(
     val focusManager = LocalFocusManager.current
     val currentOnAction by rememberUpdatedState(onAction)
     val broadcastSuccessLabel = stringResource(R.string.broadcast_success)
+    // A signed transaction read from the signer, and the exit's answer to a send by radio.
+    VibrateOnNew(uiState.decodedTx?.txid)
+    VibrateOnNew(uiState.radioResult.takeIf { it.isNotEmpty() })
 
     LaunchedEffect(uiState.errorMessage) {
         val shown = uiState.errorMessage

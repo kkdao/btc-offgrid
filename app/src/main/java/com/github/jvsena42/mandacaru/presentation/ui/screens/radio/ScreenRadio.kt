@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import android.Manifest
+import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
@@ -170,6 +171,9 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     }
     val isConnected = uiState.radioState is RadioState.Connected
     val isLinked = isConnected || uiState.radioState is RadioState.Connecting
+    // Connected, and the exit's answer to check this exit.
+    VibrateOnNew(isConnected.takeIf { it })
+    VibrateOnNew(uiState.exitCheckText.takeIf { it.isNotEmpty() })
 
     TerminalPanel(title = stringResource(R.string.radio_connection_title), isLit = isConnected) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

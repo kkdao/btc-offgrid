@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -86,6 +87,10 @@ internal fun SendCard(
     onScanSigned: () -> Unit,
 ) {
     var isPayeeScannerVisible by remember { mutableStateOf(false) }
+    VibrateOnNew(uiState.built?.psbtBase64)
+    // The address to pay read from a QR.
+    var payeeScans by remember { mutableStateOf(0) }
+    VibrateOnNew(payeeScans.takeIf { it > 0 })
     TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -215,6 +220,7 @@ internal fun SendCard(
         PayeeScanSheet(
             onScanned = {
                 isPayeeScannerVisible = false
+                payeeScans++
                 onAction(SendAction.OnPaymentScanned(it))
             },
             onDismiss = { isPayeeScannerVisible = false },
