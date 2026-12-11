@@ -110,7 +110,7 @@ class RadioViewModelTest {
     @Test
     fun `fee rates sent with the status are kept for the send form, with the exit that sent them`() {
         val rates = ExitFeeRates(elapsedMs = { 1_000_000L }, wallMs = { 1_000_000L })
-        val withRates = RadioViewModel(link, settings, log, exitRates = rates)
+        val withRates = RadioViewModel(link, settings, log, checker = ExitChecker(link, settings, log, rates))
         scope.launch { withRates.uiState.collect {} }
         link.state.value = RadioState.Connected
         withRates.onAction(RadioAction.OnPickExit(EXIT))
@@ -130,10 +130,41 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `an ask from the send form shows here, and a second ask waits for the first`() {
+        val rates = ExitFeeRates(elapsedMs = { 1_000_000L }, wallMs = { 1_000_000L })
+        val checker = ExitChecker(link, settings, log, rates)
+        val withChecker = RadioViewModel(link, settings, log, checker = checker)
+        scope.launch { withChecker.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        withChecker.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        // The send form's button runs the same shared check.
+        scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(withChecker.uiState.value.isCheckingExit)
+        val asksBefore = link.sent.size
+        withChecker.onAction(RadioAction.OnClickCheckExit)
+        dispatcher.scheduler.runCurrent()
+        assertEquals("no second ask while one runs", asksBefore, link.sent.size)
+
+        val ask = OffgridCodec.decode(link.sent.last().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(ask.attempt, OffgridNetwork.BITCOIN.code, 30, 15, 3, 1, 10)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(ask.attempt, OffgridNetwork.BITCOIN.code)))
+        }
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(15, rates.last.value?.halfHourTenths)
+        assertFalse(withChecker.uiState.value.isCheckingExit)
+        assertTrue(withChecker.uiState.value.exitCheckText.contains("It sent fee rates"))
+    }
+
+    @Test
     fun `an exit that later says its node runs another network keeps no earlier fee rates`() {
         val rates = ExitFeeRates(elapsedMs = { 1_000_000L }, wallMs = { 1_000_000L })
         rates.put(EXIT, OffgridNetwork.BITCOIN, OffgridMessage.FeeRates(1, OffgridNetwork.BITCOIN.code, 30, 15, 3, 1, 10))
-        val withRates = RadioViewModel(link, settings, log, exitRates = rates)
+        val withRates = RadioViewModel(link, settings, log, checker = ExitChecker(link, settings, log, rates))
         scope.launch { withRates.uiState.collect {} }
         link.state.value = RadioState.Connected
         withRates.onAction(RadioAction.OnPickExit(EXIT))

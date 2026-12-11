@@ -819,6 +819,7 @@ private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
  */
 @Composable
 private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
+    AskExitLine(uiState, onAction)
     val heard = uiState.exitRates ?: return
     var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(heard) {
@@ -859,6 +860,26 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("send_exit_rate_below_minimum"),
+        )
+    }
+}
+
+/** A button to ask the exit for fee rates by radio, and what it said when it brought none. */
+@Composable
+private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
+    if (!uiState.canAskExit) return
+    TextButton(
+        onClick = { onAction(SendAction.OnAskExitRates) },
+        enabled = !uiState.isAskingExit,
+        modifier = Modifier.testTag("send_ask_exit"),
+    ) {
+        Text(stringResource(if (uiState.isAskingExit) R.string.send_asking_exit else R.string.send_ask_exit))
+    }
+    if (uiState.exitRates == null && uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit) {
+        Text(
+            uiState.exitAskText,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("send_ask_exit_text"),
         )
     }
 }

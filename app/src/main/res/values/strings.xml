@@ -422,6 +422,8 @@
     <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
     <string name="send_exit_rate_use">use it</string>
+    <string name="send_ask_exit">Ask the exit for fee rates</string>
+    <string name="send_asking_exit">Asking the exit, this can take a minute…</string>
     <string name="send_exit_rate_below_minimum">Below the exit\'s minimum of %1$s sat/vB. Nodes may not pass it on.</string>
     <string name="send_fee_estimate">About %1$s sats for a send of one coin with change back.</string>
     <string name="network_bitcoin">Bitcoin (real money)</string>

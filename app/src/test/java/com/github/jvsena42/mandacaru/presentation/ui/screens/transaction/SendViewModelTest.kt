@@ -70,6 +70,44 @@ class SendViewModelTest {
     private var node: RunningNode? = null
     private var pending = PendingSend()
 
+    @Test
+    fun `the ask button asks the picked exit by radio and shows what it said`() = runTest(dispatcher) {
+        val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
+        val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
+        val settings = com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(MapPreferences(), radioScope)
+        settings.setExitId(EXIT_ID)
+        val checker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker(
+            link,
+            settings,
+            com.github.jvsena42.mandacaru.domain.offgrid.RadioLog(),
+        )
+        val canAsk = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val vm = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"),
+            readFromPeers = null, exitChecker = checker, canAskExit = canAsk,
+        )
+        runCurrent()
+        assertFalse(vm.uiState.value.canAskExit)
+        canAsk.value = true
+        runCurrent()
+        assertTrue(vm.uiState.value.canAskExit)
+
+        vm.onAction(SendAction.OnAskExitRates)
+        runCurrent()
+        assertTrue(vm.uiState.value.isAskingExit)
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(link.sent.single().second)
+        assertTrue(ask is com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.StatusAsk)
+        assertEquals(EXIT_ID, link.sent.single().first)
+
+        // No answer: the form says so once the wait ends.
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertFalse(vm.uiState.value.isAskingExit)
+        assertTrue(vm.uiState.value.exitAskText, vm.uiState.value.exitAskText.startsWith("No answer from the exit"))
+        radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     private fun TestScope.viewModel(): SendViewModel = SendViewModel(
         descriptors = status,
         preferences = preferences,
@@ -991,5 +1029,6 @@ class SendViewModelTest {
 
     private companion object {
         const val OTHER = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+        const val EXIT_ID = 0x0000_0002L
     }
 }

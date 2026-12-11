@@ -1,5 +1,7 @@
 package com.github.jvsena42.mandacaru
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import android.app.Application
 import android.content.Context
 import android.os.SystemClock
@@ -180,11 +182,22 @@ val presentationModule = module {
             exitRates = kotlinx.coroutines.flow.combine(get<ExitFeeRates>().last, offgrid.exitId) { heard, exit ->
                 heard?.takeIf { it.exitId == exit }
             }.map { heard -> heard?.takeIf { it.network == runCatching { offgrid.network() }.getOrNull() } },
+            exitChecker = get(),
+            canAskExit = kotlinx.coroutines.flow.combine(get<RadioLink>().state, offgrid.exitId) { state, exit ->
+                state == RadioState.Connected && exit != null
+            },
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }
     viewModel {
-        RadioViewModel(link = get(), settings = get(), log = get(), sends = get(), server = get(), exitRates = get())
+        RadioViewModel(
+            link = get(),
+            settings = get(),
+            log = get(),
+            sends = get(),
+            server = get(),
+            checker = get(),
+        )
     }
 }
 
@@ -244,6 +257,7 @@ val dataModule = module {
     single { OffgridSettings(preferences = get()) }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }
+    single { ExitChecker(link = get(), settings = get(), log = get(), exitRates = get()) }
     single {
         val daemon: FlorestaDaemon = get()
         val server: MempoolCheck = get()

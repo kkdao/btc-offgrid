@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
@@ -81,6 +82,10 @@ class SendViewModel(
     private val wallets: SavedWallets = SavedWallets(preferences),
     /** The fee rates the picked exit last sent for this phone's network, or null. */
     private val exitRates: Flow<ExitFeeRates.Heard?> = flowOf(null),
+    /** Asks the picked exit for its fee rates; shared with the Radio tab. Null for no radio. */
+    private val exitChecker: ExitChecker? = null,
+    /** True while a radio is connected and an exit is picked, so the exit can be asked. */
+    private val canAskExit: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -97,6 +102,11 @@ class SendViewModel(
             descriptors.map { it.isKnown to it.descriptors }.distinctUntilChanged().collect { load() }
         }
         viewModelScope.launch { exitRates.collect { heard -> _uiState.update { it.copy(exitRates = heard) } } }
+        viewModelScope.launch { canAskExit.collect { can -> _uiState.update { it.copy(canAskExit = can) } } }
+        exitChecker?.let { checker ->
+            viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
+            viewModelScope.launch { checker.last.collect { check -> _uiState.update { it.copy(exitAskText = check?.text.orEmpty()) } } }
+        }
         viewModelScope.launch {
             // A wallet loaded or removed in Settings shows here at once, Sender only included.
             wallets.version.drop(1).collect { load() }
@@ -136,6 +146,7 @@ class SendViewModel(
             is SendAction.OnAmountChanged -> _uiState.update { it.copy(amount = action.text, error = "") }
             is SendAction.OnSendAllChanged -> _uiState.update { it.copy(isSendAll = action.on, error = "") }
             is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text, error = "") }
+            SendAction.OnAskExitRates -> exitChecker?.let { viewModelScope.launch { it.check() } }
             SendAction.OnBuild -> build()
             SendAction.OnShowQr -> _uiState.update {
                 if (it.isDraftOtherNetwork) {
@@ -678,6 +689,11 @@ data class SendUiState(
     val feeRate: String = "",
     /** The fee rates the picked exit last sent, offered beside the fee rate field; null for none. */
     val exitRates: ExitFeeRates.Heard? = null,
+    /** A radio is connected and an exit picked: the form offers to ask it for fee rates. */
+    val canAskExit: Boolean = false,
+    val isAskingExit: Boolean = false,
+    /** What the exit said when last asked, "" for nothing yet. */
+    val exitAskText: String = "",
     val isBuilding: Boolean = false,
     val error: String = "",
     /** Why the last speed up of [bumpTxid] built nothing; shown by its button. */
@@ -763,6 +779,9 @@ sealed interface SendAction {
     data class OnAmountChanged(val text: String) : SendAction
     data class OnSendAllChanged(val on: Boolean) : SendAction
     data class OnFeeRateChanged(val text: String) : SendAction
+
+    /** Ask the picked exit by radio for its fee rates. */
+    data object OnAskExitRates : SendAction
     data object OnBuild : SendAction
     data object OnShowQr : SendAction
     data object OnDismissQr : SendAction

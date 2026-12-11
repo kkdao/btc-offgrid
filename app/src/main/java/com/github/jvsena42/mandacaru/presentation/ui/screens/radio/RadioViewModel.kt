@@ -6,7 +6,6 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
-import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
@@ -32,9 +31,9 @@ class RadioViewModel(
     private val log: RadioLog,
     private val sends: ExitSends = ExitSends(),
     private val server: MempoolCheck? = null,
-    private val exitRates: ExitFeeRates? = null,
     private val scanMs: Long = SCAN_MS,
     private val newPairingCode: () -> Int = { randomPairingCode() },
+    private val checker: ExitChecker = ExitChecker(link, settings, log),
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
@@ -77,6 +76,9 @@ class RadioViewModel(
 
     init {
         server?.let { viewModelScope.launch { runSuspendCatching { it.useServer() } } }
+        // The send form can ask the exit too: both show the one ask and its result.
+        viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
+        viewModelScope.launch { checker.last.collect { check -> local.update { it.copy(exitCheck = check) } } }
     }
 
     val uiState: StateFlow<RadioUiState> = combine(radio, chosen, log.lines, local, sends.list) { radio, chosen, lines, local, sent ->
@@ -113,25 +115,7 @@ class RadioViewModel(
      * own answer still decides.
      */
     private fun checkExit() {
-        val exit = settings.exitId.value ?: return
-        if (local.value.isCheckingExit) return
-        local.update { it.copy(isCheckingExit = true, exitCheck = null) }
-        viewModelScope.launch {
-            val mine = runSuspendCatching { settings.network() }.getOrNull()
-            val asked = mine ?: OffgridNetwork.BITCOIN
-            val status = OffgridSender(link, asked).askStatus(exit)
-            val answered = status as? OffgridSender.ExitStatus.Answered
-            val rates = answered?.feeRates
-            when {
-                // Only when this phone's network is known and the exit said its node runs it.
-                rates != null && mine != null && answered.network == mine -> exitRates?.put(exit, mine, rates)
-                // An exit that now says it can't send for this phone keeps no earlier offer.
-                answered != null && (answered.network != mine || !answered.hasNode) -> exitRates?.clear(exit)
-            }
-            val check = exitCheckOf(exit, status, mine)
-            log.add("Sender: exit check, ${check.text}")
-            local.update { it.copy(isCheckingExit = false, exitCheck = check) }
-        }
+        viewModelScope.launch { checker.check() }
     }
 
     fun onAction(action: RadioAction) {
@@ -323,7 +307,7 @@ class RadioViewModel(
 }
 
 /** What a check of [exitId] found, said for the user. */
-internal data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
+data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
 
 /** The words for what [exitId] answered when asked which network its node runs. */
 internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
