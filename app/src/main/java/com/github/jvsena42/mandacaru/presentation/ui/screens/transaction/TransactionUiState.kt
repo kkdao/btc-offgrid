@@ -50,7 +50,10 @@ data class TransactionUiState(
     val isRadioResultGood: Boolean = false,
     /** No node runs on this phone, so only a send by radio can carry a transaction. */
     val isNodeOff: Boolean = false,
-)
+) {
+    /** [radioCheck] only once the exit said it sent the transaction: the line speaks of a send. */
+    val shownRadioCheck: String get() = if (isRadioResultGood) radioCheck else ""
+}
 
 /** Where a send by radio stands, for the confirm sheet. */
 @Stable

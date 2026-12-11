@@ -309,7 +309,7 @@ fun ScreenTransactionContent(
                     result = uiState.radioResult,
                     isResultGood = uiState.isRadioResultGood,
                     canStop = uiState.canStopRadio && !uiState.isRadioResultGood,
-                    check = uiState.radioCheck,
+                    check = uiState.shownRadioCheck,
                     isCheckWarning = uiState.isRadioCheckWarning,
                 ),
                 onSendByRadio = { onAction(TransactionAction.OnSendByRadio) },

@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
 import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
@@ -665,6 +666,24 @@ class TransactionViewModelTest {
         assertEquals("The exit says it sent it.", state.radioResult)
         assertEquals("The exit's server warned: fee too low. The exit sent it anyway.", state.radioCheck)
         assertTrue(state.isRadioCheckWarning)
+        assertEquals(state.radioCheck, state.shownRadioCheck)
+    }
+
+    @Test
+    fun `a server test note beside a failed answer is not shown`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, bytes ->
+            radio.receive(EXIT, OffgridCodec.encode(OffgridMessage.Checked(SESSION, CheckNote.CHECKED, attemptIn(bytes))))
+            answerFromExit(OffgridMessage.Failed(SESSION, RelayError.REJECTED_BY_NODE, "no", attemptIn(bytes)))
+        }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isRadioResultGood)
+        assertEquals("", state.shownRadioCheck)
     }
 
     // --- helpers / fakes ---
