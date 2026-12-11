@@ -401,7 +401,7 @@
     <string name="send_amount">Amount in sats</string>
     <string name="send_all">Send every coin, less the fee</string>
     <string name="send_fee_rate">Fee rate in sat/vB</string>
-    <string name="send_fee_rate_hint">No internet here, so no fee estimate. Use a rate you saw recently. The lowest is 0.1.</string>
+    <string name="send_fee_rate_hint">No internet here, so no fee estimate. Use a rate you saw recently. The lowest is 0.1, but a send that low can wait a long time.</string>
     <string name="send_build">Build the transaction</string>
     <string name="send_built_check">Check this here, then again on your signer:</string>
     <string name="send_out_recipient">Pay %1$s sats to</string>
