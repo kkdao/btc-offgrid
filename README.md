@@ -103,23 +103,28 @@ flowchart LR
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
    Then tap **check this exit**: it says which network the exit's node runs,
-   or that none runs.
+   or that none runs, and brings the exit's fee rates if it has them.
 6. **Send.** Wallet tab, **Send with no internet**: type, paste or scan
    the address, type the amount in sats (or tick **Send every coin**) and a
    fee rate in sat/vB (one decimal, as low as 0.1; the card shows what it
-   costs in sats), then **Build the transaction**. It says **Not sent yet**
+   costs in sats). **Ask the exit for fee rates** fetches the exit's rate for
+   about half an hour, with a **use it** button. Then **Build the transaction**. It says **Not sent yet**
    until the exit sends it. Check the addresses and amounts,
    tap **Show the QR for the signer**, and sign on your signing device. Tap
    **Scan the signed transaction**, scan the signer's QR, tap
-   **send by radio**, and wait for **The exit says it sent it.** The exit
-   lists the transaction on its Radio tab and, if notifications are on,
-   shows its id in a notification.
+   **send by radio**, and wait for **The exit says it sent it.** Under it, a
+   line says whether the exit's server tested it first. Until the exit
+   answers, **Stop sending** stops the send. The exit lists the transaction
+   on its Radio tab and, if notifications are on, shows its id in a
+   notification.
 
 The same card has **Receive**, an address of your wallet to check with your
 signer before you give it out, and **recent transactions**. A send still
 waiting for a block shows **speed it up**, filled in with the lowest rate
 that can replace it: the same send is built again, and it is only sped up
-once you sign it and send it by radio like any other.
+once you sign it and send it by radio like any other. It also shows **Ask
+the exit if it is in a block**. The exit looks it up on its server and
+answers by radio.
 
 A transaction built and signed somewhere else can still go by radio too:
 **Scan to broadcast**, scan it, **send by radio**. While one built on this
@@ -130,6 +135,32 @@ it.
 
 Both phones must use the same bitcoin network (Settings, Network). An exit
 on mobile data only needs **Also use mobile data** turned on in Settings.
+
+### What the exit checks
+
+Before its node gets a transaction, the exit tests it with Bitcoin Core's
+own test (testmempoolaccept) on a bitcoin server: mempool.space by default,
+through Tor when Tor is on. Only an absurdly high fee or a bad signature
+stops a send. Anything else the server dislikes is sent anyway, with a
+warning in the exit's list and on the sender. The same server gives the fee
+rates and answers "is it in a block?".
+
+On the exit's Radio tab, **Use a bitcoin server** turns all of this off.
+Under it, **Your own server** takes the address of your own mempool app,
+such as one on Umbrel or Start9, ending in `/api`. A `.onion` address needs
+Tor on in Settings. The app asks it for block 0 when you save it, and uses
+it only for that block's network. Home names like `umbrel.local` are
+refused, since anyone on the same Wi-Fi could answer for them.
+
+### No app on the sender
+
+A phone with only the usual Meshtastic app can send through an exit too.
+Send the exit radio a direct message: the network, a space, then the signed
+transaction's hex, such as `signet 0200000000010...`. A long one can be
+split over several messages, the first starting with the network. The exit
+answers with the transaction id or the reason it didn't send it. The exit
+also understands the messages of a [btcmesh](https://github.com/eddieoz/btcmesh)
+client, and takes them for the network its own node runs.
 
 <table>
 <tr>
@@ -143,8 +174,10 @@ on mobile data only needs **Also use mobile data** turned on in Settings.
 > [!NOTE]
 > "The exit says it sent it" means the exit you picked reports that its node
 > took the transaction and gave back the same transaction id. That node does
-> not check signatures, or that the coins are still unspent,
-> so the bitcoin network can still refuse a bad one. The sending phone checks
+> not check signatures, or that the coins are still unspent. The exit's
+> server test does, when it ran, and the line under the answer says whether
+> it did. An exit can lie about both, so the bitcoin network can still
+> refuse a bad one. The sending phone checks
 > the signatures of a transaction it built itself, not of others. Check the
 > transaction id once you are back online.
 
@@ -196,15 +229,16 @@ signer, the two phones and the two radios.
 - **Your wallet needs internet once, before.** The sender phone's node has
   to see your coins while it is online. After that, an outage of any length
   is fine, as long as an exit with internet is within reach. Until your internet is back,
-  only the exit can see whether the transaction confirmed.
+  only the exit can see whether the transaction confirmed. Ask it by radio.
 - **The exit has to be within reach.** A radio reaches a limited distance,
   which depends on the land and the antennas, and the radios pass a message
   on through only a few other radios. An outage across a whole town or
   country can leave every exit out of reach.
 - **Single key wallets only.** The app builds for a wallet with one key.
   A multisig wallet still builds in a wallet such as Sparrow.
-- **You type the fee rate.** With no internet there is no estimate: use a
-  rate you saw recently. Too low, and it can take a long time to confirm.
+- **You pick the fee rate.** The exit can send its server's rates by radio,
+  but that is the exit's word and its server's. The app only offers it,
+  never fills it in by itself, and hides it once it is half an hour old.
 - **Nothing is retried by itself.** If no exit answers, you can't tell
   whether it was sent: the exit may have sent it and lost its answer. A
   transaction built on this phone stays on it: scan the signed one from your
@@ -232,6 +266,13 @@ signer, the two phones and the two radios.
       while online, signet included
 - [x] Count the coins of an offline send as spent, so the next offline
       send picks other coins
+- [x] The exit tests each send with Bitcoin Core's own test first, and
+      stops an absurd fee or a bad signature
+- [x] Get the exit's fee rates by radio
+- [x] Stop a radio send before the exit answers
+- [x] Ask the exit by radio whether a send is in a block
+- [x] Use your own server, over Tor, instead of mempool.space
+- [x] Send from any Meshtastic app as text, and from a btcmesh client
 
 **Not built yet:**
 
@@ -242,10 +283,8 @@ signer, the two phones and the two radios.
 - [ ] Connect the radio by USB cable instead of Bluetooth
 - [ ] Waits that follow the radio's speed setting
 - [ ] Keep an exit running past Android 15's six hour limit
-- [ ] The exit tells you by radio when your transaction confirms, or when
-      a payment to you does, with proof from the block it is in
-- [ ] Get the current fee rate from the exit by radio, since offline it
-      is only a guess
+- [ ] The exit tells you by radio, unasked, when your transaction
+      confirms or a payment to you does, with proof from the block it is in
 - [ ] Hold a transaction when no exit can be reached, and send it as soon
       as one can
 - [ ] Hand a signed transaction to someone nearby by radio, so they can
