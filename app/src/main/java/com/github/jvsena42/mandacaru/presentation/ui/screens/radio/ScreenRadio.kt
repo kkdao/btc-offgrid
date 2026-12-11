@@ -1,5 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import android.Manifest
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import android.content.Context
@@ -446,6 +448,7 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
                 switchTag = "toggle_server",
                 onChange = { onAction(RadioAction.OnToggleServer(it)) },
             )
+            if (uiState.usesServer == true) OwnServerRow(uiState, onAction)
             KeepRunning()
         }
         if (uiState.needsRestart) {
@@ -459,6 +462,32 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
             )
         }
     }
+}
+
+/** The exit's own server address, in place of mempool.space, checked by its block 0 on save. */
+@Composable
+private fun OwnServerRow(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+    var text by rememberSaveable(uiState.ownServer) { mutableStateOf(uiState.ownServer) }
+    TerminalHint(stringResource(R.string.radio_own_server_hint))
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text(stringResource(R.string.radio_own_server)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("input_own_server"),
+    )
+    TerminalButton(
+        text = stringResource(if (uiState.isSavingOwnServer) R.string.radio_own_server_checking else R.string.radio_own_server_save),
+        onClick = { onAction(RadioAction.OnSaveOwnServer(text)) },
+        isEnabled = !uiState.isSavingOwnServer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("button_own_server"),
+    )
+    if (uiState.ownServerMessage.isNotEmpty()) TerminalHint(uiState.ownServerMessage)
 }
 
 @Composable

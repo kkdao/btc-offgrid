@@ -17,6 +17,9 @@ sealed interface RadioAction {
     data class OnToggleExit(val isExit: Boolean) : RadioAction
     data class OnToggleSenderOnly(val isSenderOnly: Boolean) : RadioAction
     data class OnToggleServer(val isOn: Boolean) : RadioAction
+
+    /** Use the server at [address] instead of mempool.space; empty goes back to mempool.space. */
+    data class OnSaveOwnServer(val address: String) : RadioAction
     data class OnPickExit(val radioId: Long) : RadioAction
     data object OnClickNewPairingCode : RadioAction
     data class OnConfirmPairingCode(val radioId: Long, val code: Int) : RadioAction

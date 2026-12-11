@@ -423,6 +423,10 @@
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
     <string name="send_exit_rate_use">use it</string>
     <string name="send_ask_exit">Ask the exit for fee rates</string>
+    <string name="radio_own_server">Your own server (optional)</string>
+    <string name="radio_own_server_hint">Leave empty to use mempool.space. Or give the address of your own mempool app, such as on Umbrel or Start9, ending in /api. A .onion address needs Tor on in Settings.</string>
+    <string name="radio_own_server_save">Save and check the server</string>
+    <string name="radio_own_server_checking">Checking the server…</string>
     <string name="send_ask_confirmed">Ask the exit if it is in a block</string>
     <string name="send_asking_exit">Asking the exit, this can take a minute…</string>
     <string name="send_exit_rate_below_minimum">Below the exit\'s minimum of %1$s sat/vB. Nodes may not pass it on.</string>

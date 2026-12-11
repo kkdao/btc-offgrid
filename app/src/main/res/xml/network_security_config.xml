@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
    The app talks to its own node over plain HTTP on the loopback address.
-   Plain HTTP to any other host is refused.
+   Plain HTTP to any other host is refused, except an onion address, whose Tor connection is
+   already encrypted end to end: the exit's own bitcoin server.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">onion</domain>
     </domain-config>
 </network-security-config>

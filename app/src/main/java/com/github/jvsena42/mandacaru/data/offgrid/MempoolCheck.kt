@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
@@ -82,8 +83,74 @@ class MempoolCheck(
         _isOn.value = on
     }
 
-    /** What a call may do, read together under [switchLock]: on, the change count, the proxy. */
-    private data class Switch(val on: Boolean, val changes: Int, val proxy: Proxy?)
+    /**
+     * What a call may do, read together under [switchLock]: on, the change count, the proxy,
+     * and the user's own server with the network it was checked to run, if one is set.
+     */
+    private data class Switch(val on: Boolean, val changes: Int, val proxy: Proxy?, val own: OwnServer? = null) {
+        /** Where calls for [network] go: the own server only for its own network, never elsewhere. */
+        fun prefix(network: OffgridNetwork): String? = if (own != null) own.base.takeIf { own.network == network } else prefixFor(network)
+    }
+
+    /** A server address the user gave, and the network its block 0 showed when it was saved. */
+    data class OwnServer(val base: String, val network: OffgridNetwork)
+
+    private suspend fun readOwn(): OwnServer? {
+        val base = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
+        val network = OffgridNetwork.fromName(preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, ""))
+        return if (base.isEmpty() || network == null) null else OwnServer(base, network)
+    }
+
+    private val _own = MutableStateFlow<OwnServer?>(null)
+
+    /** Reads the saved own server for the screen. */
+    suspend fun loadOwn() {
+        _own.value = readOwn()
+    }
+
+    /** The own server as last read or saved, for the screen. */
+    val own: StateFlow<OwnServer?> = _own.asStateFlow()
+
+    /** What saving an own server address came to. */
+    sealed interface SaveResult {
+        data class Saved(val server: OwnServer?) : SaveResult
+
+        /** The address is not one this app calls: https, or http to an onion address. */
+        data object BadAddress : SaveResult
+
+        /** Nothing readable came back from its block 0: wrong address, server down, or Tor off. */
+        data object NoAnswer : SaveResult
+    }
+
+    /**
+     * Checks [text] by asking it for block 0, and keeps it with the network that block names.
+     * An empty [text] goes back to mempool.space. The address is kept only once it answered.
+     */
+    suspend fun setOwnServer(text: String): SaveResult {
+        if (text.isBlank()) {
+            saveOwn(null)
+            return SaveResult.Saved(null)
+        }
+        val base = ownServerBase(text) ?: return SaveResult.BadAddress
+        val proxy = runSuspendCatching { preferences.torRoute() }.getOrNull()?.proxy?.let(::socksProxy)
+        // An onion address only through Tor: nothing goes out directly for it.
+        if (base.contains(".onion") && proxy == null) return SaveResult.NoAnswer
+        val body = call(Request.Builder().url("$base/block-height/0").build(), proxy)
+        val network = body?.trim()?.let { GENESIS[it] } ?: return SaveResult.NoAnswer
+        val server = OwnServer(base, network)
+        saveOwn(server)
+        return SaveResult.Saved(server)
+    }
+
+    private suspend fun saveOwn(server: OwnServer?) = switchLock.withLock {
+        synchronized(cacheLock) {
+            switchChanges.incrementAndGet()
+            lastRates = null
+        }
+        preferences.setString(PreferenceKeys.OFFGRID_OWN_SERVER, server?.base.orEmpty())
+        preferences.setString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, server?.network?.name.orEmpty())
+        _own.value = server
+    }
 
     /**
      * The switch, its change count and the Tor route, all read before the lock is let go, so a
@@ -93,14 +160,19 @@ class MempoolCheck(
     private suspend fun readSwitch(): Switch = switchLock.withLock {
         val on = runSuspendCatching { useServer() }.getOrDefault(false)
         val route = if (on) runSuspendCatching { preferences.torRoute() } else null
-        // A Tor setting that can't be read means no call: nothing goes out directly.
-        Switch(on && route?.isSuccess == true, switchChanges.get(), route?.getOrNull()?.proxy?.let(::socksProxy))
+        val own = if (on) runSuspendCatching { readOwn() } else null
+        _own.value = own?.getOrNull()
+        val proxy = route?.getOrNull()?.proxy?.let(::socksProxy)
+        // A Tor setting or own server that can't be read means no call; an onion server only
+        // through Tor. Nothing goes out directly in their place.
+        val onionWithoutTor = own?.getOrNull()?.base?.contains(".onion") == true && proxy == null
+        Switch(on && route?.isSuccess == true && own?.isSuccess == true && !onionWithoutTor, switchChanges.get(), proxy, own?.getOrNull())
     }
 
     override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? {
-        val prefix = prefixFor(network) ?: return null
         val switch = readSwitch()
         if (!switch.on) return null
+        val prefix = switch.prefix(network) ?: return null
         val request = Request.Builder()
             .url("$prefix/txs/test?maxfeerate=${ServerCheck.MAX_FEE_RATE_BTC_PER_KVB}")
             .post("[\"$rawHex\"]".toRequestBody(JSON))
@@ -111,11 +183,11 @@ class MempoolCheck(
 
     @OptIn(ExperimentalStdlibApi::class)
     override suspend fun txState(network: OffgridNetwork, txidHex: String): TxLookup? {
-        val prefix = prefixFor(network) ?: return null
         // Only a txid as this app writes it goes into the address.
         if (!TXID_HEX.matches(txidHex)) return null
         val switch = readSwitch()
         if (!switch.on) return null
+        val prefix = switch.prefix(network) ?: return null
         val body = call(Request.Builder().url("$prefix/tx/$txidHex/status").build(), switch.proxy) ?: return null
         return parseTxState(body)
     }
@@ -128,7 +200,7 @@ class MempoolCheck(
     suspend fun refreshRates(network: OffgridNetwork?) {
         val switch = readSwitch()
         val (on, started) = switch.on to switch.changes
-        val prefix = network?.let(::prefixFor)
+        val prefix = network?.let(switch::prefix)
         if (prefix == null || !on) {
             synchronized(cacheLock) { if (switchChanges.get() == started) lastRates = null }
             return
@@ -165,6 +237,46 @@ class MempoolCheck(
 
         /** `[{"allowed":true,...}]` or `[{"allowed":false,"reject-reason":"..."}]`; null for anything else. */
         private val TXID_HEX = Regex("[0-9a-f]{64}")
+
+        /** Block 0 of each network the app can check with a server: how a saved address proves its network. */
+        private val GENESIS = mapOf(
+            "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f" to OffgridNetwork.BITCOIN,
+            "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943" to OffgridNetwork.TESTNET,
+            "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6" to OffgridNetwork.SIGNET,
+            "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043" to OffgridNetwork.TESTNET4,
+        )
+
+        /**
+         * The address a user typed, as calls use it, or null when this app won't call it: https
+         * to a named host, or http only to an onion address. Home names like umbrel.local are
+         * refused, since anyone on the Wi-Fi could answer for them, and so are bare IP addresses.
+         */
+        fun ownServerBase(text: String): String? {
+            val url = text.trim().trimEnd('/').toHttpUrlOrNull() ?: return null
+            val isOnion = isOnionHost(url.host)
+            val ok = when (url.scheme) {
+                "http" -> isOnion
+                "https" -> isOnion || isNamedHost(url.host)
+                else -> false
+            }
+            val isPlain = url.username.isEmpty() && url.query == null && url.fragment == null
+            return url.toString().trimEnd('/').takeIf { ok && isPlain }
+        }
+
+        /** A version 3 onion address: 56 base32 letters. */
+        private fun isOnionHost(host: String): Boolean {
+            val name = host.removeSuffix(".onion")
+            return host.endsWith(".onion") && name.length == ONION_V3_CHARS && name.all { it in 'a'..'z' || it in '2'..'7' }
+        }
+
+        /** A public name: has a dot, is not a bare IP address, and no home name only the Wi-Fi answers. */
+        private fun isNamedHost(host: String): Boolean {
+            val isHomeName = host.endsWith(".local") || host.endsWith(".lan")
+            val isAddress = ':' in host || host.all { it.isDigit() || it == '.' }
+            return '.' in host && !isHomeName && !isAddress
+        }
+
+        private const val ONION_V3_CHARS = 56
         private const val MAX_HEIGHT_CHARS = 9
 
         /** mempool.space's tx status: confirmed as a JSON boolean, and its block when confirmed. */

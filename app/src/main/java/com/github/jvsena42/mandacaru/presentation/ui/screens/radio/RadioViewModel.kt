@@ -57,6 +57,8 @@ class RadioViewModel(
         val isSettingRegion: Boolean = false,
         val regionMessage: String = "",
         val isCheckingExit: Boolean = false,
+        val isSavingOwnServer: Boolean = false,
+        val ownServerMessage: String = "",
         /** The last exit check, for the exit it names. */
         val exitCheck: ExitCheck? = null,
     )
@@ -70,12 +72,25 @@ class RadioViewModel(
 
     private val usesServer = server?.isOn ?: MutableStateFlow<Boolean?>(null)
 
-    private val chosen = combine(settings.exitMode, settings.senderOnly, settings.exitId, usesServer) { isExit, isSenderOnly, exitId, uses ->
-        RadioUiState(isExit = isExit, isSenderOnly = isSenderOnly, exitId = exitId, usesServer = uses)
+    private val ownServer = server?.own ?: MutableStateFlow(null)
+
+    private val chosen = combine(
+        settings.exitMode,
+        settings.senderOnly,
+        settings.exitId,
+        usesServer,
+        ownServer,
+    ) { isExit, isSenderOnly, exitId, uses, own ->
+        RadioUiState(isExit = isExit, isSenderOnly = isSenderOnly, exitId = exitId, usesServer = uses, ownServer = own?.base.orEmpty())
     }
 
     init {
-        server?.let { viewModelScope.launch { runSuspendCatching { it.useServer() } } }
+        server?.let {
+            viewModelScope.launch {
+                runSuspendCatching { it.useServer() }
+                runSuspendCatching { it.loadOwn() }
+            }
+        }
         // The send form can ask the exit too: both show the one ask and its result.
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
         viewModelScope.launch { checker.last.collect { check -> local.update { it.copy(exitCheck = check) } } }
@@ -88,6 +103,7 @@ class RadioViewModel(
             isSenderOnly = chosen.isSenderOnly,
             exitId = chosen.exitId,
             usesServer = chosen.usesServer,
+            ownServer = chosen.ownServer,
             logLines = lines,
             isScanning = local.isScanning,
             foundRadios = local.foundRadios,
@@ -103,6 +119,8 @@ class RadioViewModel(
             isSettingRegion = local.isSettingRegion,
             regionMessage = local.regionMessage,
             isCheckingExit = local.isCheckingExit,
+            isSavingOwnServer = local.isSavingOwnServer,
+            ownServerMessage = local.ownServerMessage,
             // A check shows only while the exit it was about is the one picked.
             exitCheckText = local.exitCheck?.takeIf { it.exitId == chosen.exitId }?.text.orEmpty(),
             isExitCheckProblem = local.exitCheck?.takeIf { it.exitId == chosen.exitId }?.isProblem == true,
@@ -145,6 +163,7 @@ class RadioViewModel(
                 local.update { it.copy(needsRestart = true) }
             }
             is RadioAction.OnToggleServer -> setUseServer(action.isOn)
+            is RadioAction.OnSaveOwnServer -> saveOwnServer(action.address)
             is RadioAction.OnPickExit -> {
                 settings.setExitId(action.radioId)
                 log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
@@ -153,6 +172,18 @@ class RadioViewModel(
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
             is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+        }
+    }
+
+    private fun saveOwnServer(address: String) {
+        val server = server ?: return
+        if (local.value.isSavingOwnServer) return
+        local.update { it.copy(isSavingOwnServer = true, ownServerMessage = "") }
+        viewModelScope.launch {
+            val result = runSuspendCatching { server.setOwnServer(address) }.getOrNull()
+            val text = ownServerText(result)
+            log.add("Exit: $text")
+            local.update { it.copy(isSavingOwnServer = false, ownServerMessage = text) }
         }
     }
 
@@ -336,4 +367,17 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
         }
     }
     return ExitCheck(exitId, text, isProblem)
+}
+
+/** The words for what saving an own server address came to. */
+internal fun ownServerText(result: MempoolCheck.SaveResult?): String = when (result) {
+    is MempoolCheck.SaveResult.Saved -> result.server?.let {
+        val name = if (it.network == OffgridNetwork.BITCOIN) "bitcoin (mainnet)" else it.network.name.lowercase()
+        "Using your server. Its block 0 is $name, so it checks only $name sends."
+    } ?: "Using mempool.space again."
+    MempoolCheck.SaveResult.BadAddress ->
+        "This app calls only https addresses, or http to a .onion address. Home names like umbrel.local are refused."
+    MempoolCheck.SaveResult.NoAnswer ->
+        "Your server didn't answer. Check the address ends in /api, and for a .onion address turn Tor on in Settings. Nothing was changed."
+    null -> "Couldn't save the address. Nothing was changed."
 }

@@ -88,6 +88,80 @@ class MempoolCheckTest {
         assertNull(check.lastRates)
     }
 
+    // --- own server ---
+
+    private val onion = "http://" + "a".repeat(56) + ".onion/api"
+
+    @Test
+    fun `an own server address is https to a named host, or http only to an onion`() {
+        assertEquals("https://mempool.example.org/api", MempoolCheck.ownServerBase(" https://mempool.example.org/api/ "))
+        assertEquals(onion, MempoolCheck.ownServerBase(onion))
+        for (bad in listOf(
+            "http://mempool.example.org/api",
+            "https://umbrel.local/api",
+            "http://umbrel.local/api",
+            "https://192.168.1.5/api",
+            "https://[::1]/api",
+            "http://short.onion/api",
+            "https://user:pw@mempool.example.org/api",
+            "https://mempool.example.org/api?x=1",
+            "ftp://mempool.example.org",
+            "mempool.example.org",
+        )) {
+            assertNull(bad, MempoolCheck.ownServerBase(bad))
+        }
+    }
+
+    @Test
+    fun `a saved own server is used only for the network its block 0 shows`() = runTest {
+        body = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
+        val saved = check.setOwnServer("https://mempool.example.org/api")
+        assertEquals(MempoolCheck.SaveResult.Saved(MempoolCheck.OwnServer("https://mempool.example.org/api", OffgridNetwork.SIGNET)), saved)
+        assertEquals("https://mempool.example.org/api/block-height/0", calls.single().first.url.toString())
+
+        calls.clear()
+        body = """[{"txid":"aa","allowed":true}]"""
+        check.test(OffgridNetwork.SIGNET, "00")
+        assertEquals("https://mempool.example.org/api/txs/test?maxfeerate=0.10", calls.single().first.url.toString())
+        // Another network never falls back to mempool.space: nothing goes out.
+        calls.clear()
+        assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
+        assertTrue(calls.isEmpty())
+
+        // Cleared, it is mempool.space again.
+        assertEquals(MempoolCheck.SaveResult.Saved(null), check.setOwnServer(""))
+        check.test(OffgridNetwork.BITCOIN, "00")
+        assertEquals("https://mempool.space/api/txs/test?maxfeerate=0.10", calls.single().first.url.toString())
+    }
+
+    @Test
+    fun `an address that answers no known block 0 is not saved`() = runTest {
+        body = "not a block hash"
+        assertEquals(MempoolCheck.SaveResult.NoAnswer, check.setOwnServer("https://mempool.example.org/api"))
+        calls.clear()
+        body = """[{"txid":"aa","allowed":true}]"""
+        check.test(OffgridNetwork.SIGNET, "00")
+        assertEquals("https://mempool.space/signet/api/txs/test?maxfeerate=0.10", calls.single().first.url.toString())
+    }
+
+    @Test
+    fun `an onion server is asked only through Tor`() = runTest {
+        preferences.setString(PreferenceKeys.TOR_MODE, TorMode.OFF.name)
+        assertEquals(MempoolCheck.SaveResult.NoAnswer, check.setOwnServer(onion))
+        assertTrue(calls.isEmpty())
+
+        preferences.setString(PreferenceKeys.TOR_MODE, TorMode.ONION_PEERS.name)
+        body = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
+        assertTrue(check.setOwnServer(onion) is MempoolCheck.SaveResult.Saved)
+        assertEquals(Proxy.Type.SOCKS, calls.single().second!!.type())
+
+        // Tor turned off later: no call at all, never a direct one.
+        calls.clear()
+        preferences.setString(PreferenceKeys.TOR_MODE, TorMode.OFF.name)
+        assertNull(check.test(OffgridNetwork.SIGNET, "00"))
+        assertTrue(calls.isEmpty())
+    }
+
     // --- Tor ---
 
     @Test

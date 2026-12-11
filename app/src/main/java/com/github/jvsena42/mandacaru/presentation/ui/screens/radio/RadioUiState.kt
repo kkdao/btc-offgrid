@@ -38,6 +38,11 @@ data class RadioUiState(
     val isExitCheckProblem: Boolean = false,
     /** Whether the exit asks mempool.space to test each send first and for fee rates; null before it is read. */
     val usesServer: Boolean? = null,
+    /** The exit's own server address, "" for mempool.space. */
+    val ownServer: String = "",
+    val isSavingOwnServer: Boolean = false,
+    /** What the last save of an own server came to. */
+    val ownServerMessage: String = "",
     /** What this exit's node took from other phones since the app started, newest first. */
     val exitSends: List<ExitSends.Sent> = emptyList(),
 )
