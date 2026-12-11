@@ -26,6 +26,19 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     private val messages = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
     override val incoming: Flow<RadioMessage> = messages
 
+    private val texts = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
+    override val incomingText: Flow<RadioMessage> = texts
+    val sentTexts = mutableListOf<Pair<Long, String>>()
+
+    suspend fun receiveText(from: Long, text: String, encrypted: Boolean = true) {
+        texts.emit(RadioMessage(from, text.toByteArray(Charsets.UTF_8), encrypted))
+    }
+
+    override suspend fun sendText(to: Long, text: String): SendResult {
+        sentTexts.add(to to text)
+        return SendResult.Delivered
+    }
+
     var foundRadios: List<FoundRadio> = emptyList()
     val connectedTo = mutableListOf<FoundRadio>()
     val sent = mutableListOf<Pair<Long, ByteArray>>()

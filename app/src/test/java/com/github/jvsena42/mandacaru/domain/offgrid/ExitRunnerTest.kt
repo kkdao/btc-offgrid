@@ -116,6 +116,24 @@ class ExitRunnerTest {
         assertTrue(exitRadio.sent.any { OffgridCodec.decode(it.second) is OffgridMessage.Sent })
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `a transaction typed in any Meshtastic app is sent, and the answer goes back as text`() = runTest {
+        startExit()
+
+        exitRadio.receiveText(senderId, "bitcoin " + rawTx.toHexString(), encrypted = false)
+        runCurrent()
+        assertTrue("unencrypted text reaches no node", rpc.sentRawTransactions.isEmpty())
+
+        exitRadio.receiveText(senderId, "bitcoin " + rawTx.toHexString())
+        runCurrent()
+        assertEquals(1, rpc.sentRawTransactions.size)
+        val (to, text) = exitRadio.sentTexts.single()
+        assertEquals(senderId, to)
+        assertTrue(text, text.startsWith("Sent to the network. txid "))
+        assertTrue(exitRadio.sent.isEmpty())
+    }
+
     @Test
     fun `a transaction that was not encrypted to the exit's radio reaches no node`() = runTest {
         startExit()

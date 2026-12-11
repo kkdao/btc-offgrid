@@ -1,5 +1,7 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -23,10 +25,29 @@ class ExitRunner(
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
         val extraAnswers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
-        link.incoming.collect { message ->
+        // Text from any Meshtastic app goes through the same loop, so the relay sees one message at a time.
+        merge(link.incoming.map { it to false }, link.incomingText.map { it to true }).collect { (message, isText) ->
             val from = radioIdText(message.from)
             if (!message.encrypted) {
                 log.add("Exit: ignored a message under $from, it was not encrypted to this radio")
+                return@collect
+            }
+            if (isText) {
+                log.add("Exit: a text message from $from")
+                val answer = relay.answerText(message.from, String(message.bytes, Charsets.UTF_8)) ?: return@collect
+                log.add("Exit: text answer for $from: ${answer.text}")
+                if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
+                if (!answer.isFirst && !extraAnswers.tryAcquire()) {
+                    log.add("Exit: too many answers waiting, this one was dropped")
+                    return@collect
+                }
+                launch {
+                    try {
+                        for (text in answer.texts) logResult(link.sendText(message.from, text.take(MAX_TEXT_CHARS)), from)
+                    } finally {
+                        if (!answer.isFirst) extraAnswers.release()
+                    }
+                }
                 return@collect
             }
             log.add(describe(message, from))
@@ -57,8 +78,10 @@ class ExitRunner(
         }
     }
 
-    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) {
-        when (val result = link.send(to, bytes)) {
+    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) = logResult(link.send(to, bytes), from)
+
+    private fun logResult(result: SendResult, from: String) {
+        when (result) {
             SendResult.Delivered -> log.add("Exit: answer reached $from")
             is SendResult.Failed ->
                 if (result.mayHaveLeft) {
@@ -101,6 +124,9 @@ class ExitRunner(
 
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4
+
+        /** Meshtastic apps show text up to about 200 characters in one message. */
+        const val MAX_TEXT_CHARS = 200
         private const val TENTHS = 10
     }
 }

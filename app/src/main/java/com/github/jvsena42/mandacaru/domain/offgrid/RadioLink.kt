@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import java.security.SecureRandom
@@ -22,6 +23,12 @@ interface RadioLink {
 
     /** Messages addressed to this radio on the btc-offgrid port. Everything in them is untrusted. */
     val incoming: Flow<RadioMessage>
+
+    /** Direct text messages to this radio, as any Meshtastic app sends them. None by default. */
+    val incomingText: Flow<RadioMessage> get() = emptyFlow()
+
+    /** Sends [text] as a direct text message to [to], encrypted to its key. Not by default. */
+    suspend fun sendText(to: Long, text: String): SendResult = SendResult.Failed(SendFailureReason.OTHER, "no text messages")
 
     /** Radios in Bluetooth reach, for as long as the flow is collected. */
     fun scan(): Flow<FoundRadio>

@@ -50,6 +50,14 @@ class MeshtasticRadioLinkTest {
     private val other = 0x0BADF00D
     private val payload = byteArrayOf(1, 2, 3)
 
+    @Test
+    fun `a direct text message is handed on as text only, and private ones never as text`() {
+        assertEquals(null, MeshtasticRadioLink.toRadioMessage(packet(port = PortNum.TEXT_MESSAGE_APP), own))
+        assertTrue(MeshtasticRadioLink.toTextMessage(packet(port = PortNum.TEXT_MESSAGE_APP), own)!!.encrypted)
+        assertEquals(null, MeshtasticRadioLink.toTextMessage(packet(), own))
+        assertEquals(null, MeshtasticRadioLink.toTextMessage(packet(port = PortNum.TEXT_MESSAGE_APP, to = other), own))
+    }
+
     private fun packet(
         from: Int = other,
         to: Int = own,

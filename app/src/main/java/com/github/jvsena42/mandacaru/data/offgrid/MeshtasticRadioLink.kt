@@ -107,6 +107,12 @@ class MeshtasticRadioLink(
     )
     override val incoming: Flow<RadioMessage> = _incoming.asSharedFlow()
 
+    private val _incomingText = MutableSharedFlow<RadioMessage>(
+        extraBufferCapacity = INCOMING_BUFFER,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val incomingText: Flow<RadioMessage> = _incomingText.asSharedFlow()
+
     /** Radios seen by the last scans, by Bluetooth address: connecting needs the scan's own record. */
     private val found = ConcurrentHashMap<String, DiscoveredRadio>()
     private val requests = LatestRequest(scope)
@@ -155,13 +161,18 @@ class MeshtasticRadioLink(
         log.add("Radio: disconnected")
     }
 
-    override suspend fun send(to: Long, bytes: ByteArray): SendResult {
+    override suspend fun send(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP)
+
+    override suspend fun sendText(to: Long, text: String): SendResult =
+        sendOn(to, text.toByteArray(Charsets.UTF_8), PortNum.TEXT_MESSAGE_APP)
+
+    private suspend fun sendOn(to: Long, bytes: ByteArray, port: PortNum): SendResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
             ?: return SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         val target = NodeId(to.toInt())
         val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
         if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
-        return runSuspendCatching { sendEncrypted(current, target, key, bytes) }.getOrElse(::toSendResult)
+        return runSuspendCatching { sendEncrypted(current, target, key, bytes, port) }.getOrElse(::toSendResult)
     }
 
     /**
@@ -215,7 +226,7 @@ class MeshtasticRadioLink(
      * over. The library's own event stream keeps the newest 64 events only, so a flood of them
      * can still lose it; the message then counts as not confirmed and is tried again.
      */
-    private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray): SendResult =
+    private suspend fun sendEncrypted(current: RadioClient, target: NodeId, key: ByteString, bytes: ByteArray, port: PortNum): SendResult =
         coroutineScope {
             val messageId = current.nextPacketId()
             val proof = CompletableDeferred<Unit>()
@@ -228,7 +239,7 @@ class MeshtasticRadioLink(
                 to(target)
                 wantAck()
                 pkiEncrypted(key)
-                data(PortNum.PRIVATE_APP, bytes)
+                data(port, bytes)
             }
             // From here on the message may be on the air, whatever goes wrong.
             val failure = runSuspendCatching { handle.await() }.fold(
@@ -277,6 +288,7 @@ class MeshtasticRadioLink(
         launch(start = CoroutineStart.UNDISPATCHED) {
             current.packets.collect { packet ->
                 toRadioMessage(packet, current.ownNode.value?.num)?.let { _incoming.emit(it) }
+                toTextMessage(packet, current.ownNode.value?.num)?.let { _incomingText.emit(it) }
             }
         }
         launch {
@@ -515,10 +527,15 @@ class MeshtasticRadioLink(
          * private port packets addressed to this radio itself count: a broadcast, or a message
          * for another radio that this radio merely overheard, is never handed on.
          */
-        fun toRadioMessage(packet: MeshPacket, ownNodeNum: Int?): RadioMessage? {
+        fun toRadioMessage(packet: MeshPacket, ownNodeNum: Int?): RadioMessage? = directOn(packet, ownNodeNum, PortNum.PRIVATE_APP)
+
+        /** A direct text message to this radio itself, as any Meshtastic app sends one; null otherwise. */
+        fun toTextMessage(packet: MeshPacket, ownNodeNum: Int?): RadioMessage? = directOn(packet, ownNodeNum, PortNum.TEXT_MESSAGE_APP)
+
+        private fun directOn(packet: MeshPacket, ownNodeNum: Int?, port: PortNum): RadioMessage? {
             val data = packet.decoded ?: return null
             val isForThisRadio = ownNodeNum != null && packet.to == ownNodeNum && packet.from != ownNodeNum
-            if (data.portnum != PortNum.PRIVATE_APP || !isForThisRadio) return null
+            if (data.portnum != port || !isForThisRadio) return null
             return RadioMessage(
                 from = unsigned(packet.from),
                 bytes = data.payload.toByteArray(),
