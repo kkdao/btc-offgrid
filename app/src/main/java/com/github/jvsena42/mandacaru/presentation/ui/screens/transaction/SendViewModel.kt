@@ -104,7 +104,8 @@ class SendViewModel(
     private var nodeWait: Job? = null
     // The exit picked now, so an answer from one picked before is never shown as this one's.
     @Volatile private var exitNow: Long? = null
-    private var confirmJob: Job? = null
+    // The ask that owns the busy state; one left behind by an exit switch may still be ending.
+    private var confirmToken: Any? = null
 
     init {
         viewModelScope.launch {
@@ -123,8 +124,9 @@ class SendViewModel(
             // Another exit picked: what the last one said about sends no longer shows.
             exitId.distinctUntilChanged().collect { exit ->
                 exitNow = exit
-                // An ask still waiting on the old exit ends, so the new one can be asked at once.
-                confirmJob?.cancel()
+                // An ask still waiting on the old exit no longer holds the buttons, so the new one
+                // can be asked at once; whatever the old one hears or does later is dropped.
+                confirmToken = null
                 _uiState.update { it.copy(confirmTexts = emptyMap(), askingConfirmTxid = null) }
             }
         }
@@ -167,13 +169,18 @@ class SendViewModel(
         val askedExit = exitNow ?: return
         if (_uiState.value.askingConfirmTxid != null) return
         _uiState.update { it.copy(askingConfirmTxid = txid) }
-        confirmJob = viewModelScope.launch {
+        val token = Any()
+        confirmToken = token
+        viewModelScope.launch {
             val text = try {
                 asker.ask(txid, askedExit)
             } finally {
-                _uiState.update { it.copy(askingConfirmTxid = null) }
+                if (confirmToken === token) _uiState.update { it.copy(askingConfirmTxid = null) }
             }
-            if (text != null && exitNow == askedExit) _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
+            if (text != null && confirmToken === token) {
+                confirmToken = null
+                _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
+            }
         }
     }
 

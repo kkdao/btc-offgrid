@@ -278,6 +278,13 @@ class ExitRelayCheckTest {
         val stopped = relay.answerText(alice + 2, "signet " + tx(3).toHexString())!!
         assertTrue(stopped.text, stopped.text.startsWith("Not sent: "))
         assertEquals(1, rpc.sentRawTransactions.size)
+
+        // A node answer the exit can't read may still mean it went: never "Not sent".
+        web.answer = null
+        rpc.sendRawTransactionResult = nodeAnswers("ee".repeat(32))
+        val unknown = relay.answerText(alice + 3, "signet " + tx(4).toHexString())!!
+        assertEquals(2, rpc.sentRawTransactions.size)
+        assertTrue(unknown.text, unknown.text.startsWith("Maybe sent: "))
     }
 
     @OptIn(ExperimentalStdlibApi::class)

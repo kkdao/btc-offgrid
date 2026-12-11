@@ -112,11 +112,14 @@ class ExitRelay(
             val warned = if (note.isEmpty()) "" else " Its server warned: $note."
             "Sent to the network. txid ${message.txid.toHexString()}.$warned"
         }
-        is OffgridMessage.Failed -> "Not sent: " + when (message.error) {
+        is OffgridMessage.Failed -> if (message.error == RelayError.OUTCOME_UNKNOWN) {
+            "Maybe sent: the exit couldn't tell whether its node took it. Check the txid later."
+        } else {
+            "Not sent: " + when (message.error) {
             RelayError.WRONG_NETWORK -> "this exit's node runs ${message.detail}."
             RelayError.NODE_NOT_READY -> "this exit's node isn't ready yet."
-            RelayError.OUTCOME_UNKNOWN -> "the exit couldn't tell whether its node took it. Check the txid later."
             else -> message.detail.ifEmpty { "refused." }
+            }
         }
         else -> "Not sent."
     }

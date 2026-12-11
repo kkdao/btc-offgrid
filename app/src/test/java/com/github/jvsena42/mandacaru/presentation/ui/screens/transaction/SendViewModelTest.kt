@@ -175,7 +175,7 @@ class SendViewModelTest {
         runCurrent()
         assertTrue(vm.uiState.value.confirmTexts.isEmpty())
 
-        // An ask the old exit never answers ends when another exit is picked, so the new one can be asked.
+        // An ask the old exit never answers lets go when another exit is picked, so the new one can be asked.
         vm.onAction(SendAction.OnAskConfirmed(txid))
         runCurrent()
         assertEquals(EXIT_ID + 1, link.sent.last().first)
@@ -186,10 +186,26 @@ class SendViewModelTest {
         vm.onAction(SendAction.OnAskConfirmed(txid))
         runCurrent()
         assertEquals(EXIT_ID + 2, link.sent.last().first)
-        // The old ask is gone: its wait running out later can't end the new ask early.
+        // The old ask lets go: its wait running out later can't end the new ask early.
         advanceTimeBy(com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.RESULT_TIMEOUT_MS - 500)
         runCurrent()
         assertEquals(txid, vm.uiState.value.askingConfirmTxid)
+
+        // That exit answering only after another is picked shows nothing under the new one.
+        val late = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(link.sent.last().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk
+        settings.setExitId(EXIT_ID + 3)
+        runCurrent()
+        link.receive(
+            EXIT_ID + 2,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Confirmation(
+                    late.attempt, late.txid, com.github.jvsena42.mandacaru.domain.offgrid.TxState.WAITING,
+                ),
+            ),
+        )
+        runCurrent()
+        assertTrue(vm.uiState.value.confirmTexts.isEmpty())
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
