@@ -241,6 +241,7 @@ fun ScreenTransactionContent(
                             uiState = sendState,
                             onAction = onSendAction,
                             onScanSigned = { onAction(TransactionAction.OnClickScan) },
+                            onAddDescriptor = onAddDescriptor,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }

@@ -11,8 +11,8 @@ enum class Destinations(
     @DrawableRes val icon: Int
 ) {
     NODE(route = "Node", label = "Node", R.drawable.ic_node),
-    BLOCKCHAIN(route = "Blockchain", label = "Blockchain", R.drawable.ic_blockchain),
-    TRANSACTION(route = "Transaction", label = "Transactions", R.drawable.ic_transaction),
+    BLOCKCHAIN(route = "Blockchain", label = "Blocks", R.drawable.ic_blockchain),
+    TRANSACTION(route = "Transaction", label = "Wallet", R.drawable.ic_transaction),
     RADIO(route = "Radio", label = "Radio", R.drawable.ic_radio),
     SETTINGS(route = "Settings", label = "Settings", R.drawable.ic_settings),
 }

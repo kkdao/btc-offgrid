@@ -309,7 +309,8 @@ private fun ScreenSettings(
                                     expanded = expanded,
                                     onDismissRequest = { expanded = false }
                                 ) {
-                                    uiState.network.forEach { network ->
+                                    // Real money, then the test networks from most to least used.
+                                    uiState.network.sortedBy { NETWORK_ORDER.indexOf(it) }.forEach { network ->
                                         DropdownMenuItem(
                                             text = { Text(networkLabel(network.name)) },
                                             onClick = {
@@ -386,17 +387,6 @@ private fun ScreenSettings(
                                 }
                             }
                         }
-                    }
-                }
-
-                // Stays reachable while Tor is on so it can always be turned off again.
-                if (uiState.enableAdvancedFeatures || torState.savedMode != TorMode.OFF) {
-                    item {
-                        TorSettingsSection(
-                            state = torState,
-                            onAction = onTorAction,
-                            modifier = Modifier.animateItem(),
-                        )
                     }
                 }
 
@@ -536,6 +526,17 @@ private fun ScreenSettings(
                     }
                 }
 
+
+                // Stays reachable while Tor is on so it can always be turned off again.
+                if (uiState.enableAdvancedFeatures || torState.savedMode != TorMode.OFF) {
+                    item {
+                        TorSettingsSection(
+                            state = torState,
+                            onAction = onTorAction,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
 
                 // Search Transactions From Section (Bitcoin mainnet only)
                 if (uiState.selectedNetwork == Network.BITCOIN.name) {
@@ -1447,3 +1448,5 @@ private fun networkLabel(name: String): String = when (name) {
     Network.REGTEST.name -> stringResource(R.string.network_regtest)
     else -> name
 }
+
+private val NETWORK_ORDER = listOf(Network.BITCOIN, Network.SIGNET, Network.TESTNET4, Network.TESTNET, Network.REGTEST)

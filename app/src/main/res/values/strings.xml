@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">btc-offgrid</string>
-    <string name="transactions">Transactions</string>
+    <string name="transactions">Wallet</string>
     <string name="node">Node</string>
     <string name="number_of_peers">Number of peers</string>
     <string name="block_height">Block height</string>
@@ -37,7 +37,7 @@
     <string name="rescanning_progress">Rescanning %1$d/%2$d</string>
     <string name="node_address_title">Node address, for a wallet app on this phone</string>
     <string name="node_address_copied_to_clipboard">Node address copied to clipboard</string>
-    <string name="enter_the_transaction_id">Enter the transaction Id</string>
+    <string name="enter_the_transaction_id">Transaction ID</string>
     <string name="node_address_placeholder">189.44.63.101:8333</string>
     <string name="connect_directly_with_a_node">Node address (ip:port)</string>
     <string name="connect">Connect</string>
@@ -72,7 +72,7 @@
     <string name="tor_restart_required_message">The node is still running with its previous connection setting. Restart btc-offgrid to apply your Tor setting.</string>
     <string name="restart_now">Restart now</string>
     <string name="peer_onion_content_description">Onion peer, connected over Tor</string>
-    <string name="the_application_will_be_restarted_to_update_the_network">The application will be restarted to update the network</string>
+    <string name="the_application_will_be_restarted_to_update_the_network">Picking another network restarts the app.</string>
     <string name="data_usage">Data usage</string>
     <string name="also_use_mobile_data">Also use mobile data</string>
     <string name="also_use_mobile_data_subtitle">When off, the node syncs only over Wi-Fi to avoid using mobile data</string>
@@ -99,7 +99,7 @@
     <string name="descriptor_copied">Descriptor copied to clipboard</string>
     <string name="extended_key_copied">Extended public key copied to clipboard</string>
     <string name="diagnostics">Diagnostics</string>
-    <string name="blockchain">Blockchain</string>
+    <string name="blockchain">Blocks</string>
     <string name="chain_status">Chain status</string>
     <string name="view_latest_block">View latest block</string>
     <string name="block_lookup">Block lookup</string>
@@ -303,8 +303,8 @@
     <string name="radio_keep_running_huawei">On a Huawei phone, also open Settings, Battery, App launch, turn off the switch for btc-offgrid, then turn on Run in background.</string>
     <string name="radio_sender_only_switch">Sender only</string>
     <string name="node_off_page">No bitcoin node runs on this phone, so there is nothing to show here. To run one, turn off Sender only on the Radio tab, then restart the app.</string>
-    <string name="node_off_banner">Sender only: the bitcoin node is off on this phone. Send transactions by radio from Transactions.</string>
-    <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone. Applies after a restart.</string>
+    <string name="node_off_banner">Sender only: the bitcoin node is off on this phone. Send transactions by radio from the Wallet tab.</string>
+    <string name="radio_sender_only_hint">Does not start the bitcoin node on this phone, so turn it on only after the Wallet tab has read your coins. Applies after a restart.</string>
     <string name="radio_restart">restart the app now</string>
     <string name="radio_exit_picker_title">exit to send to</string>
     <string name="radio_exit_check">check this exit</string>
@@ -326,7 +326,7 @@
     <string name="send_title">Send with no internet</string>
     <string name="send_wallet_loading">Reading the wallet…</string>
     <string name="send_wallet_none">Load your signer\'s public key in Settings first. This phone has to read its coins once, while online.</string>
-    <string name="send_wallet_none_saved">No wallet on this phone yet. In Settings, Public key or descriptor, scan your signer\'s public key.</string>
+    <string name="send_wallet_none_saved">No wallet on this phone yet, and with Sender only on it can\'t read coins. Turn off Sender only on the Radio tab and restart, then load your signer\'s public key in Settings while online. Turn Sender only back on once its coins are read.</string>
     <string name="send_wallet_not_single_key">This wallet uses more than one key. Building transactions here works for single key wallets only, for now.</string>
     <string name="send_wallet_no_change_path">This wallet\'s descriptor doesn\'t have the usual receive and change paths, so change could go somewhere the signer doesn\'t expect. Load it with both, ending in &lt;0;1&gt;/*.</string>
     <string name="send_wallet_saved_unreadable">Couldn\'t read the wallet saved on this phone. Tap Read the coins again to try again.</string>

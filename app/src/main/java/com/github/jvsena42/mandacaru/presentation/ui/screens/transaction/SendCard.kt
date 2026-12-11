@@ -86,6 +86,7 @@ internal fun SendCard(
     uiState: SendUiState,
     onAction: (SendAction) -> Unit,
     onScanSigned: () -> Unit,
+    onAddDescriptor: () -> Unit = {},
 ) {
     var isPayeeScannerVisible by remember { mutableStateOf(false) }
     VibrateOnNew(uiState.built?.psbtBase64)
@@ -118,6 +119,16 @@ internal fun SendCard(
             }
             WalletPicker(uiState.wallets, onAction)
             WalletStatus(uiState, onRefresh = { onAction(SendAction.OnRefresh) })
+            // The first thing a new phone needs: one tap to where the key is loaded.
+            if (uiState.wallet == SendWallet.NoWallet) {
+                Button(
+                    onClick = onAddDescriptor,
+                    modifier = Modifier.fillMaxWidth().testTag("button_send_add_key"),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(stringResource(R.string.add_descriptor))
+                }
+            }
             if (uiState.wallet is SendWallet.Ready) {
                 OutlinedButton(
                     onClick = { onAction(SendAction.OnShowReceive) },

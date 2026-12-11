@@ -611,7 +611,7 @@ internal fun NetworkInfoCard(uiState: NodeUiState) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                "Network Information",
+                "Network information",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface

@@ -292,7 +292,13 @@ fun TerminalSwitchRow(
     modifier: Modifier = Modifier,
 ) {
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // The words switch it too: people tap the label as often as the small switch.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onChange(!isChecked) },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
                 title,
                 color = if (isChecked) TerminalColors.Phosphor else TerminalColors.TextBright,

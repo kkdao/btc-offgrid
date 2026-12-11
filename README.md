@@ -84,14 +84,14 @@ flowchart LR
 3. **Load your wallet on the sender, while it is online.** Settings,
    **Public key or descriptor**: **Scan QR** and scan the public key QR your
    signer shows, or paste it and tap **Load**. Let the node sync, then open
-   the Transactions tab: the **Send with no internet** card reads your coins
+   the Wallet tab: the **Send with no internet** card reads your coins
    from the node, shows how far the read is, and saves them on the phone.
    Wait until it stops saying it is reading the coins, and check that its
    balance and block height match your wallet before you go offline.
 4. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the sender, turn on **Sender only** if you
    like, once step 3 is done: no bitcoin node runs on it then, it builds
-   from the coins it saved, and it opens on the Transactions tab. If the
+   from the coins it saved, and it opens on the Wallet tab. If the
    Radio tab shows **restart the app now**, tap it. On the exit, tap
    **let it run at night** and allow it, so Android doesn't stop it in the
    background; on a Huawei phone also follow the line under that button.
@@ -100,7 +100,7 @@ flowchart LR
    shows **key known** for the other radio: the exit needs it too, to answer.
    Then tap **check this exit**: it says which network the exit's node runs,
    or that none runs.
-6. **Send.** Transactions tab, **Send with no internet**: type, paste or scan
+6. **Send.** Wallet tab, **Send with no internet**: type, paste or scan
    the address, type the amount in sats (or tick **Send every coin**) and a
    fee rate in sat/vB (one decimal, as low as 0.1; the card shows what it
    costs in sats), then **Build the transaction**. It says **Not sent yet**
@@ -157,7 +157,7 @@ signer, the two phones and the two radios.
 3. On your signer, with that seed loaded for testnet or signet, show its
    public key QR. On the sender, Settings, **Public key or descriptor**,
    **Scan QR**, scan it, and tap **Load**.
-4. Transactions tab, **Send with no internet**, **Receive**. Check the
+4. Wallet tab, **Send with no internet**, **Receive**. Check the
    address with your signer's address check, then send coins to it from a
    signet faucet such as
    [bitcoinsignetfaucet.com](https://bitcoinsignetfaucet.com).
