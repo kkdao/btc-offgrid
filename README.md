@@ -55,8 +55,13 @@ broadcasts the transaction and answers with its id. That phone is the
 - **Two Android phones**, Android 10 or newer, 64 bit. One needs internet.
 - **Two Meshtastic radios.** Tested with the
   [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic), about US$50.
-  Buy one approved for the band your country uses.
-- **A signing device** that signs a PSBT by QR. Single key wallets only.
+  Others on [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/)
+  should work but are not tested yet. Buy one approved for the band your
+  country uses.
+- **A signing device or a phone wallet** that signs by QR.
+  The app builds for single key wallets only.
+  A transaction signed anywhere else, multisig included, can still go by
+  radio with **Scan to broadcast**.
 
 ## Get started
 
