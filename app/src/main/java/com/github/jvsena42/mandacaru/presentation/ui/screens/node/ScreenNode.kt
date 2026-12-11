@@ -407,7 +407,7 @@ fun ScreenNode(
                     item(span = heroSpan) { TorProxyUnreachableCard(route) }
                 }
                 if (uiState.ibd && uiState.utreexoPeerCount == 0 && !uiState.torCutsOffAllPeers) {
-                    item(span = heroSpan) { UtreexoWarningCard() }
+                    item(span = heroSpan) { UtreexoWarningCard(isSignet = uiState.network.equals("signet", ignoreCase = true)) }
                 }
                 if (isStalled) {
                     item(span = heroSpan) { SyncStalledWarningCard() }
@@ -1237,7 +1237,7 @@ private fun AddDescriptorSnackbar(onAdd: () -> Unit, onDismiss: () -> Unit) {
 }
 
 @Composable
-internal fun UtreexoWarningCard() {
+internal fun UtreexoWarningCard(isSignet: Boolean = false) {
     TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -1266,7 +1266,9 @@ internal fun UtreexoWarningCard() {
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
                 Text(
-                    stringResource(R.string.utreexo_warning_message),
+                    // Signet has few such peers, so this shows there most of the time: said so,
+                    // with what still works, rather than as if something were broken.
+                    stringResource(if (isSignet) R.string.utreexo_warning_message_signet else R.string.utreexo_warning_message),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )

@@ -160,6 +160,7 @@
     <string name="logs_back">Back</string>
     <string name="utreexo_warning_title">No Utreexo peers connected</string>
     <string name="utreexo_warning_message">Sync requires a Utreexo peer. Connecting to known bridges…</string>
+    <string name="utreexo_warning_message_signet">Signet has few nodes that serve Utreexo, so sync can be slow or stop short. Connecting to known bridges… An exit still sends transactions before its sync is done.</string>
 
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>

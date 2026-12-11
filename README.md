@@ -90,9 +90,11 @@ flowchart LR
    balance and block height match your wallet before you go offline.
 4. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the sender, turn on **Sender only** if you
-   like, once step 3 is done: no bitcoin node runs on it then, and it builds
-   from the coins it saved. If the Radio tab shows **restart the app now**,
-   tap it.
+   like, once step 3 is done: no bitcoin node runs on it then, it builds
+   from the coins it saved, and it opens on the Transactions tab. If the
+   Radio tab shows **restart the app now**, tap it. On the exit, tap
+   **let it run at night** and allow it, so Android doesn't stop it in the
+   background; on a Huawei phone also follow the line under that button.
 5. **Let the radios meet.** Leave both on near each other for a minute. On
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
@@ -100,7 +102,9 @@ flowchart LR
    or that none runs.
 6. **Send.** Transactions tab, **Send with no internet**: type, paste or scan
    the address, type the amount in sats (or tick **Send every coin**) and a
-   fee rate, then **Build the transaction**. Check the addresses and amounts,
+   fee rate in sat/vB (one decimal, as low as 0.1; the card shows what it
+   costs in sats), then **Build the transaction**. It says **Not sent yet**
+   until the exit sends it. Check the addresses and amounts,
    tap **Show the QR for the signer**, and sign on your signing device. Tap
    **Scan the signed transaction**, scan the signer's QR, tap
    **send by radio**, and wait for **The exit says it sent it.** The exit
@@ -109,8 +113,9 @@ flowchart LR
 
 The same card has **Receive**, an address of your wallet to check with your
 signer before you give it out, and **recent transactions**. A send still
-waiting for a block shows **speed it up**: type a higher fee rate, and the
-same send is built again for your signer to sign and send.
+waiting for a block shows **speed it up**, filled in with the lowest rate
+that can replace it: the same send is built again, and it is only sped up
+once you sign it and send it by radio like any other.
 
 A transaction built and signed somewhere else can still go by radio too:
 **Scan to broadcast**, scan it, **send by radio**. While one built on this
@@ -147,8 +152,8 @@ signer, the two phones and the two radios.
 1. On your signer, make a new seed used only for signet testing, and write
    its words down before going on. Never use a seed anyone else knows, such
    as the "abandon ... about" test seed: coins sent to it are taken.
-2. On both phones, Settings, Network, **Signet**. Let the exit finish
-   syncing.
+2. On both phones, Settings, Network, **Signet**. Don't wait for the exit
+   to finish syncing: it sends a transaction before then.
 3. On your signer, with that seed loaded for testnet or signet, show its
    public key QR. On the sender, Settings, **Public key or descriptor**,
    **Scan QR**, scan it, and tap **Load**.
