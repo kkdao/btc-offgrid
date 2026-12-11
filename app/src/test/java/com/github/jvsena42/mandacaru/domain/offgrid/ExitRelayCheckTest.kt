@@ -264,14 +264,12 @@ class ExitRelayCheckTest {
 
     @OptIn(ExperimentalStdlibApi::class)
     @Test
-    fun `a btcmesh client gets its own words back and its send uses the exit's network`() = runTest {
+    fun `a btcmesh style message is not sent, since it names no network`() = runTest {
         rpc.sendRawTransactionResult = nodeAnswers(TXID)
-        val hex = tx(4).toHexString()
-        val first = relay.answerText(alice, "BTC_TX|abc|1/2|" + hex.take(200))!!
-        assertEquals(listOf("BTC_CHUNK_ACK|abc|1|OK|REQUEST_CHUNK|2"), first.texts)
-        val last = relay.answerText(alice, "BTC_TX|abc|2/2|" + hex.drop(200))!!
-        assertEquals(listOf("BTC_CHUNK_ACK|abc|2|OK|ALL_CHUNKS_RECEIVED", "BTC_ACK|abc|SUCCESS|TXID:$TXID"), last.texts)
-        assertEquals(hex, rpc.sentRawTransactions.single())
+        val answer = relay.answerText(alice, "BTC_TX|abc|1/1|" + tx(4).toHexString())
+        assertNotNull(answer)
+        assertNull(answer!!.record)
+        assertTrue(rpc.sentRawTransactions.isEmpty())
     }
 
     @Test

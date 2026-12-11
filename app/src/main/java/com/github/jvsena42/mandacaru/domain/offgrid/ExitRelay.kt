@@ -69,8 +69,6 @@ class ExitRelay(
         isPsbt(bytes) || decoder.decode(bytes, ScanTransport.SINGLE).fold({ true }, { it is UnsignedTransactionException })
     }
 
-    private val btcmeshJoiner = BtcmeshJoiner(nowMs)
-
     /** What to send back to a text message: [texts] in order, and what goes in the sent list. */
     class TextAnswer(val texts: List<String>, val isFirst: Boolean, val record: Record? = null) {
         constructor(text: String, isFirst: Boolean, record: Record? = null) : this(listOf(text), isFirst, record)
@@ -85,7 +83,6 @@ class ExitRelay(
      */
     @OptIn(ExperimentalStdlibApi::class)
     suspend fun answerText(sender: Long, text: String): TextAnswer? {
-        if (text.trim().startsWith(BtcmeshJoiner.PREFIX)) return btcmeshAnswer(sender, text)
         val joined = textJoiner.accept(sender, text)
         if (joined !is TextJoiner.Outcome.Complete) {
             val reply = when (joined) {
@@ -103,39 +100,6 @@ class ExitRelay(
         val complete = TxReassembler.Outcome.Complete(TxChunker.sessionIdOf(joined.rawTx), joined.rawTx, 0, joined.network.code)
         val outcome = broadcast(complete)
         return TextAnswer(textOf(outcome), true, outcome.record)
-    }
-
-    /**
-     * A part from a btcmesh client. Its messages name no network, so the transaction is taken
-     * for the network this exit's node runs, which is what a btcmesh relay does with its own
-     * Bitcoin Core.
-     */
-    @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun btcmeshAnswer(sender: Long, text: String): TextAnswer? {
-        val joined = btcmeshJoiner.accept(sender, text)
-        if (joined !is BtcmeshJoiner.Outcome.Complete) {
-            val reply = when (joined) {
-                is BtcmeshJoiner.Outcome.Part -> BtcmeshJoiner.chunkAck(joined.session, joined.index, joined.total)
-                is BtcmeshJoiner.Outcome.Refused -> BtcmeshJoiner.nack(joined.session, joined.why)
-                else -> return null
-            }
-            return if (withinExtraAnswers()) TextAnswer(reply, false) else null
-        }
-        val allReceived = BtcmeshJoiner.chunkAck(joined.session, joined.index, joined.index)
-        val state = stateFor(sender)
-        if (!withinLimits(sender)) {
-            return busyAnswer(state, 0, 0)?.let { TextAnswer(listOf(allReceived, BtcmeshJoiner.nack(joined.session, "Too many requests.")), false) }
-        }
-        noteAttempt(sender, state, nowMs())
-        val network = runningNode()?.let { OffgridNetwork.fromName(it.network) }
-            ?: return TextAnswer(listOf(allReceived, BtcmeshJoiner.nack(joined.session, "Node not ready.")), true)
-        val complete = TxReassembler.Outcome.Complete(TxChunker.sessionIdOf(joined.rawTx), joined.rawTx, 0, network.code)
-        val outcome = broadcast(complete)
-        val final = when (val message = outcome.message) {
-            is OffgridMessage.Sent -> BtcmeshJoiner.ack(joined.session, message.txid.toHexString())
-            else -> BtcmeshJoiner.nack(joined.session, textOf(outcome).removePrefix("Not sent: "))
-        }
-        return TextAnswer(listOf(allReceived, final), true, outcome.record)
     }
 
     @OptIn(ExperimentalStdlibApi::class)

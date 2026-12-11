@@ -158,9 +158,7 @@ A phone with only the usual Meshtastic app can send through an exit too.
 Send the exit radio a direct message: the network, a space, then the signed
 transaction's hex, such as `signet 0200000000010...`. A long one can be
 split over several messages, the first starting with the network. The exit
-answers with the transaction id or the reason it didn't send it. The exit
-also understands the messages of a [btcmesh](https://github.com/eddieoz/btcmesh)
-client, and takes them for the network its own node runs.
+answers with the transaction id or the reason it didn't send it.
 
 <table>
 <tr>
@@ -272,7 +270,7 @@ signer, the two phones and the two radios.
 - [x] Stop a radio send before the exit answers
 - [x] Ask the exit by radio whether a send is in a block
 - [x] Use your own server, over Tor, instead of mempool.space
-- [x] Send from any Meshtastic app as text, and from a btcmesh client
+- [x] Send from any Meshtastic app as text
 
 **Not built yet:**
 
