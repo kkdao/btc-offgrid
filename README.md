@@ -33,8 +33,8 @@
 - **Few radio messages.** Each btc-offgrid message carries up to 209 bytes
   of the transaction, so a usual payment's transaction fits in one or two.
 - **Encrypted on the radio.** Only the exit you picked can read the
-  transaction on the air. Your phone checks that the exit's answer names its
-  own transaction id. Check it online later to be sure it went out.
+  transaction on the air. Your phone checks that the exit's success answer
+  names its own transaction id. Check it online later to be sure it went out.
 - **The exit can check before it sends.** It asks a bitcoin server to run
   Bitcoin Core's own test first, and stops a send that the test refuses for
   a bad signature or a fee rate over 10,000 sat/vB.
@@ -170,16 +170,19 @@ default, through Tor when Tor is on. The server sees each transaction it
 tests. Whenever the test can't give a clear answer in time, for example when
 the server is down or slow, or your own server runs another network, the
 send goes on untested. Of the server's answers, only a bad signature or
-other broken script, or a fee rate over 10,000 sat/vB, stops a send. Some
-servers stop a script only when it breaks bitcoin's own rules, and pass one
-that only their relay rules refuse. Core checks scripts and that fee cap
-last, so a transaction it refuses earlier, for a low fee for example, is
-sent on with a warning, its signatures and fee rate unchecked. The warning
-shows in the exit's list, and on the sender when that message reaches it.
+other broken script, or a fee rate over 10,000 sat/vB, stops a send. A
+server on Bitcoin Core 29 or older names a script that only breaks relay
+rules differently, and the exit sends that one on with a non-standard
+warning. On Core 30 the two read the same, so the exit stops both. Core
+checks scripts and the fee cap last, so a transaction it refuses earlier,
+for a low fee for example, is sent on with a warning, its signatures and the
+10,000 sat/vB cap unchecked. The warning shows in the exit's list once its
+node takes the transaction, and on the sender when that message reaches it.
 The same server gives the fee rates and answers "is it in a block?".
 
 On the exit's Radio tab, **Use a bitcoin server** turns all of this off, and
-every send then shows as untested.
+new sends then go out with no server test, shown as not checked in the
+exit's list.
 Under it, **Your own server** takes the address of your own mempool app,
 such as one on Umbrel or Start9, ending in `/api`. A `.onion` address needs
 Tor on in Settings. The app asks it for block 0 when you save it, and uses
@@ -193,8 +196,10 @@ Its radio must already know the exit radio's key, since the exit ignores,
 with no answer, a message not encrypted to it. Send the exit radio a direct
 message: the network, a space, then the signed
 transaction's hex, such as `signet 0200000000010...`. A long one can be
-split over several messages, the first starting with the network. The exit
-answers with the transaction id or the reason it didn't send it.
+split over several messages, the first starting with the network. When the
+exit sent it, it answers with the transaction id. Otherwise it answers with
+the reason when it can tell, and it may not answer at all, for example when
+the rest of the parts never come.
 
 <table>
 <tr>
