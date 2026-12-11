@@ -8,7 +8,9 @@ val localProperties = Properties().apply {
 
 fun signingProperty(key: String): String? = localProperties.getProperty(key) ?: System.getenv(key)
 
-val appVersionName = "0.1.0-beta.1"
+// A test build of a commit says so: -PtestBuild=<short commit> gives "0.1.0-beta.1-test-<commit>",
+// shown in Settings and in the APK's file name, so it is never taken for the release.
+val appVersionName = "0.1.0-beta.1" + (findProperty("testBuild")?.let { "-test-$it" } ?: "")
 
 plugins {
     alias(libs.plugins.android.application)
