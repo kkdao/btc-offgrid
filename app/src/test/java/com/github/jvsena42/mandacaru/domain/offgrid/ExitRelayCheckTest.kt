@@ -222,6 +222,25 @@ class ExitRelayCheckTest {
     }
 
     @Test
+    fun `a confirm ask gets what the server says, within the repeat budget`() = runTest {
+        val txid = ByteArray(32) { 0xab.toByte() }
+        web.found = TxLookup.Confirmed(123)
+        val first = OffgridCodec.decode(relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(1, OffgridNetwork.SIGNET.code, txid)))!!.bytes)
+            as OffgridMessage.Confirmation
+        assertEquals(TxState.CONFIRMED, first.state)
+        assertEquals(123, first.height)
+        assertEquals(OffgridNetwork.SIGNET to "ab".repeat(32), web.looked.single())
+        web.found = null
+        val second = OffgridCodec.decode(relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(2, OffgridNetwork.SIGNET.code, txid)))!!.bytes)
+            as OffgridMessage.Confirmation
+        assertEquals(TxState.UNKNOWN, second.state)
+        relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(3, OffgridNetwork.SIGNET.code, txid)))
+        // A sender's repeats are spent: the next ask gets nothing and asks no server.
+        assertEquals(null, relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(4, OffgridNetwork.SIGNET.code, txid))))
+        assertEquals(3, web.looked.size)
+    }
+
+    @Test
     fun `a sent transaction is recorded once, a repeat records nothing`() = runTest {
         web.answer = TestAnswer.Allowed
         val sent = tx()
@@ -301,6 +320,14 @@ class ExitRelayCheckTest {
         var takesMs = 0L
         var clock: (Long) -> Unit = {}
         val asked = mutableListOf<Pair<OffgridNetwork, String>>()
+
+        var found: TxLookup? = null
+        val looked = mutableListOf<Pair<OffgridNetwork, String>>()
+
+        override suspend fun txState(network: OffgridNetwork, txidHex: String): TxLookup? {
+            looked += network to txidHex
+            return found
+        }
 
         override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? {
             asked += network to rawHex

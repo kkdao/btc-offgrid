@@ -1,0 +1,53 @@
+package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
+
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.TxState
+
+/**
+ * Asks the picked exit by radio whether a transaction is in a block yet, for a phone with no
+ * node of its own to ask. What comes back is the exit's word and its server's.
+ */
+class ConfirmAsker(
+    private val link: RadioLink,
+    private val settings: OffgridSettings,
+    private val log: RadioLog,
+) {
+    /** The line to show for [txidHex], or null when no exit is picked or the txid is unreadable. */
+    @OptIn(ExperimentalStdlibApi::class)
+    suspend fun ask(txidHex: String): String? {
+        val exit = settings.exitId.value ?: return null
+        val txid = runCatching { txidHex.hexToByteArray() }.getOrNull()?.takeIf { it.size == TXID_BYTES } ?: return null
+        val network = runSuspendCatching { settings.network() }.getOrNull() ?: OffgridNetwork.BITCOIN
+        // Bitcoin shows a txid in reverse byte order; the radio carries it as shown.
+        val text = confirmText(OffgridSender(link, network).askConfirmation(exit, txid))
+        log.add("Sender: asked the exit about ${txidHex.take(TXID_EDGE)}…, $text")
+        return text
+    }
+
+    private companion object {
+        const val TXID_BYTES = 32
+        const val TXID_EDGE = 8
+    }
+}
+
+/** The words for what the exit said about a transaction. */
+fun confirmText(status: OffgridSender.ConfirmStatus): String = when (status) {
+    is OffgridSender.ConfirmStatus.Answered -> when (status.state) {
+        TxState.CONFIRMED -> "The exit's server says it is in block ${status.height}."
+        TxState.WAITING -> "The exit's server says it is still waiting for a block."
+        TxState.UNKNOWN -> "The exit's server doesn't know it, or could not be reached."
+        TxState.NO_SERVER -> "The exit uses no server, so it can't tell. Turn on Use a bitcoin server on the exit."
+    }
+    OffgridSender.ConfirmStatus.NoAnswer -> "No answer from the exit. Try again later."
+    is OffgridSender.ConfirmStatus.NotDelivered -> when (status.failure.reason) {
+        SendFailureReason.NOT_CONNECTED -> "This phone's radio is not connected."
+        SendFailureReason.KEY_UNKNOWN -> "This radio doesn't know the exit radio's key yet."
+        else -> "The exit radio didn't confirm the question. Move the radios closer or ask again."
+    }
+}

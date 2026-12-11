@@ -55,6 +55,24 @@ class OffgridSenderTest {
         assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), status.await())
     }
 
+    @Test
+    fun `a confirm answer counts only from the exit, encrypted, for this ask and this txid`() = runTest {
+        val txid = ByteArray(32) { 7 }
+        val other = ByteArray(32) { 8 }
+        val asked = async { sender.askConfirmation(exit, txid) }.also { runCurrent() }
+        assertArrayEquals(OffgridCodec.encode(OffgridMessage.ConfirmAsk(ATTEMPT, OffgridNetwork.BITCOIN.code, txid)), link.sent.single().second)
+
+        link.receive(stranger, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.CONFIRMED, 5)))
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.CONFIRMED, 5)), encrypted = false)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT + 1, txid, TxState.CONFIRMED, 5)))
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, other, TxState.CONFIRMED, 5)))
+        runCurrent()
+        assertFalse(asked.isCompleted)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.WAITING)))
+
+        assertEquals(OffgridSender.ConfirmStatus.Answered(TxState.WAITING, 0), asked.await())
+    }
+
     private fun feeRates(attempt: Int = ATTEMPT, network: OffgridNetwork = OffgridNetwork.BITCOIN) =
         OffgridMessage.FeeRates(attempt, network.code, 25, 9, 3, 1, 60)
 

@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
@@ -86,6 +87,8 @@ class SendViewModel(
     private val exitChecker: ExitChecker? = null,
     /** True while a radio is connected and an exit is picked, so the exit can be asked. */
     private val canAskExit: Flow<Boolean> = flowOf(false),
+    /** Asks the picked exit whether a send is in a block; null for no radio. */
+    private val confirmAsker: ConfirmAsker? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -134,6 +137,27 @@ class SendViewModel(
         }
     }
 
+    private fun askExit(action: SendAction.ExitAskAction) {
+        when (action) {
+            SendAction.OnAskExitRates -> exitChecker?.let { viewModelScope.launch { it.check() } }
+            is SendAction.OnAskConfirmed -> askConfirmed(action.txid)
+        }
+    }
+
+    private fun askConfirmed(txid: String) {
+        val asker = confirmAsker ?: return
+        if (_uiState.value.askingConfirmTxid != null) return
+        _uiState.update { it.copy(askingConfirmTxid = txid) }
+        viewModelScope.launch {
+            val text = try {
+                asker.ask(txid)
+            } finally {
+                _uiState.update { it.copy(askingConfirmTxid = null) }
+            }
+            if (text != null) _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
+        }
+    }
+
     fun onAction(action: SendAction) {
         when (action) {
             SendAction.OnRefresh -> load(asked = true)
@@ -146,7 +170,7 @@ class SendViewModel(
             is SendAction.OnAmountChanged -> _uiState.update { it.copy(amount = action.text, error = "") }
             is SendAction.OnSendAllChanged -> _uiState.update { it.copy(isSendAll = action.on, error = "") }
             is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text, error = "") }
-            SendAction.OnAskExitRates -> exitChecker?.let { viewModelScope.launch { it.check() } }
+            is SendAction.ExitAskAction -> askExit(action)
             SendAction.OnBuild -> build()
             SendAction.OnShowQr -> _uiState.update {
                 if (it.isDraftOtherNetwork) {
@@ -694,6 +718,10 @@ data class SendUiState(
     val isAskingExit: Boolean = false,
     /** What the exit said when last asked, "" for nothing yet. */
     val exitAskText: String = "",
+    /** The send being asked about by radio, one at a time, or null. */
+    val askingConfirmTxid: String? = null,
+    /** What the exit said about each send asked about, by txid. */
+    val confirmTexts: Map<String, String> = emptyMap(),
     val isBuilding: Boolean = false,
     val error: String = "",
     /** Why the last speed up of [bumpTxid] built nothing; shown by its button. */
@@ -780,8 +808,14 @@ sealed interface SendAction {
     data class OnSendAllChanged(val on: Boolean) : SendAction
     data class OnFeeRateChanged(val text: String) : SendAction
 
+    /** Something asked of the picked exit by radio. */
+    sealed interface ExitAskAction : SendAction
+
     /** Ask the picked exit by radio for its fee rates. */
-    data object OnAskExitRates : SendAction
+    data object OnAskExitRates : ExitAskAction
+
+    /** Ask the picked exit by radio whether [txid] is in a block yet. */
+    data class OnAskConfirmed(val txid: String) : ExitAskAction
     data object OnBuild : SendAction
     data object OnShowQr : SendAction
     data object OnDismissQr : SendAction

@@ -273,6 +273,24 @@ class OffgridCodecTest {
     }
 
     @Test
+    fun `a confirm ask and its answer round trip, and damaged ones are dropped`() {
+        val txid = ByteArray(32) { it.toByte() }
+        val ask = OffgridCodec.decode(OffgridCodec.encode(OffgridMessage.ConfirmAsk(9, 3, txid))) as OffgridMessage.ConfirmAsk
+        assertEquals(9, ask.attempt)
+        assertEquals(3, ask.network)
+        assertArrayEquals(txid, ask.txid)
+        val bytes = OffgridCodec.encode(OffgridMessage.Confirmation(9, txid, TxState.CONFIRMED, 840_000))
+        val back = OffgridCodec.decode(bytes) as OffgridMessage.Confirmation
+        assertEquals(TxState.CONFIRMED, back.state)
+        assertEquals(840_000, back.height)
+        assertArrayEquals(txid, back.txid)
+        // An unknown state, a height beside a waiting state, a cut message: all dropped.
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = 9 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = TxState.WAITING.code.toByte() }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf(bytes.size - 1)))
+    }
+
+    @Test
     fun `encoding refuses a part that could not be decoded again`() {
         fun encode(index: Int, count: Int, size: Int) =
             OffgridCodec.encode(OffgridMessage.TxPart(sessionId, index, count, ByteArray(size)))

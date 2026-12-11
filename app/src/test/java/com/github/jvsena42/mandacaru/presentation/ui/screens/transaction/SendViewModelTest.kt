@@ -108,6 +108,43 @@ class SendViewModelTest {
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
+    @Test
+    fun `asking the exit about a waiting send shows its answer under that send`() = runTest(dispatcher) {
+        val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
+        val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
+        val settings = com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(MapPreferences(), radioScope)
+        settings.setExitId(EXIT_ID)
+        val asker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker(
+            link,
+            settings,
+            com.github.jvsena42.mandacaru.domain.offgrid.RadioLog(),
+        )
+        val vm = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"),
+            readFromPeers = null, confirmAsker = asker,
+        )
+        runCurrent()
+        val txid = "ab".repeat(32)
+        vm.onAction(SendAction.OnAskConfirmed(txid))
+        runCurrent()
+        assertEquals(txid, vm.uiState.value.askingConfirmTxid)
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(link.sent.single().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk
+        link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Confirmation(
+                    ask.attempt, ask.txid, com.github.jvsena42.mandacaru.domain.offgrid.TxState.CONFIRMED, 12,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(null, vm.uiState.value.askingConfirmTxid)
+        assertEquals("The exit's server says it is in block 12.", vm.uiState.value.confirmTexts[txid])
+        radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     private fun TestScope.viewModel(): SendViewModel = SendViewModel(
         descriptors = status,
         preferences = preferences,

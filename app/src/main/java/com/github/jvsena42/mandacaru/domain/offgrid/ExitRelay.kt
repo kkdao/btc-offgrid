@@ -103,10 +103,15 @@ class ExitRelay(
     suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? = answer(sender, bytes)?.bytes
 
     /** As [onMessage], and says which kind of answer it is. */
-    suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
-        val message = OffgridCodec.decode(bytes)
-        if (message is OffgridMessage.StatusAsk) return statusAnswer(sender, message.attempt)
-        if (message !is OffgridMessage.Ask && message !is OffgridMessage.TxPart) return null
+    suspend fun answer(sender: Long, bytes: ByteArray): Answer? = when (val message = OffgridCodec.decode(bytes)) {
+        is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
+        is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
+        is OffgridMessage.Ask, is OffgridMessage.TxPart -> txAnswer(sender, message)
+        else -> null
+    }
+
+    /** The answer to an ask for a transaction's answer, or to one of its parts. */
+    private suspend fun txAnswer(sender: Long, message: OffgridMessage): Answer? {
         val network = if (message is OffgridMessage.Ask) message.network else (message as OffgridMessage.TxPart).network
         val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
         if (message is OffgridMessage.Ask) return answered?.let { repeated(it, message.attempt) }
@@ -166,6 +171,35 @@ class ExitRelay(
         extraAnswersMs.addLast(now)
         if (rates != null) extraAnswersMs.addLast(now)
         return Answer(OffgridCodec.encode(status), false, extra = rates?.let { OffgridCodec.encode(it) })
+    }
+
+    /**
+     * What this exit's server says about the asked transaction. Costs what a status does: one
+     * of the sender's repeats and one shared answer, both checked before the server is asked,
+     * and the lookup shares the server tests' time budget, so asks can't hold up sends.
+     */
+    @OptIn(ExperimentalStdlibApi::class)
+    private suspend fun confirmAnswer(sender: Long, ask: OffgridMessage.ConfirmAsk): Answer? {
+        val state = stateFor(sender)
+        val now = nowMs()
+        pruneRepeats(state, now)
+        pruneExtraAnswers(now)
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || extraAnswersMs.size >= MAX_EXTRA_ANSWERS_PER_WINDOW) return null
+        state.repeatsMs.addLast(now)
+        extraAnswersMs.addLast(now)
+        val network = OffgridNetwork.fromCode(ask.network)
+        val server = web
+        val (txState, height) = when {
+            network == null || server == null -> TxState.NO_SERVER to 0
+            // A lookup always leaves one whole test's time in the minute for a real send.
+            else -> when (val found = timedWeb(keepMs = TEST_TIMEOUT_MS) { server.txState(network, ask.txid.toHexString()) }) {
+                is TxLookup.Confirmed -> TxState.CONFIRMED to found.height
+                TxLookup.Waiting -> TxState.WAITING to 0
+                null -> TxState.UNKNOWN to 0
+            }
+        }
+        val answer = OffgridMessage.Confirmation(ask.attempt, ask.txid, txState, height)
+        return Answer(OffgridCodec.encode(answer), false)
     }
 
     /** The rates fetched for [network] in the last [MAX_RATES_AGE_MS], as a message, or null. */
@@ -310,17 +344,25 @@ class ExitRelay(
      */
     private suspend fun serverTest(network: OffgridNetwork, rawHex: String): TestAnswer? {
         val server = web ?: return null
+        return timedWeb { server.test(network, rawHex) }
+    }
+
+    /**
+     * Runs one server call within what is left of the minute's budget, less [keepMs] held back,
+     * and charges its time.
+     */
+    private suspend fun <T> timedWeb(keepMs: Long = 0, call: suspend () -> T?): T? {
         val start = nowMs()
         val windowStart = start - WINDOW_MS
         // A test counts for the part of it inside the last minute, and is dropped once it ended before.
         while (testTimes.isNotEmpty() && testTimes.first().let { it.atMs + it.tookMs } <= windowStart) testTimes.removeFirst()
         val used = testTimes.sumOf { (it.atMs + it.tookMs - maxOf(it.atMs, windowStart)).coerceAtLeast(0) }
         // Never more than what is left of the minute's budget, so the total stays within it.
-        val limit = minOf(TEST_TIMEOUT_MS, MAX_TEST_MS_PER_WINDOW - used)
+        val limit = minOf(TEST_TIMEOUT_MS, MAX_TEST_MS_PER_WINDOW - used - keepMs)
         if (limit <= 0) return null
         // Charged in finally, so a test cut short by exit mode going off still counts its time.
         try {
-            return runSuspendCatching { withTimeoutOrNull(limit) { server.test(network, rawHex) } }.getOrNull()
+            return runSuspendCatching { withTimeoutOrNull(limit) { call() } }.getOrNull()
         } finally {
             // The real time taken, even past the limit (the phone may have slept meanwhile).
             testTimes.addLast(TestTime(start, (nowMs() - start).coerceAtLeast(0)))

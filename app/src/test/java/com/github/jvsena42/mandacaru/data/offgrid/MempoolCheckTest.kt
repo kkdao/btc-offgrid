@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.domain.offgrid.TxLookup
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
@@ -192,4 +193,24 @@ class MempoolCheckTest {
     private var turnOff: suspend () -> Unit = {}
 
     private suspend fun setUseServerDuringFetch() = turnOff()
+    @Test
+    fun `a transaction status is read strictly`() {
+        assertEquals(TxLookup.Waiting, MempoolCheck.parseTxState("""{"confirmed":false}"""))
+        assertEquals(
+            TxLookup.Confirmed(840000),
+            MempoolCheck.parseTxState("""{"confirmed":true,"block_height":840000,"block_hash":"00"}"""),
+        )
+        for (bad in listOf(
+            """{"confirmed":"true","block_height":1}""",
+            """{"confirmed":true,"block_height":"1"}""",
+            """{"confirmed":true,"block_height":1.5}""",
+            """{"confirmed":true,"block_height":1e3}""",
+            """{"confirmed":true,"block_height":-1}""",
+            """{"confirmed":true}""",
+            "Transaction not found",
+        )) {
+            assertEquals(bad, null, MempoolCheck.parseTxState(bad))
+        }
+    }
+
 }

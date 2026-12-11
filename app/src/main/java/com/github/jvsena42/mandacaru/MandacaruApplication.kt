@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru
 
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import android.app.Application
@@ -183,6 +184,7 @@ val presentationModule = module {
                 heard?.takeIf { it.exitId == exit }
             }.map { heard -> heard?.takeIf { it.network == runCatching { offgrid.network() }.getOrNull() } },
             exitChecker = get(),
+            confirmAsker = ConfirmAsker(link = get(), settings = offgrid, log = get()),
             canAskExit = kotlinx.coroutines.flow.combine(get<RadioLink>().state, offgrid.exitId) { state, exit ->
                 state == RadioState.Connected && exit != null
             },

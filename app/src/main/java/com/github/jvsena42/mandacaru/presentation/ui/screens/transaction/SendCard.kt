@@ -302,6 +302,7 @@ private fun HistoryList(uiState: SendUiState, canBuild: Boolean, onAction: (Send
             if (line.canSpeedUp && canBuild) {
                 SpeedUp(line, error = uiState.bumpError.takeIf { uiState.bumpTxid == line.txid }.orEmpty(), onAction = onAction)
             }
+            if (line.height == null) AskConfirmed(line.txid, uiState, onAction)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     line.txid.take(TXID_EDGE) + "…" + line.txid.takeLast(TXID_EDGE),
@@ -315,6 +316,22 @@ private fun HistoryList(uiState: SendUiState, canBuild: Boolean, onAction: (Send
             }
         }
     }
+}
+
+/** For a line still waiting for a block: ask the exit by radio whether it is in one now. */
+@Composable
+private fun AskConfirmed(txid: String, uiState: SendUiState, onAction: (SendAction) -> Unit) {
+    if (uiState.canAskExit) {
+        val asking = uiState.askingConfirmTxid
+        TextButton(
+            onClick = { onAction(SendAction.OnAskConfirmed(txid)) },
+            enabled = asking == null,
+            modifier = Modifier.testTag("button_send_ask_confirmed"),
+        ) {
+            Text(stringResource(if (asking == txid) R.string.send_asking_exit else R.string.send_ask_confirmed))
+        }
+    }
+    uiState.confirmTexts[txid]?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("text_send_confirmed")) }
 }
 
 /**

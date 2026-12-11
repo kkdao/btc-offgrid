@@ -14,6 +14,8 @@ import java.nio.ByteBuffer
  * - Fee rates: the network code, then the fast, half hour, hour and minimum rates in tenths of
  *   a sat/vB (four bytes each), then their age in seconds (two bytes). Builds before this one
  *   drop the type unread.
+ * - Confirm ask: the network code and the 32 byte txid. Confirmation: a [TxState] code, the
+ *   block height (four bytes, 0 unless confirmed), the 32 byte txid.
  * - Checked: one [CheckNote] code, beside the first Sent of a transaction. Builds before
  *   this one drop the type unread.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
@@ -52,6 +54,13 @@ object OffgridCodec {
     private const val FEE_RATE_COUNT = 4
     private const val TYPE_CHECKED = 7
     private const val CHECKED_BYTES = 8
+    private const val TYPE_CONFIRM_ASK = 8
+    private const val CONFIRM_ASK_BYTES = 40
+    private const val CONFIRM_ASK_TXID_OFFSET = 8
+    private const val TYPE_CONFIRMATION = 9
+    private const val CONFIRMATION_BYTES = 44
+    private const val CONFIRMATION_HEIGHT_OFFSET = 8
+    private const val CONFIRMATION_TXID_OFFSET = 12
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -82,6 +91,44 @@ object OffgridCodec {
         is OffgridMessage.FeeRates -> encodeFeeRates(message)
         is OffgridMessage.Checked ->
             header(TYPE_CHECKED, message.sessionId, message.attempt, CHECKED_BYTES).put(message.note.code.toByte()).array()
+        is OffgridMessage.ConfirmAsk -> {
+            require(message.network in 0..BYTE_MASK) { "Invalid network" }
+            require(message.txid.size == TXID_BYTES) { "A txid is $TXID_BYTES bytes" }
+            header(TYPE_CONFIRM_ASK, 0, message.attempt, CONFIRM_ASK_BYTES).put(message.network.toByte()).put(message.txid).array()
+        }
+        is OffgridMessage.Confirmation -> encodeConfirmation(message)
+    }
+
+    private fun encodeConfirmation(message: OffgridMessage.Confirmation): ByteArray {
+        require(message.txid.size == TXID_BYTES) { "A txid is $TXID_BYTES bytes" }
+        require(validHeight(message.state, message.height)) { "Invalid height" }
+        return header(TYPE_CONFIRMATION, 0, message.attempt, CONFIRMATION_BYTES)
+            .put(message.state.code.toByte())
+            .putInt(message.height)
+            .put(message.txid)
+            .array()
+    }
+
+    private fun decodeConfirmAsk(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.ConfirmAsk? {
+        if (bytes.size != CONFIRM_ASK_BYTES || sessionId != 0) return null
+        val network = bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK
+        return OffgridMessage.ConfirmAsk(attempt, network, bytes.copyOfRange(CONFIRM_ASK_TXID_OFFSET, bytes.size))
+    }
+
+    private fun decodeChecked(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.Checked? {
+        if (bytes.size != CHECKED_BYTES) return null
+        return CheckNote.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK)?.let { OffgridMessage.Checked(sessionId, it, attempt) }
+    }
+
+    private fun validHeight(state: TxState, height: Int): Boolean =
+        if (state == TxState.CONFIRMED) height in 0..OffgridMessage.Confirmation.MAX_HEIGHT else height == 0
+
+    private fun decodeConfirmation(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.Confirmation? {
+        if (bytes.size != CONFIRMATION_BYTES || sessionId != 0) return null
+        val state = TxState.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK) ?: return null
+        val height = ByteBuffer.wrap(bytes).getInt(CONFIRMATION_HEIGHT_OFFSET)
+        if (!validHeight(state, height)) return null
+        return OffgridMessage.Confirmation(attempt, bytes.copyOfRange(CONFIRMATION_TXID_OFFSET, bytes.size), state, height)
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
@@ -105,11 +152,9 @@ object OffgridCodec {
                 null
             }
             TYPE_FEE_RATES -> decodeFeeRates(sessionId, attempt, bytes)
-            TYPE_CHECKED -> if (bytes.size == CHECKED_BYTES) {
-                CheckNote.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK)?.let { OffgridMessage.Checked(sessionId, it, attempt) }
-            } else {
-                null
-            }
+            TYPE_CONFIRM_ASK -> decodeConfirmAsk(sessionId, attempt, bytes)
+            TYPE_CONFIRMATION -> decodeConfirmation(sessionId, attempt, bytes)
+            TYPE_CHECKED -> decodeChecked(sessionId, attempt, bytes)
             else -> null
         }
     }

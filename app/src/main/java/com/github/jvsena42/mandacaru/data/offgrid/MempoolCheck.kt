@@ -9,6 +9,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
+import com.github.jvsena42.mandacaru.domain.offgrid.TxLookup
 import com.github.jvsena42.mandacaru.domain.settings.TorProxyAddress
 import com.github.jvsena42.mandacaru.domain.settings.torRoute
 import com.google.gson.JsonArray
@@ -108,6 +109,17 @@ class MempoolCheck(
         return parseTestAnswer(body)
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
+    override suspend fun txState(network: OffgridNetwork, txidHex: String): TxLookup? {
+        val prefix = prefixFor(network) ?: return null
+        // Only a txid as this app writes it goes into the address.
+        if (!TXID_HEX.matches(txidHex)) return null
+        val switch = readSwitch()
+        if (!switch.on) return null
+        val body = call(Request.Builder().url("$prefix/tx/$txidHex/status").build(), switch.proxy) ?: return null
+        return parseTxState(body)
+    }
+
     /**
      * Fetches the rates for [network] and keeps them in [lastRates]. A failed fetch keeps the
      * last good set, which ages out on its own; no network, regtest or the switch off (or
@@ -152,6 +164,23 @@ class MempoolCheck(
             Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(address.host, address.port))
 
         /** `[{"allowed":true,...}]` or `[{"allowed":false,"reject-reason":"..."}]`; null for anything else. */
+        private val TXID_HEX = Regex("[0-9a-f]{64}")
+        private const val MAX_HEIGHT_CHARS = 9
+
+        /** mempool.space's tx status: confirmed as a JSON boolean, and its block when confirmed. */
+        fun parseTxState(body: String): TxLookup? = runCatching {
+            val json = JsonParser.parseString(body) as JsonObject
+            val confirmed = (json.get("confirmed") as JsonPrimitive).takeIf { it.isBoolean }!!.asBoolean
+            if (!confirmed) {
+                TxLookup.Waiting
+            } else {
+                // A whole number only: no decimals, no exponent, no text.
+                val raw = (json.get("block_height") as JsonPrimitive).takeIf { it.isNumber }!!.asString
+                val height = raw.takeIf { it.length <= MAX_HEIGHT_CHARS && it.all(Char::isDigit) }!!.toInt()
+                TxLookup.Confirmed(height).takeIf { height <= OffgridMessage.Confirmation.MAX_HEIGHT }
+            }
+        }.getOrNull()
+
         fun parseTestAnswer(body: String): TestAnswer? = runCatching {
             val first = (JsonParser.parseString(body) as JsonArray).single() as JsonObject
             // No coercing: "allowed" must be a JSON true or false, and a reason a JSON string.

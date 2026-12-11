@@ -88,6 +88,24 @@ sealed interface OffgridMessage {
         }
     }
 
+    /** A sender asks the exit whether transaction [txid] of [network] is in a block yet. */
+    class ConfirmAsk(override val attempt: Int, val network: Int, val txid: ByteArray) : OffgridMessage {
+        override val sessionId: Int get() = 0
+    }
+
+    /**
+     * The exit's answer to a [ConfirmAsk]: what its server says about [txid]. [height] is the
+     * block for [TxState.CONFIRMED], 0 otherwise. Builds before this one drop both types unread.
+     */
+    class Confirmation(override val attempt: Int, val txid: ByteArray, val state: TxState, val height: Int = 0) : OffgridMessage {
+        override val sessionId: Int get() = 0
+
+        companion object {
+            /** Far above any real block height, so a reading past it is dropped as damaged. */
+            const val MAX_HEIGHT = 100_000_000
+        }
+    }
+
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 
@@ -127,6 +145,22 @@ enum class CheckNote(val code: Int, val phrase: String) {
 
         /** The note for a phrase from [ServerCheck]; "" is checked, anything unknown is other. */
         fun fromPhrase(phrase: String): CheckNote = entries.firstOrNull { it.phrase == phrase } ?: OTHER
+    }
+}
+
+/** What an exit's server says about a transaction. The code is what travels over the radio. */
+enum class TxState(val code: Int) {
+    /** Its server doesn't know it, or could not be asked. */
+    UNKNOWN(0),
+    WAITING(1),
+    CONFIRMED(2),
+
+    /** The exit uses no server: switched off, or regtest. */
+    NO_SERVER(3),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): TxState? = entries.firstOrNull { it.code == code }
     }
 }
 

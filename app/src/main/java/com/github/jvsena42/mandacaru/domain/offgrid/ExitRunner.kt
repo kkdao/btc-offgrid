@@ -74,6 +74,7 @@ class ExitRunner(
             is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from"
             is OffgridMessage.Ask -> "Exit: $from asks for its answer"
             is OffgridMessage.StatusAsk -> "Exit: $from asks which network this node runs"
+            is OffgridMessage.ConfirmAsk -> "Exit: $from asks whether a transaction is in a block"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
 
@@ -81,6 +82,12 @@ class ExitRunner(
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Status -> "node network ${OffgridNetwork.fromCode(decoded.network) ?: "none"}"
+        is OffgridMessage.Confirmation -> when (decoded.state) {
+            TxState.CONFIRMED -> "in block ${decoded.height}"
+            TxState.WAITING -> "waiting for a block"
+            TxState.UNKNOWN -> "its server doesn't know it"
+            TxState.NO_SERVER -> "no server to ask"
+        }
         is OffgridMessage.Checked -> "server test: ${decoded.note.phrase.ifEmpty { "checked" }}"
         is OffgridMessage.FeeRates -> "fee rates, half hour ${decoded.halfHourTenths / TENTHS}.${decoded.halfHourTenths % TENTHS} sat/vB"
         is OffgridMessage.Failed ->

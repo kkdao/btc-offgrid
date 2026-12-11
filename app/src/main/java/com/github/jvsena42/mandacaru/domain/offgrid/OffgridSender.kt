@@ -221,6 +221,49 @@ class OffgridSender(
         }
     }
 
+    /** What the exit said about a transaction asked with [askConfirmation]. */
+    sealed interface ConfirmStatus {
+        data class Answered(val state: TxState, val height: Int) : ConfirmStatus
+
+        data class NotDelivered(val failure: SendResult.Failed) : ConfirmStatus
+
+        data object NoAnswer : ConfirmStatus
+    }
+
+    /**
+     * Asks [exit] whether transaction [txid] is in a block, by its server. Only an answer from
+     * [exit], encrypted to this radio, naming this ask and this txid counts. It is the exit's
+     * claim and its server's, nothing this phone checked.
+     */
+    suspend fun askConfirmation(exit: Long, txid: ByteArray): ConfirmStatus {
+        val attempt = newAttempt()
+        return coroutineScope {
+            val reply = CompletableDeferred<OffgridMessage.Confirmation>()
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                link.incoming.collect { message ->
+                    if (message.from != exit || !message.encrypted) return@collect
+                    val heard = OffgridCodec.decode(message.bytes) as? OffgridMessage.Confirmation ?: return@collect
+                    if (heard.attempt == attempt && heard.txid.contentEquals(txid)) reply.complete(heard)
+                }
+            }
+            val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.ConfirmAsk(attempt, network.code, txid)))
+            // An answer already heard counts even when the ask's acknowledgement was lost.
+            if (sent is SendResult.Failed) yield()
+            val heard = if (sent is SendResult.Failed && !reply.isCompleted) {
+                null
+            } else {
+                withTimeoutOrNull(resultTimeoutMs) { reply.await() }
+            }
+            val result = when {
+                heard != null -> ConfirmStatus.Answered(heard.state, heard.height)
+                sent is SendResult.Failed -> ConfirmStatus.NotDelivered(sent)
+                else -> ConfirmStatus.NoAnswer
+            }
+            coroutineContext.cancelChildren()
+            result
+        }
+    }
+
     /** A status or fee rates from [exit], encrypted to this radio, for this ask; null for anything else. */
     private fun infoIn(message: RadioMessage, exit: Long, attempt: Int): OffgridMessage? {
         if (message.from != exit || !message.encrypted) return null
