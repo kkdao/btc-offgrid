@@ -18,10 +18,9 @@ class ConfirmAsker(
     private val settings: OffgridSettings,
     private val log: RadioLog,
 ) {
-    /** The line to show for [txidHex], or null when no exit is picked or the txid is unreadable. */
+    /** The line to show for [txidHex] from [exit], or null when the txid is unreadable. */
     @OptIn(ExperimentalStdlibApi::class)
-    suspend fun ask(txidHex: String): String? {
-        val exit = settings.exitId.value ?: return null
+    suspend fun ask(txidHex: String, exit: Long): String? {
         val txid = runCatching { txidHex.hexToByteArray() }.getOrNull()?.takeIf { it.size == TXID_BYTES } ?: return null
         val network = runSuspendCatching { settings.network() }.getOrNull() ?: OffgridNetwork.BITCOIN
         // Bitcoin shows a txid in reverse byte order; the radio carries it as shown.
@@ -42,7 +41,7 @@ fun confirmText(status: OffgridSender.ConfirmStatus): String = when (status) {
         TxState.CONFIRMED -> "The exit's server says it is in block ${status.height}."
         TxState.WAITING -> "The exit's server says it is still waiting for a block."
         TxState.UNKNOWN -> "The exit's server doesn't know it, or could not be reached."
-        TxState.NO_SERVER -> "The exit uses no server, so it can't tell. Turn on Use a bitcoin server on the exit."
+        TxState.NO_SERVER -> "The exit has no bitcoin server it can use for this network, so it can't tell."
     }
     OffgridSender.ConfirmStatus.NoAnswer -> "No answer from the exit. Try again later."
     is OffgridSender.ConfirmStatus.NotDelivered -> when (status.failure.reason) {

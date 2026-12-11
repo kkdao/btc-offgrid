@@ -104,6 +104,7 @@ class SendViewModel(
     private var nodeWait: Job? = null
     // The exit picked now, so an answer from one picked before is never shown as this one's.
     @Volatile private var exitNow: Long? = null
+    private var confirmJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -122,7 +123,9 @@ class SendViewModel(
             // Another exit picked: what the last one said about sends no longer shows.
             exitId.distinctUntilChanged().collect { exit ->
                 exitNow = exit
-                _uiState.update { it.copy(confirmTexts = emptyMap()) }
+                // An ask still waiting on the old exit ends, so the new one can be asked at once.
+                confirmJob?.cancel()
+                _uiState.update { it.copy(confirmTexts = emptyMap(), askingConfirmTxid = null) }
             }
         }
         viewModelScope.launch {
@@ -161,12 +164,12 @@ class SendViewModel(
 
     private fun askConfirmed(txid: String) {
         val asker = confirmAsker ?: return
+        val askedExit = exitNow ?: return
         if (_uiState.value.askingConfirmTxid != null) return
         _uiState.update { it.copy(askingConfirmTxid = txid) }
-        val askedExit = exitNow
-        viewModelScope.launch {
+        confirmJob = viewModelScope.launch {
             val text = try {
-                asker.ask(txid)
+                asker.ask(txid, askedExit)
             } finally {
                 _uiState.update { it.copy(askingConfirmTxid = null) }
             }

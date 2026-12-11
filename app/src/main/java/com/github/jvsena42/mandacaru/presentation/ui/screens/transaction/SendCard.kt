@@ -836,11 +836,10 @@ private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
  */
 @Composable
 private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
-    AskExitLine(uiState, onAction)
-    val heard = uiState.exitRates ?: return
+    val heard = uiState.exitRates
     var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(heard) {
-        while (true) {
+        while (heard != null) {
             nowMs = SystemClock.elapsedRealtime()
             // Wakes right at the 30 minute mark too, so an old rate never stays on screen, then stops.
             val untilOld = heard.fetchedAtMs + EXIT_RATES_MAX_AGE_MS - nowMs
@@ -848,6 +847,8 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
             delay(untilOld.coerceAtMost(EXIT_RATE_TICK_MS))
         }
     }
+    // Given the same clock, so what the ask said shows again the moment old rates hide.
+    AskExitLine(uiState, nowMs, onAction)
     val offer = exitRateOffer(heard, nowMs) ?: return
     offer.halfHourTenths?.let { tenths ->
         val at = EXIT_RATE_TIME.format(Instant.ofEpochMilli(offer.fetchedAtWallMs).atZone(ZoneId.systemDefault()))
@@ -883,7 +884,7 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
 
 /** A button to ask the exit for fee rates by radio, and what it said when it brought none. */
 @Composable
-private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
+private fun AskExitLine(uiState: SendUiState, nowMs: Long, onAction: (SendAction) -> Unit) {
     if (!uiState.canAskExit) return
     TextButton(
         onClick = { onAction(SendAction.OnAskExitRates) },
@@ -892,7 +893,7 @@ private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     ) {
         Text(stringResource(if (uiState.isAskingExit) R.string.send_asking_exit else R.string.send_ask_exit))
     }
-    if (isAskExitTextShown(uiState, SystemClock.elapsedRealtime())) {
+    if (isAskExitTextShown(uiState, nowMs)) {
         Text(
             uiState.exitAskText,
             style = MaterialTheme.typography.bodySmall,
@@ -902,11 +903,12 @@ private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
 }
 
 /**
- * What the last ask said shows whenever no rate is offered, which includes rates that have
- * grown too old to offer: an ask that brought none must never leave the form silent.
+ * What the last ask said shows whenever no half hour rate is offered: none heard, too old, or
+ * over the cap with only a minimum left. An ask that brought none never leaves the form silent.
  */
 internal fun isAskExitTextShown(uiState: SendUiState, nowMs: Long): Boolean =
-    uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit && exitRateOffer(uiState.exitRates, nowMs) == null
+    uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit &&
+        exitRateOffer(uiState.exitRates, nowMs)?.halfHourTenths == null
 
 private const val EXIT_RATE_TICK_MS = 30_000L
 private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")

@@ -121,6 +121,20 @@ class SendViewModelTest {
         val state = SendUiState(exitRates = old, exitAskText = "No answer from the exit.")
         assertFalse(isAskExitTextShown(state, nowMs = 60_000L))
         assertTrue(isAskExitTextShown(state, nowMs = 31 * 60_000L))
+        // A half hour rate over the cap hides it, leaving only the minimum: the ask's words still show.
+        val minimumOnly = state.copy(exitRates = old.copy(fastTenths = 4_000, halfHourTenths = 3_000))
+        assertTrue(isAskExitTextShown(minimumOnly, nowMs = 60_000L))
+    }
+
+    @Test
+    fun `an exit with no server for the network is not told to turn its server on`() {
+        val text = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.confirmText(
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.ConfirmStatus.Answered(
+                com.github.jvsena42.mandacaru.domain.offgrid.TxState.NO_SERVER, 0,
+            ),
+        )
+        assertFalse(text, text.contains("Turn on"))
+        assertTrue(text, text.contains("for this network"))
     }
 
     @Test
@@ -160,6 +174,22 @@ class SendViewModelTest {
         settings.setExitId(EXIT_ID + 1)
         runCurrent()
         assertTrue(vm.uiState.value.confirmTexts.isEmpty())
+
+        // An ask the old exit never answers ends when another exit is picked, so the new one can be asked.
+        vm.onAction(SendAction.OnAskConfirmed(txid))
+        runCurrent()
+        assertEquals(EXIT_ID + 1, link.sent.last().first)
+        advanceTimeBy(1_000)
+        settings.setExitId(EXIT_ID + 2)
+        runCurrent()
+        assertEquals(null, vm.uiState.value.askingConfirmTxid)
+        vm.onAction(SendAction.OnAskConfirmed(txid))
+        runCurrent()
+        assertEquals(EXIT_ID + 2, link.sent.last().first)
+        // The old ask is gone: its wait running out later can't end the new ask early.
+        advanceTimeBy(com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.RESULT_TIMEOUT_MS - 500)
+        runCurrent()
+        assertEquals(txid, vm.uiState.value.askingConfirmTxid)
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
