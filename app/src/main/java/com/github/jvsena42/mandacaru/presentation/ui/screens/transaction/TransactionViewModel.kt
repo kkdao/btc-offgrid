@@ -143,7 +143,7 @@ class TransactionViewModel(
             return
         }
         val (rawTx, txid) = payload
-        _uiState.update { it.copy(isSendingByRadio = true, radioProgress = "Starting", radioResult = "") }
+        _uiState.update { it.copy(isSendingByRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "") }
         // Released when the send ends, and also if it is cancelled before it starts.
         viewModelScope.launch(ioDispatcher) {
             radioSend(decoded, draft, exit, rawTx, txid)
@@ -175,7 +175,9 @@ class TransactionViewModel(
             val report = OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
                 val text = radioStepText(step)
                 radioLog.add("Sender: $text")
-                _uiState.update { if (it.isThisOne()) it.copy(radioProgress = text) else it }
+                _uiState.update {
+                    if (it.isThisOne()) it.copy(radioProgress = text, radioFraction = radioStepFraction(step, it.radioFraction)) else it
+                }
             }
             val text = radioReportText(report)
             radioLog.add("Sender: $text")

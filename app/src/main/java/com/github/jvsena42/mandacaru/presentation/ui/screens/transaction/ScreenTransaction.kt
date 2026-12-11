@@ -302,6 +302,7 @@ fun ScreenTransactionContent(
                     // Once the exit said it sent it, only the wallet is waited for: nothing to show.
                     isSending = uiState.isSendingByRadio && !uiState.isRadioResultGood,
                     progress = uiState.radioProgress,
+                    fraction = uiState.radioFraction,
                     result = uiState.radioResult,
                     isResultGood = uiState.isRadioResultGood,
                 ),

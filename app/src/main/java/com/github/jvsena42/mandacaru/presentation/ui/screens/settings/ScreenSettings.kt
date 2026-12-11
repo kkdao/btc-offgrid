@@ -543,7 +543,7 @@ private fun ScreenSettings(
                                 onExpandedChange = { expanded = !expanded }
                             ) {
                                 OutlinedTextField(
-                                    value = uiState.selectedNetwork,
+                                    value = networkLabel(uiState.selectedNetwork),
                                     readOnly = true,
                                     onValueChange = { },
                                     label = { Text(stringResource(R.string.select_a_network)) },
@@ -563,7 +563,7 @@ private fun ScreenSettings(
                                 ) {
                                     uiState.network.forEach { network ->
                                         DropdownMenuItem(
-                                            text = { Text(network.name) },
+                                            text = { Text(networkLabel(network.name)) },
                                             onClick = {
                                                 onAction(SettingsAction.OnNetworkSelected(network.name))
                                                 expanded = false
@@ -1434,3 +1434,14 @@ private fun TabletPreview() {
 // The title, the progress bar and the Node Address hero card all render unconditionally
 // above the Descriptors section. Bump this if an item is inserted above it.
 private const val DESCRIPTORS_ITEM_INDEX = 3
+
+/** A network's name as people say it, with what its coins are; [name] is the stored enum name. */
+@Composable
+private fun networkLabel(name: String): String = when (name) {
+    Network.BITCOIN.name -> stringResource(R.string.network_bitcoin)
+    Network.SIGNET.name -> stringResource(R.string.network_signet)
+    Network.TESTNET4.name -> stringResource(R.string.network_testnet4)
+    Network.TESTNET.name -> stringResource(R.string.network_testnet3)
+    Network.REGTEST.name -> stringResource(R.string.network_regtest)
+    else -> name
+}

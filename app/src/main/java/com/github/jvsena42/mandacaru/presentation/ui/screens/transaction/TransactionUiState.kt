@@ -36,6 +36,8 @@ data class TransactionUiState(
     val decodedTx: DecodedTransaction? = null,
     val isSendingByRadio: Boolean = false,
     val radioProgress: String = "",
+    /** How far the parts have got, 0 to 1; null while only the exit's answer is waited for. */
+    val radioFraction: Float? = 0f,
     val radioResult: String = "",
     /** The exit [radioResult] came from; null when nothing went out. */
     val radioResultExit: Long? = null,
@@ -49,6 +51,8 @@ data class TransactionUiState(
 data class RadioSendUi(
     val isSending: Boolean = false,
     val progress: String = "",
+    /** 0 to 1 as the parts reach the exit radio; null draws a bar with no end, for the exit's answer. */
+    val fraction: Float? = 0f,
     val result: String = "",
     val isResultGood: Boolean = false,
 )

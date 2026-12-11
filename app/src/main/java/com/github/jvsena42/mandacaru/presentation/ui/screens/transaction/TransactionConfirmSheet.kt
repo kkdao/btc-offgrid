@@ -189,11 +189,21 @@ private fun TransactionConfirmContent(
 @Composable
 private fun RadioSendStatus(radio: RadioSendUi) {
     if (radio.isSending) {
-        LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth(),
-            color = TerminalColors.Phosphor,
-            trackColor = TerminalColors.Line,
-        )
+        val fraction = radio.fraction
+        if (fraction == null) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = TerminalColors.Phosphor,
+                trackColor = TerminalColors.Line,
+            )
+        } else {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth(),
+                color = TerminalColors.Phosphor,
+                trackColor = TerminalColors.Line,
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusLed(color = TerminalColors.Amber, isPulsing = true)
             Text(

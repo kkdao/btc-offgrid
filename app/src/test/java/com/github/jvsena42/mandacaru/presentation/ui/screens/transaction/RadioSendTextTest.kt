@@ -1,15 +1,27 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RadioSendTextTest {
+
+    @Test
+    fun `the bar fills as parts reach the exit radio, then waits with no end for its answer`() {
+        assertEquals(0f, radioStepFraction(Step.SendingPart(0, 4, 1), null))
+        assertEquals(0.5f, radioStepFraction(Step.PartDelivered(1, 4), 0.25f))
+        assertEquals(1f, radioStepFraction(Step.PartDelivered(3, 4), 0.75f))
+        assertNull(radioStepFraction(Step.WaitingForExit, 1f))
+        assertNull(radioStepFraction(Step.AskingAgain, null))
+        assertEquals(0.5f, radioStepFraction(Step.IgnoredUnencrypted, 0.5f))
+    }
 
     private fun notDelivered(index: Int, reason: SendFailureReason, mayHaveArrived: Boolean) =
         radioReportText(Report.PartNotDelivered(index, COUNT, SendResult.Failed(reason), mayHaveArrived))

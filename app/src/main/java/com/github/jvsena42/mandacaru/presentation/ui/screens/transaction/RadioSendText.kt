@@ -19,6 +19,19 @@ fun radioStepText(step: Step): String = when (step) {
     Step.IgnoredUnencrypted -> "Ignored a message under the exit's radio id: it was not encrypted to this radio"
 }
 
+/**
+ * How far a radio send has got, for its bar: the share of parts the exit radio has, or null
+ * once all are there and only the exit's answer is waited for. [now] stays for a step that
+ * says nothing about the parts.
+ */
+fun radioStepFraction(step: Step, now: Float?): Float? = when (step) {
+    is Step.SendingPart -> step.index.toFloat() / step.count
+    is Step.PartDelivered -> (step.index + 1).toFloat() / step.count
+    is Step.PartFailed -> step.index.toFloat() / step.count
+    Step.WaitingForExit, Step.AskingAgain -> null
+    Step.IgnoredUnencrypted -> now
+}
+
 /** How a radio send ended. "Sent" is only ever worded as what the exit says. */
 fun radioReportText(report: Report): String = when (report) {
     Report.ExitSaysSent -> "The exit says it sent it."
