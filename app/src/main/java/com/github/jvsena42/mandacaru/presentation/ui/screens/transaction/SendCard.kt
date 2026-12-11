@@ -1,5 +1,12 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import kotlin.time.Duration.Companion.seconds
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import java.time.Instant
+import androidx.compose.runtime.mutableLongStateOf
+import com.github.jvsena42.mandacaru.data.offgrid.feeRateText
+import com.github.jvsena42.mandacaru.data.offgrid.exitRateOffer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.foundation.Image
@@ -562,6 +569,7 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
             .fillMaxWidth()
             .testTag("input_send_fee_rate"),
     )
+    ExitRateLine(uiState, onAction)
     SendError(uiState.error)
     Button(
         onClick = { onAction(SendAction.OnBuild) },
@@ -802,6 +810,52 @@ private fun PayeeScanSheet(onScanned: (String) -> Unit, onDismiss: () -> Unit) {
 }
 
 private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
+
+/**
+ * The exit's half hour rate with a use it button, and a warning when the typed rate is below the
+ * exit's minimum. Read again every half minute, so it hides once the rates are too old.
+ */
+@Composable
+private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
+    val heard = uiState.exitRates ?: return
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(heard) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(EXIT_RATE_TICK)
+        }
+    }
+    val offer = exitRateOffer(heard, nowMs) ?: return
+    offer.halfHourTenths?.let { tenths ->
+        val at = EXIT_RATE_TIME.format(Instant.ofEpochMilli(offer.fetchedAtMs).atZone(ZoneId.systemDefault()))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                stringResource(R.string.send_exit_rate, feeRateText(tenths), at),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("send_exit_rate"),
+            )
+            TextButton(
+                onClick = { onAction(SendAction.OnFeeRateChanged(feeRateText(tenths))) },
+                modifier = Modifier.testTag("send_exit_rate_use"),
+            ) { Text(stringResource(R.string.send_exit_rate_use)) }
+        }
+    }
+    val typed = feeRateTenths(uiState.feeRate)
+    val minimum = offer.minimumTenths
+    if (typed != null && minimum != null && typed < minimum) {
+        Text(
+            stringResource(R.string.send_exit_rate_below_minimum, feeRateText(minimum)),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("send_exit_rate_below_minimum"),
+        )
+    }
+}
+
+private val EXIT_RATE_TICK = 30.seconds
+private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
  * About what a send of one coin with change back costs at the rate typed, for the wallet's

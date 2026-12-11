@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
 
 /** What a radio send is doing, in plain words, for the confirm sheet and the radio log. */
@@ -17,6 +18,7 @@ fun radioStepText(step: Step): String = when (step) {
     Step.WaitingForExit -> "Waiting for the exit's answer"
     Step.AskingAgain -> "No answer yet, asking the exit again"
     Step.IgnoredUnencrypted -> "Ignored a message under the exit's radio id: it was not encrypted to this radio"
+    is Step.ExitAnswered -> "The exit answered"
 }
 
 /**
@@ -30,6 +32,7 @@ fun radioStepFraction(step: Step, now: Float?): Float? = when (step) {
     is Step.PartFailed -> step.index.toFloat() / step.count
     Step.WaitingForExit, Step.AskingAgain -> null
     Step.IgnoredUnencrypted -> now
+    is Step.ExitAnswered -> null
 }
 
 /** How a radio send ended. "Sent" is only ever worded as what the exit says. */
@@ -45,6 +48,10 @@ fun radioReportText(report: Report): String = when (report) {
 }
 
 private fun refusedText(report: Report.ExitRefused): String {
+    // The exit's bitcoin server stopped it before its node got it: one of two fixed phrases.
+    if (report.error == RelayError.REJECTED_BY_NODE && report.detail in STOP_PHRASES) {
+        return "The exit stopped it: ${report.detail}. Nothing was broadcast."
+    }
     val why = when (report.error) {
         // Not a refusal: the exit asked its node and does not know what the node did.
         RelayError.OUTCOME_UNKNOWN ->
@@ -92,5 +99,6 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
     return "$what $outcome"
 }
 
+private val STOP_PHRASES = setOf(ServerCheck.ABSURD_FEE, ServerCheck.BAD_SCRIPT)
 private const val SAFE_AGAIN = "Sending the same transaction again is safe."
 private const val KEY_ADVICE = "Leave both radios switched on near each other for a minute, then try again."

@@ -11,6 +11,9 @@ import java.nio.ByteBuffer
  * - Transaction part: part index, part count, network code, then the piece of the transaction.
  * - Ask: the network code.
  * - Status ask: nothing more. Status: the network code of the exit's running node, 0 for none.
+ * - Fee rates: the network code, then the fast, half hour, hour and minimum rates in tenths of
+ *   a sat/vB (four bytes each), then their age in seconds (two bytes). Builds before this one
+ *   drop the type unread.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  *
@@ -40,6 +43,11 @@ object OffgridCodec {
     private const val TYPE_STATUS_ASK = 4
     private const val TYPE_STATUS = 5
     private const val STATUS_BYTES = 8
+    private const val TYPE_FEE_RATES = 6
+    private const val FEE_RATES_BYTES = 26
+    private const val FEE_RATES_FIRST_RATE_OFFSET = 8
+    private const val FEE_RATES_AGE_OFFSET = 24
+    private const val FEE_RATE_COUNT = 4
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -67,6 +75,7 @@ object OffgridCodec {
             require(message.network in 0..BYTE_MASK) { "Invalid network" }
             header(TYPE_STATUS, 0, message.attempt, STATUS_BYTES).put(message.network.toByte()).array()
         }
+        is OffgridMessage.FeeRates -> encodeFeeRates(message)
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
@@ -89,6 +98,7 @@ object OffgridCodec {
             } else {
                 null
             }
+            TYPE_FEE_RATES -> decodeFeeRates(sessionId, attempt, bytes)
             else -> null
         }
     }
@@ -105,6 +115,32 @@ object OffgridCodec {
             .put(part.network.toByte())
             .put(part.data)
             .array()
+    }
+
+    private fun encodeFeeRates(rates: OffgridMessage.FeeRates): ByteArray {
+        require(rates.network in 0..BYTE_MASK) { "Invalid network" }
+        val all = listOf(rates.fastTenths, rates.halfHourTenths, rates.hourTenths, rates.minimumTenths)
+        require(all.all { it in 1..OffgridMessage.FeeRates.MAX_RATE_TENTHS }) { "Invalid fee rate" }
+        require(rates.ageSeconds in 0..OffgridMessage.FeeRates.MAX_AGE_SECONDS) { "Invalid age" }
+        val buffer = header(TYPE_FEE_RATES, 0, rates.attempt, FEE_RATES_BYTES).put(rates.network.toByte())
+        all.forEach { buffer.putInt(it) }
+        return buffer.putShort(rates.ageSeconds.toShort()).array()
+    }
+
+    private fun decodeFeeRates(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.FeeRates? {
+        if (bytes.size != FEE_RATES_BYTES || sessionId != 0) return null
+        val buffer = ByteBuffer.wrap(bytes)
+        val rates = List(FEE_RATE_COUNT) { buffer.getInt(FEE_RATES_FIRST_RATE_OFFSET + it * Int.SIZE_BYTES) }
+        if (rates.any { it !in 1..OffgridMessage.FeeRates.MAX_RATE_TENTHS }) return null
+        return OffgridMessage.FeeRates(
+            attempt = attempt,
+            network = bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK,
+            fastTenths = rates[0],
+            halfHourTenths = rates[1],
+            hourTenths = rates[2],
+            minimumTenths = rates[3],
+            ageSeconds = buffer.getShort(FEE_RATES_AGE_OFFSET).toInt() and SHORT_MASK,
+        )
     }
 
     private fun encodeAsk(ask: OffgridMessage.Ask): ByteArray {

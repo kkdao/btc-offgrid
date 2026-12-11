@@ -33,8 +33,9 @@ class ExitRunner(
             val answer = relay.answer(message.from, message.bytes) ?: return@collect
             val reply = answer.bytes
             log.add("Exit: answer for $from: ${describe(reply)}")
+            answer.extra?.let { log.add("Exit: answer for $from: ${describe(it)}") }
             // Only the first answer: a sender asking again gets the same answer, not a new send.
-            if (answer.isFirst) sentTxid(reply)?.let { sends.add(it, message.from) }
+            if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
             // A first answer is never dropped: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
             val hasPlace = answer.isFirst || extraAnswers.tryAcquire()
@@ -44,19 +45,26 @@ class ExitRunner(
             }
             launch {
                 try {
-                    when (val result = link.send(message.from, reply)) {
-                        SendResult.Delivered -> log.add("Exit: answer reached $from")
-                        is SendResult.Failed ->
-                            if (result.mayHaveLeft) {
-                                log.add("Exit: answer to $from was not confirmed (${result.reason})")
-                            } else {
-                                log.add("Exit: answer did not reach $from (${result.reason})")
-                            }
-                    }
+                    // The fee rates go side by side with their status, in the same place.
+                    val extra = answer.extra?.let { launch { sendAndLog(message.from, it, from) } }
+                    sendAndLog(message.from, reply, from)
+                    extra?.join()
                 } finally {
                     if (!answer.isFirst) extraAnswers.release()
                 }
             }
+        }
+    }
+
+    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) {
+        when (val result = link.send(to, bytes)) {
+            SendResult.Delivered -> log.add("Exit: answer reached $from")
+            is SendResult.Failed ->
+                if (result.mayHaveLeft) {
+                    log.add("Exit: answer to $from was not confirmed (${result.reason})")
+                } else {
+                    log.add("Exit: answer did not reach $from (${result.reason})")
+                }
         }
     }
 
@@ -72,6 +80,7 @@ class ExitRunner(
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Status -> "node network ${OffgridNetwork.fromCode(decoded.network) ?: "none"}"
+        is OffgridMessage.FeeRates -> "fee rates, half hour ${decoded.halfHourTenths / TENTHS}.${decoded.halfHourTenths % TENTHS} sat/vB"
         is OffgridMessage.Failed ->
             when (decoded.error) {
                 RelayError.OUTCOME_UNKNOWN -> "could not confirm whether the node took the transaction"
@@ -81,11 +90,8 @@ class ExitRunner(
         else -> "unreadable"
     }
 
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun sentTxid(reply: ByteArray): String? =
-        (OffgridCodec.decode(reply) as? OffgridMessage.Sent)?.txid?.toHexString()
-
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4
+        private const val TENTHS = 10
     }
 }

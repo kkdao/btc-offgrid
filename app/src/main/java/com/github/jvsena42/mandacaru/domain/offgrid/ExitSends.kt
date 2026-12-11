@@ -14,8 +14,12 @@ import kotlinx.coroutines.flow.update
  */
 class ExitSends(private val nowMs: () -> Long = System::currentTimeMillis) {
 
-    /** [txid] in the usual hex form, [from] the radio that sent it, [atMs] when the node took it. */
-    data class Sent(val txid: String, val from: Long, val atMs: Long)
+    /**
+     * [txid] in the usual hex form, [from] the radio that sent it, [atMs] when the node took it
+     * or the exit stopped it. [stopped] when the server's test stopped it and nothing was
+     * broadcast. [note] is a fixed phrase about the server's test, "" when it allowed it.
+     */
+    data class Sent(val txid: String, val from: Long, val atMs: Long, val stopped: Boolean = false, val note: String = "")
 
     private val _list = MutableStateFlow<List<Sent>>(emptyList())
     val list: StateFlow<List<Sent>> = _list.asStateFlow()
@@ -28,11 +32,14 @@ class ExitSends(private val nowMs: () -> Long = System::currentTimeMillis) {
      */
     val new: SharedFlow<Sent> = _new.asSharedFlow()
 
-    /** Waits for room rather than drop a send its notification has not shown yet. */
-    suspend fun add(txid: String, from: Long) {
-        val sent = Sent(txid, from, nowMs())
+    /**
+     * Waits for room rather than drop a send its notification has not shown yet. A stopped one
+     * goes in the list only: nothing was sent, so nothing is notified.
+     */
+    suspend fun add(txid: String, from: Long, stopped: Boolean = false, note: String = "") {
+        val sent = Sent(txid, from, nowMs(), stopped, note)
         _list.update { (listOf(sent) + it).take(MAX_SENDS) }
-        _new.emit(sent)
+        if (!stopped) _new.emit(sent)
     }
 
     companion object {

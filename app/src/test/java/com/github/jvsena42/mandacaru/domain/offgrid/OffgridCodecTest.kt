@@ -34,6 +34,70 @@ class OffgridCodecTest {
     }
 
     @Test
+    fun `fee rates go and come back whole`() {
+        val sent = OffgridMessage.FeeRates(
+            attempt = 513,
+            network = OffgridNetwork.SIGNET.code,
+            fastTenths = 25,
+            halfHourTenths = 9,
+            hourTenths = 3,
+            minimumTenths = 1,
+            ageSeconds = 1799,
+        )
+
+        val back = OffgridCodec.decode(OffgridCodec.encode(sent)) as OffgridMessage.FeeRates
+
+        assertEquals(513, back.attempt)
+        assertEquals(OffgridNetwork.SIGNET.code, back.network)
+        assertEquals(listOf(25, 9, 3, 1), listOf(back.fastTenths, back.halfHourTenths, back.hourTenths, back.minimumTenths))
+        assertEquals(1799, back.ageSeconds)
+    }
+
+    @Test
+    fun `fee rates are a new type 6 of version 2, so builds that know only types 1 to 5 drop them`() {
+        val bytes = OffgridCodec.encode(OffgridMessage.FeeRates(1, 2, 100_000, 9, 3, 1, 0))
+
+        // beta.1 (v0.1.0-beta.1) and beta.2 (2de40b7) decode types 1 to 5 only and give null
+        // for any other type of version 2.
+        assertEquals(0x26, bytes[0].toInt() and 0xFF)
+        assertEquals(26, bytes.size)
+    }
+
+    @Test
+    fun `fee rates of the wrong size, naming a transaction, or out of range are dropped`() {
+        val good = OffgridCodec.encode(OffgridMessage.FeeRates(1, 2, 25, 9, 3, 1, 0))
+        val withSession = good.copyOf().also { it[4] = 1 }
+        val zeroRate = good.copyOf().also { for (i in 8..11) it[i] = 0 }
+        val hugeRate = good.copyOf().also { it[8] = 0x7F }
+
+        assertNull(OffgridCodec.decode(good + 0))
+        assertNull(OffgridCodec.decode(good.copyOf(good.size - 1)))
+        assertNull(OffgridCodec.decode(withSession))
+        assertNull(OffgridCodec.decode(zeroRate))
+        assertNull(OffgridCodec.decode(hugeRate))
+    }
+
+    @Test
+    fun `encoding refuses fee rates that could not be decoded again`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OffgridCodec.encode(OffgridMessage.FeeRates(1, 2, 100_001, 9, 3, 1, 0))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OffgridCodec.encode(OffgridMessage.FeeRates(1, 2, 25, 9, 3, 0, 0))
+        }
+    }
+
+    @Test
+    fun `existing messages are byte for byte what beta 2 sends`() {
+        @OptIn(ExperimentalStdlibApi::class)
+        fun hex(message: OffgridMessage) = OffgridCodec.encode(message).toHexString()
+
+        assertEquals("24000000000201", hex(OffgridMessage.StatusAsk(513)))
+        assertEquals("2500000000020102", hex(OffgridMessage.Status(513, 2)))
+        assertEquals("231a2b3c4d020102", hex(OffgridMessage.Ask(sessionId, 513, 2)))
+    }
+
+    @Test
     fun `a transaction part is laid out as version and type, session id, attempt, index, count, network, data`() {
         val bytes = OffgridCodec.encode(
             OffgridMessage.TxPart(

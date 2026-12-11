@@ -9,6 +9,7 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
 
 /**
@@ -27,6 +28,10 @@ class ExitRelay(
     private val rpc: FlorestaRpc,
     /** The exit's running node, or null while none runs. */
     private val runningNode: () -> RunningNode?,
+    /** The bitcoin server that tests a transaction first, or null for none. */
+    private val web: ExitWeb? = null,
+    /** The last fee rates the exit fetched, or null for none. */
+    private val feeRates: () -> FetchedFeeRates? = { null },
     private val nowMs: () -> Long,
 ) {
     /**
@@ -53,6 +58,11 @@ class ExitRelay(
         val takenMs: Long,
     )
 
+    /** How long one server test took, so all tests together stay inside [MAX_TEST_MS_PER_WINDOW]. */
+    private class TestTime(val atMs: Long, val tookMs: Long)
+
+    private val testTimes = ArrayDeque<TestTime>()
+
     private val reassembler = TxReassembler(nowMs)
 
     /** Keyed by the sender's radio id, oldest first. */
@@ -69,9 +79,22 @@ class ExitRelay(
 
     /**
      * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
-     * every other answer ("too many requests", a repeat) only costs airtime.
+     * every other answer ("too many requests", a repeat) only costs airtime. [extra] is sent
+     * next to [bytes] in the same place: the fee rates after a status. [record] is what goes in
+     * the exit's sent list, for a first answer that was sent or stopped.
      */
-    class Answer(val bytes: ByteArray, val isFirst: Boolean)
+    class Answer(
+        val bytes: ByteArray,
+        val isFirst: Boolean,
+        val extra: ByteArray? = null,
+        val record: Record? = null,
+    )
+
+    /**
+     * A transaction this exit sent or stopped. [txid] in the usual hex form, [note] a fixed
+     * phrase from [ServerCheck], "" when the server allowed it.
+     */
+    class Record(val txid: String, val stopped: Boolean, val note: String)
 
     /**
      * @param sender the radio id the message came from.
@@ -100,8 +123,9 @@ class ExitRelay(
         // standing for this press.
         val entry = Kept(sender, complete.sessionId, complete.attempt, complete.network, outcomeUnknown(complete.sessionId), takenMs)
         kept.addLast(entry)
-        entry.answer = broadcast(complete)
-        return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true)
+        val outcome = broadcast(complete)
+        entry.answer = outcome.message
+        return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true, record = outcome.record)
     }
 
     /**
@@ -122,8 +146,40 @@ class ExitRelay(
      * now would meet. It hands nothing to the node, so it counts with the repeated answers.
      */
     private fun statusAnswer(sender: Long, attempt: Int): Answer? {
-        val network = runningNode()?.let { OffgridNetwork.fromName(it.network)?.code } ?: OffgridMessage.Status.NO_NODE
-        return repeatedAnswer(stateFor(sender), OffgridMessage.Status(attempt, network))?.let { Answer(it, false) }
+        val nodeNetwork = runningNode()?.let { OffgridNetwork.fromName(it.network) }
+        val status = OffgridMessage.Status(attempt, nodeNetwork?.code ?: OffgridMessage.Status.NO_NODE)
+        val state = stateFor(sender)
+        val now = nowMs()
+        pruneRepeats(state, now)
+        pruneExtraAnswers(now)
+        val sharedRoom = MAX_EXTRA_ANSWERS_PER_WINDOW - extraAnswersMs.size
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || sharedRoom < 1) return null
+        // The rates ride with the status: one of the sender's repeats, two of the shared ones,
+        // so what a stranger can make the exit send stays as it was. With one shared left, the
+        // status goes alone.
+        val rates = nodeNetwork?.let { freshRates(it, attempt, now) }?.takeIf { sharedRoom >= 2 }
+        state.repeatsMs.addLast(now)
+        extraAnswersMs.addLast(now)
+        if (rates != null) extraAnswersMs.addLast(now)
+        return Answer(OffgridCodec.encode(status), false, extra = rates?.let { OffgridCodec.encode(it) })
+    }
+
+    /** The rates fetched for [network] in the last [MAX_RATES_AGE_MS], as a message, or null. */
+    private fun freshRates(network: OffgridNetwork, attempt: Int, now: Long): OffgridMessage.FeeRates? {
+        val rates = feeRates()?.takeIf { it.network == network } ?: return null
+        val ageMs = now - rates.fetchedAtMs
+        if (ageMs !in 0 until MAX_RATES_AGE_MS) return null
+        val all = listOf(rates.fastTenths, rates.halfHourTenths, rates.hourTenths, rates.minimumTenths)
+        if (all.any { it !in 1..OffgridMessage.FeeRates.MAX_RATE_TENTHS }) return null
+        return OffgridMessage.FeeRates(
+            attempt = attempt,
+            network = network.code,
+            fastTenths = rates.fastTenths,
+            halfHourTenths = rates.halfHourTenths,
+            hourTenths = rates.hourTenths,
+            minimumTenths = rates.minimumTenths,
+            ageSeconds = (ageMs / MS_PER_SECOND).toInt(),
+        )
     }
 
     private fun repeated(kept: Kept, attempt: Int): Answer? =
@@ -142,10 +198,18 @@ class ExitRelay(
      */
     private fun repeatedAnswer(state: SenderState, answer: OffgridMessage): ByteArray? {
         val now = nowMs()
-        while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
+        pruneRepeats(state, now)
         if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
         state.repeatsMs.addLast(now)
         return OffgridCodec.encode(answer)
+    }
+
+    private fun pruneRepeats(state: SenderState, now: Long) {
+        while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
+    }
+
+    private fun pruneExtraAnswers(now: Long) {
+        while (extraAnswersMs.isNotEmpty() && now - extraAnswersMs.first() >= WINDOW_MS) extraAnswersMs.removeFirst()
     }
 
     private fun stateFor(sender: Long): SenderState =
@@ -174,7 +238,7 @@ class ExitRelay(
      */
     private fun withinExtraAnswers(): Boolean {
         val now = nowMs()
-        while (extraAnswersMs.isNotEmpty() && now - extraAnswersMs.first() >= WINDOW_MS) extraAnswersMs.removeFirst()
+        pruneExtraAnswers(now)
         if (extraAnswersMs.size >= MAX_EXTRA_ANSWERS_PER_WINDOW) return false
         extraAnswersMs.addLast(now)
         return true
@@ -193,37 +257,69 @@ class ExitRelay(
      * Refused when no node runs or it runs another network than the sender meant: a node with
      * no UTXO set would return a txid for it all the same. Otherwise handed to that same node.
      */
-    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): OffgridMessage {
-        val node = runningNode() ?: return OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, "")
-        if (complete.network != OffgridNetwork.fromName(node.network)?.code) {
-            return OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, node.network.lowercase())
+    private class Outcome(val message: OffgridMessage, val record: Record? = null)
+
+    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): Outcome {
+        val node = runningNode() ?: return Outcome(OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, ""))
+        val network = OffgridNetwork.fromName(node.network)
+        if (network == null || complete.network != network.code) {
+            return Outcome(OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, node.network.lowercase()))
         }
-        return handOn(complete, node)
+        return handOn(complete, node, network)
     }
 
     @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun handOn(complete: TxReassembler.Outcome.Complete, node: RunningNode): OffgridMessage {
+    private suspend fun handOn(complete: TxReassembler.Outcome.Complete, node: RunningNode, network: OffgridNetwork): Outcome {
         val sessionId = complete.sessionId
         val rawHex = complete.rawTx.toHexString()
         if (isPsbt(complete.rawTx)) {
-            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Send the final transaction.")
+            return Outcome(OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Send the final transaction."))
         }
         val decoded = decoder.decode(complete.rawTx, ScanTransport.SINGLE).getOrElse {
             if (it is UnsignedTransactionException) {
-                return OffgridMessage.Failed(sessionId, RelayError.NOT_FULLY_SIGNED, "Sign it on your signing device first.")
+                return Outcome(OffgridMessage.Failed(sessionId, RelayError.NOT_FULLY_SIGNED, "Sign it on your signing device first."))
             }
-            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, it.message.orEmpty())
+            return Outcome(OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, it.message.orEmpty()))
         }
         if (!decoded.rawHex.equals(rawHex, ignoreCase = true)) {
-            return OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Not in standard form.")
+            return Outcome(OffgridMessage.Failed(sessionId, RelayError.NOT_A_TRANSACTION, "Not in standard form."))
         }
         val txid = txidBytes(decoded.txid)
-            ?: return OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid.")
+            ?: return Outcome(OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid."))
+        val verdict = ServerCheck.verdict(serverTest(network, rawHex))
+        if (verdict is CheckVerdict.Stop) {
+            return Outcome(
+                OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, verdict.phrase),
+                Record(decoded.txid.lowercase(), stopped = true, note = verdict.phrase),
+            )
+        }
+        val note = (verdict as CheckVerdict.GoOn).note
+        return Outcome(nodeAnswer(node, rawHex, sessionId, decoded.txid, txid)).let { outcome ->
+            if (outcome.message is OffgridMessage.Sent) Outcome(outcome.message, Record(decoded.txid.lowercase(), false, note)) else outcome
+        }
+    }
+
+    /**
+     * The server's test, or null: none set, no answer within [TEST_TIMEOUT_MS], or the tests of
+     * the last window already took [MAX_TEST_MS_PER_WINDOW], so a slow server cannot hold up the
+     * exit's one message at a time.
+     */
+    private suspend fun serverTest(network: OffgridNetwork, rawHex: String): TestAnswer? {
+        val server = web ?: return null
+        val start = nowMs()
+        while (testTimes.isNotEmpty() && start - testTimes.first().atMs >= WINDOW_MS) testTimes.removeFirst()
+        if (testTimes.sumOf { it.tookMs } >= MAX_TEST_MS_PER_WINDOW) return null
+        val answer = runSuspendCatching { withTimeoutOrNull(TEST_TIMEOUT_MS) { server.test(network, rawHex) } }.getOrNull()
+        testTimes.addLast(TestTime(start, (nowMs() - start).coerceAtLeast(0)))
+        return answer
+    }
+
+    private suspend fun nodeAnswer(node: RunningNode, rawHex: String, sessionId: Int, txidHex: String, txid: ByteArray): OffgridMessage {
         val response = runSuspendCatching { rpc.sendRawTransactionTo(node, rawHex).firstOrNull() }.getOrElse { Result.failure(it) }
             ?: return outcomeUnknown(sessionId)
         return response.fold(
             onSuccess = {
-                if (it.result.equals(decoded.txid, ignoreCase = true)) OffgridMessage.Sent(sessionId, txid) else outcomeUnknown(sessionId)
+                if (it.result.equals(txidHex, ignoreCase = true)) OffgridMessage.Sent(sessionId, txid) else outcomeUnknown(sessionId)
             },
             onFailure = {
                 when (it) {
@@ -270,6 +366,17 @@ class ExitRelay(
 
         /** "Too many requests" and repeated answers together, for all senders, per window. */
         const val MAX_EXTRA_ANSWERS_PER_WINDOW = 10
+
+        /** Fee rates older than this are never sent: an exit that lost its internet hands out none. */
+        const val MAX_RATES_AGE_MS = 30 * 60 * 1000L
+
+        /** One server test waits at most this long. */
+        const val TEST_TIMEOUT_MS = 15 * 1000L
+
+        /** All server tests of a window together; past it, transactions go on unchecked at once. */
+        const val MAX_TEST_MS_PER_WINDOW = 45 * 1000L
+
+        private const val MS_PER_SECOND = 1000L
 
         private val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
     }

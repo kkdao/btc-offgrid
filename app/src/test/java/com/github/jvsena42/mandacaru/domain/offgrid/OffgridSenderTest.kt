@@ -55,6 +55,73 @@ class OffgridSenderTest {
         assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), status.await())
     }
 
+    private fun feeRates(attempt: Int = ATTEMPT, network: OffgridNetwork = OffgridNetwork.BITCOIN) =
+        OffgridMessage.FeeRates(attempt, network.code, 25, 9, 3, 1, 60)
+
+    private fun status(attempt: Int = ATTEMPT) = OffgridCodec.encode(OffgridMessage.Status(attempt, OffgridNetwork.BITCOIN.code))
+
+    @Test
+    fun `fee rates that come before the status are kept`() = runTest {
+        val asked = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        link.receive(exit, status())
+
+        val answer = asked.await() as OffgridSender.ExitStatus.Answered
+
+        assertEquals(9, answer.feeRates!!.halfHourTenths)
+    }
+
+    @Test
+    fun `fee rates within 5 seconds after the status are kept, later ones are not`() = runTest {
+        val soon = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, status())
+        advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS - 1)
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        assertEquals(9, (soon.await() as OffgridSender.ExitStatus.Answered).feeRates!!.halfHourTenths)
+
+        val late = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, status())
+        advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS + 1)
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        assertEquals(null, (late.await() as OffgridSender.ExitStatus.Answered).feeRates)
+    }
+
+    @Test
+    fun `fee rates count only from the exit, encrypted, for this ask and this phone's network`() = runTest {
+        val asked = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(stranger, OffgridCodec.encode(feeRates()))
+        link.receive(exit, OffgridCodec.encode(feeRates()), encrypted = false)
+        link.receive(exit, OffgridCodec.encode(feeRates(attempt = ATTEMPT + 1)))
+        link.receive(exit, OffgridCodec.encode(feeRates(network = OffgridNetwork.SIGNET)))
+        link.receive(exit, status())
+        advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS + 1)
+
+        assertEquals(null, (asked.await() as OffgridSender.ExitStatus.Answered).feeRates)
+    }
+
+    @Test
+    fun `the exit's answer is reported as a step before send returns`() = runTest {
+        val steps = mutableListOf<Step>()
+        val sending = startSend(steps)
+
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, sending.await())
+        assertEquals(Step.ExitAnswered(Report.ExitSaysSent), steps.last())
+    }
+
+    @Test
+    fun `a sent answer with another txid is never reported as sent, not even as a step`() = runTest {
+        val steps = mutableListOf<Step>()
+        val sending = startSend(steps)
+
+        link.receive(exit, sent(id = ByteArray(OffgridCodec.TXID_BYTES) { 9 }))
+
+        assertEquals(Report.WrongAnswer, sending.await())
+        assertTrue(steps.none { it == Step.ExitAnswered(Report.ExitSaysSent) })
+        assertEquals(Step.ExitAnswered(Report.WrongAnswer), steps.last())
+    }
+
     @Test
     fun `an exit with no node, no answer, and an ask that never left are told apart`() = runTest {
         val none = async { sender.askStatus(exit) }.also { runCurrent() }

@@ -80,7 +80,8 @@ class ExitRunnerTest {
         sender.send(exitId, rawTx, txid)
         sender.send(exitId, rawTx, txid)
 
-        assertEquals(listOf(ExitSends.Sent(TXID, senderId, 0L)), sends.list.value)
+        // This exit uses no bitcoin server, so the send is listed as not checked.
+        assertEquals(listOf(ExitSends.Sent(TXID, senderId, 0L, note = ServerCheck.NOT_CHECKED)), sends.list.value)
     }
 
     @Test

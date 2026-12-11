@@ -1,5 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.Flow
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -76,6 +79,8 @@ class SendViewModel(
     private val waitingForWifi: StateFlow<Boolean> = MutableStateFlow(false),
     /** The wallets kept on this phone, the one in use first. */
     private val wallets: SavedWallets = SavedWallets(preferences),
+    /** The fee rates the picked exit last sent for this phone's network, or null. */
+    private val exitRates: Flow<ExitFeeRates.Heard?> = flowOf(null),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -91,6 +96,7 @@ class SendViewModel(
         viewModelScope.launch {
             descriptors.map { it.isKnown to it.descriptors }.distinctUntilChanged().collect { load() }
         }
+        viewModelScope.launch { exitRates.collect { heard -> _uiState.update { it.copy(exitRates = heard) } } }
         viewModelScope.launch {
             // A wallet loaded or removed in Settings shows here at once, Sender only included.
             wallets.version.drop(1).collect { load() }
@@ -668,6 +674,8 @@ data class SendUiState(
     val amount: String = "",
     val isSendAll: Boolean = false,
     val feeRate: String = "",
+    /** The fee rates the picked exit last sent, offered beside the fee rate field; null for none. */
+    val exitRates: ExitFeeRates.Heard? = null,
     val isBuilding: Boolean = false,
     val error: String = "",
     /** Why the last speed up of [bumpTxid] built nothing; shown by its button. */

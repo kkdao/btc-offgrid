@@ -64,6 +64,30 @@ sealed interface OffgridMessage {
         }
     }
 
+    /**
+     * Sent by the exit next to a [Status], when it has fee rates fetched in the last half hour:
+     * the rates a bitcoin server gave for the exit's [network], in tenths of a sat/vB, and how
+     * many seconds old they were when sent. Untrusted: the exit or its server can lie, so the
+     * sender only ever offers them and caps what it offers.
+     */
+    class FeeRates(
+        override val attempt: Int,
+        val network: Int,
+        val fastTenths: Int,
+        val halfHourTenths: Int,
+        val hourTenths: Int,
+        val minimumTenths: Int,
+        val ageSeconds: Int,
+    ) : OffgridMessage {
+        override val sessionId: Int get() = 0
+
+        companion object {
+            /** 10,000 sat/vB: Bitcoin Core's own default cap on a fee rate. */
+            const val MAX_RATE_TENTHS = 100_000
+            const val MAX_AGE_SECONDS = 0xFFFF
+        }
+    }
+
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 

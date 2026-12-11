@@ -24,6 +24,7 @@ import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
+import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
@@ -40,6 +41,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.PeerInfoResult
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
@@ -50,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -70,6 +73,7 @@ class FlorestaService : Service() {
     private val exitRunner: ExitRunner by inject()
     private val radioLog: RadioLog by inject()
     private val exitSends: ExitSends by inject()
+    private val mempoolCheck: MempoolCheck by inject()
     private val isStopping = AtomicBoolean(false)
     private val exitProcessOnDestroy = AtomicBoolean(false)
     private var notificationPollingJob: Job? = null
@@ -83,6 +87,8 @@ class FlorestaService : Service() {
 
     companion object {
         private const val TAG = "FlorestaService"
+        private const val FEE_RATES_REFRESH_MS = 5 * 60 * 1000L
+        private const val FEE_RATES_RETRY_MS = 30 * 1000L
         private const val FLORESTA_NOTIFICATION_ID = 1000
         private const val CHANNEL_ID = "floresta_service_channel"
         private const val CHANNEL_NAME = "btc-offgrid service"
@@ -148,11 +154,31 @@ class FlorestaService : Service() {
                 // The Bluetooth permission is usually granted after the service started.
                 startInForeground(createNotification())
                 try {
-                    exitRunner.run()
+                    coroutineScope {
+                        val fees = launch { refreshFeeRates() }
+                        try {
+                            exitRunner.run()
+                        } finally {
+                            fees.cancel()
+                        }
+                    }
                 } finally {
                     radioLog.add("Exit: off")
                 }
             }
+        }
+    }
+
+    /**
+     * Keeps the exit's fee rates fresh for the network its node runs, while it is an exit. Until
+     * it has some (the node still starting, the server or Tor not reachable yet) it tries again
+     * soon, so a sender checking the exit right after it starts gets rates.
+     */
+    private suspend fun refreshFeeRates() {
+        while (true) {
+            val network = florestaDaemon.runningNode()?.let { OffgridNetwork.fromName(it.network) }
+            mempoolCheck.refreshRates(network)
+            delay(if (mempoolCheck.lastRates == null) FEE_RATES_RETRY_MS else FEE_RATES_REFRESH_MS)
         }
     }
 

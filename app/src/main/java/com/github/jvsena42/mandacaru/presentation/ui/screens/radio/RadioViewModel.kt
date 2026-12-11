@@ -6,6 +6,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
+import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
@@ -29,6 +31,8 @@ class RadioViewModel(
     private val settings: OffgridSettings,
     private val log: RadioLog,
     private val sends: ExitSends = ExitSends(),
+    private val server: MempoolCheck? = null,
+    private val exitRates: ExitFeeRates? = null,
     private val scanMs: Long = SCAN_MS,
     private val newPairingCode: () -> Int = { randomPairingCode() },
 ) : ViewModel() {
@@ -65,8 +69,14 @@ class RadioViewModel(
         RadioUiState(radioState = state, ownRadio = own, nodes = nodes)
     }
 
-    private val chosen = combine(settings.exitMode, settings.senderOnly, settings.exitId) { isExit, isSenderOnly, exitId ->
-        RadioUiState(isExit = isExit, isSenderOnly = isSenderOnly, exitId = exitId)
+    private val usesServer = server?.isOn ?: MutableStateFlow<Boolean?>(null)
+
+    private val chosen = combine(settings.exitMode, settings.senderOnly, settings.exitId, usesServer) { isExit, isSenderOnly, exitId, uses ->
+        RadioUiState(isExit = isExit, isSenderOnly = isSenderOnly, exitId = exitId, usesServer = uses)
+    }
+
+    init {
+        server?.let { viewModelScope.launch { runSuspendCatching { it.useServer() } } }
     }
 
     val uiState: StateFlow<RadioUiState> = combine(radio, chosen, log.lines, local, sends.list) { radio, chosen, lines, local, sent ->
@@ -75,6 +85,7 @@ class RadioViewModel(
             isExit = chosen.isExit,
             isSenderOnly = chosen.isSenderOnly,
             exitId = chosen.exitId,
+            usesServer = chosen.usesServer,
             logLines = lines,
             isScanning = local.isScanning,
             foundRadios = local.foundRadios,
@@ -107,7 +118,10 @@ class RadioViewModel(
         local.update { it.copy(isCheckingExit = true, exitCheck = null) }
         viewModelScope.launch {
             val mine = runSuspendCatching { settings.network() }.getOrNull()
-            val status = OffgridSender(link, mine ?: OffgridNetwork.BITCOIN).askStatus(exit)
+            val asked = mine ?: OffgridNetwork.BITCOIN
+            val status = OffgridSender(link, asked).askStatus(exit)
+            val rates = (status as? OffgridSender.ExitStatus.Answered)?.feeRates
+            if (rates != null) exitRates?.put(exit, asked, rates)
             val check = exitCheckOf(exit, status, mine)
             log.add("Sender: exit check, ${check.text}")
             local.update { it.copy(isCheckingExit = false, exitCheck = check) }
@@ -140,6 +154,7 @@ class RadioViewModel(
                 settings.setSenderOnly(action.isSenderOnly)
                 local.update { it.copy(needsRestart = true) }
             }
+            is RadioAction.OnToggleServer -> setUseServer(action.isOn)
             is RadioAction.OnPickExit -> {
                 settings.setExitId(action.radioId)
                 log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
@@ -148,6 +163,14 @@ class RadioViewModel(
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
             is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+        }
+    }
+
+    private fun setUseServer(on: Boolean) {
+        val server = server ?: return
+        viewModelScope.launch {
+            runSuspendCatching { server.setUseServer(on) }
+            log.add(if (on) "Exit: bitcoin server on" else "Exit: bitcoin server off, sends go out unchecked")
         }
     }
 
@@ -306,7 +329,10 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
             status.network != mine ->
                 "The exit's node runs on ${name(status.network)}, and this phone is set to ${name(mine)}. " +
                     "It will refuse your sends until both phones use the same network." to true
-            else -> "The exit's node runs on ${name(status.network)}, like this phone. It can broadcast your sends." to false
+            else -> {
+                val rates = status.feeRates?.let { "It sent fee rates, shown on the Wallet tab." } ?: "This exit sent no fee rates."
+                "The exit's node runs on ${name(status.network)}, like this phone. It can broadcast your sends. $rates" to false
+            }
         }
         OffgridSender.ExitStatus.NoAnswer ->
             "No answer from the exit. On the exit phone, open the app and turn on This phone is an exit. " +

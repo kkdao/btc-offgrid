@@ -1,7 +1,10 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -35,6 +38,13 @@ class OffgridSender(
 
         /** A message under the exit's radio id was dropped: it was not encrypted to this radio's key. */
         data object IgnoredUnencrypted : Step
+
+        /**
+         * The exit's answer passed every check and is what [send] is about to return: from this
+         * exit, encrypted to this radio, for this press, and for "sent" this phone's own txid.
+         * Reported before [send] returns, so a caller can stop offering to stop.
+         */
+        data class ExitAnswered(val report: Report) : Step
     }
 
     sealed interface Report {
@@ -105,7 +115,9 @@ class OffgridSender(
                 }
             }
             answer.cancel()
-            reply?.toReport(txid) ?: failure ?: Report.NoAnswer
+            val report = reply?.toReport(txid)
+            if (report != null) onStep(Step.ExitAnswered(report))
+            report ?: failure ?: Report.NoAnswer
         }
     }
 
@@ -117,8 +129,15 @@ class OffgridSender(
 
     /** What an exit said when asked which network its node runs. */
     sealed interface ExitStatus {
-        /** [network] is null when no node runs on the exit phone, or it runs one this link doesn't know. */
-        data class Answered(val network: OffgridNetwork?, val hasNode: Boolean) : ExitStatus
+        /**
+         * [network] is null when no node runs on the exit phone, or it runs one this link doesn't
+         * know. [feeRates] are the rates the exit sent with it for this phone's network, or null.
+         */
+        data class Answered(
+            val network: OffgridNetwork?,
+            val hasNode: Boolean,
+            val feeRates: OffgridMessage.FeeRates? = null,
+        ) : ExitStatus
 
         data class NotDelivered(val failure: SendResult.Failed) : ExitStatus
 
@@ -131,28 +150,43 @@ class OffgridSender(
      * this radio's key, comes from [exit] and names this ask. It says what the exit claims; an
      * exit can lie, and the send's own answer is still what tells whether a transaction went.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun askStatus(exit: Long): ExitStatus {
         val attempt = newAttempt()
         return coroutineScope {
-            val answer = async(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.mapNotNull { message -> statusIn(message, exit, attempt) }.first()
+            // The exit sends its fee rates beside the status, and the radio keeps no order, so
+            // both are listened for from before the ask leaves, and either may come first.
+            val status = CompletableDeferred<OffgridMessage.Status>()
+            val rates = CompletableDeferred<OffgridMessage.FeeRates>()
+            val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+                link.incoming.collect { message ->
+                    when (val heard = infoIn(message, exit, attempt)) {
+                        is OffgridMessage.Status -> status.complete(heard)
+                        is OffgridMessage.FeeRates -> if (heard.network == network.code) rates.complete(heard)
+                        else -> Unit
+                    }
+                }
             }
             val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
-            val status = if (sent is SendResult.Failed) {
+            val result = if (sent is SendResult.Failed) {
                 ExitStatus.NotDelivered(sent)
             } else {
-                withTimeoutOrNull(resultTimeoutMs) { answer.await() }
-                    ?.let { ExitStatus.Answered(OffgridNetwork.fromCode(it.network), it.network != OffgridMessage.Status.NO_NODE) }
-                    ?: ExitStatus.NoAnswer
+                withTimeoutOrNull(resultTimeoutMs) { status.await() }?.let {
+                    val feeRates = if (rates.isCompleted) rates.getCompleted() else withTimeoutOrNull(FEE_RATES_WAIT_MS) { rates.await() }
+                    ExitStatus.Answered(OffgridNetwork.fromCode(it.network), it.network != OffgridMessage.Status.NO_NODE, feeRates)
+                } ?: ExitStatus.NoAnswer
             }
-            answer.cancel()
-            status
+            listener.cancel()
+            result
         }
     }
 
-    private fun statusIn(message: RadioMessage, exit: Long, attempt: Int): OffgridMessage.Status? {
+    /** A status or fee rates from [exit], encrypted to this radio, for this ask; null for anything else. */
+    private fun infoIn(message: RadioMessage, exit: Long, attempt: Int): OffgridMessage? {
         if (message.from != exit || !message.encrypted) return null
-        return (OffgridCodec.decode(message.bytes) as? OffgridMessage.Status)?.takeIf { it.attempt == attempt }
+        val decoded = OffgridCodec.decode(message.bytes) ?: return null
+        val isInfo = decoded is OffgridMessage.Status || decoded is OffgridMessage.FeeRates
+        return decoded.takeIf { isInfo && it.attempt == attempt }
     }
 
     /**
@@ -231,6 +265,9 @@ class OffgridSender(
     companion object {
         const val MAX_TRIES_PER_PART = 3
         const val RESULT_TIMEOUT_MS = 120 * 1000L
+
+        /** How long fee rates are waited for once the status is in: they leave side by side. */
+        const val FEE_RATES_WAIT_MS = 5 * 1000L
 
         /** Trying again cannot help these. */
         private val NO_RETRY = setOf(

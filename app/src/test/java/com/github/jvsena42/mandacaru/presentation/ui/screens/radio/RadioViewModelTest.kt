@@ -1,7 +1,12 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
+import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
@@ -93,9 +98,50 @@ class RadioViewModelTest {
             )
         }
         dispatcher.scheduler.runCurrent()
+        // An exit that sends no fee rates is waited for a few seconds more after its status.
+        dispatcher.scheduler.advanceTimeBy(com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.FEE_RATES_WAIT_MS)
+        dispatcher.scheduler.runCurrent()
 
         assertFalse(state.isCheckingExit)
         assertTrue(state.exitCheckText, state.exitCheckText.contains("runs on bitcoin (mainnet)"))
+        assertTrue(state.exitCheckText, state.exitCheckText.contains("This exit sent no fee rates."))
+    }
+
+    @Test
+    fun `fee rates sent with the status are kept for the send form, with the exit that sent them`() {
+        val rates = ExitFeeRates { 1_000_000L }
+        val withRates = RadioViewModel(link, settings, log, exitRates = rates)
+        scope.launch { withRates.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        withRates.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        withRates.onAction(RadioAction.OnClickCheckExit)
+        dispatcher.scheduler.runCurrent()
+        val ask = OffgridCodec.decode(link.sent.last().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(ask.attempt, OffgridNetwork.BITCOIN.code, 30, 15, 3, 1, 10)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(ask.attempt, OffgridNetwork.BITCOIN.code)))
+        }
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(ExitFeeRates.Heard(EXIT, OffgridNetwork.BITCOIN, 30, 15, 1, 990_000L), rates.last.value)
+        assertTrue(withRates.uiState.value.exitCheckText.contains("It sent fee rates"))
+    }
+
+    @Test
+    fun `the server switch reads as on by default and is kept when turned off`() {
+        val server = MempoolCheck(prefs, { 0L }) { _, _ -> null }
+        val withServer = RadioViewModel(link, settings, log, server = server)
+        scope.launch { withServer.uiState.collect {} }
+        idle()
+        assertEquals(true, withServer.uiState.value.usesServer)
+
+        withServer.onAction(RadioAction.OnToggleServer(false))
+        idle()
+
+        assertEquals(false, withServer.uiState.value.usesServer)
+        assertEquals("off", prefs.strings[PreferenceKeys.OFFGRID_USE_SERVER])
     }
 
     @Test

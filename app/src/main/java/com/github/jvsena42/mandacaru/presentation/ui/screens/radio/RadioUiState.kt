@@ -36,6 +36,8 @@ data class RadioUiState(
     val exitCheckText: String = "",
     /** The check found something that stops a send, such as no node or another network. */
     val isExitCheckProblem: Boolean = false,
+    /** Whether the exit asks mempool.space to test each send first and for fee rates; null before it is read. */
+    val usesServer: Boolean? = null,
     /** What this exit's node took from other phones since the app started, newest first. */
     val exitSends: List<ExitSends.Sent> = emptyList(),
 )

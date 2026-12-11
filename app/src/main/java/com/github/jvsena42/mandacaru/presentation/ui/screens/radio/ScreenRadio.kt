@@ -437,7 +437,17 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
             switchTag = "toggle_sender_only",
             onChange = { onAction(RadioAction.OnToggleSenderOnly(it)) },
         )
-        if (uiState.isExit) KeepRunning()
+        if (uiState.isExit) {
+            HorizontalDivider(color = TerminalColors.Line)
+            TerminalSwitchRow(
+                title = stringResource(R.string.radio_server_switch),
+                hint = stringResource(R.string.radio_server_hint),
+                isChecked = uiState.usesServer == true,
+                switchTag = "toggle_server",
+                onChange = { onAction(RadioAction.OnToggleServer(it)) },
+            )
+            KeepRunning()
+        }
         if (uiState.needsRestart) {
             TerminalButton(
                 text = stringResource(R.string.radio_restart),
@@ -561,6 +571,20 @@ private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(sent.txid, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodySmall)
+                    when {
+                        sent.stopped -> Text(
+                            stringResource(R.string.radio_exit_sends_stopped, sent.note),
+                            color = TerminalColors.Amber,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("radio_exit_send_stopped"),
+                        )
+                        sent.note.isNotEmpty() -> Text(
+                            stringResource(R.string.radio_exit_sends_note, sent.note),
+                            color = TerminalColors.TextDim,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("radio_exit_send_note"),
+                        )
+                    }
                 }
                 TerminalButton(
                     text = stringResource(R.string.radio_exit_sends_copy),

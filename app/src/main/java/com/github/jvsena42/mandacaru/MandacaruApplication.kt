@@ -22,6 +22,8 @@ import com.github.jvsena42.mandacaru.data.geoip.GeoIpDatabaseRepositoryImpl
 import com.github.jvsena42.mandacaru.data.geoip.MmdbPeerCountryLookup
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
+import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.tor.Socks5TorProxyProbe
@@ -174,10 +176,16 @@ val presentationModule = module {
             store = get(),
             pending = get(),
             waitingForWifi = get<NetworkPolicy>().isWaitingForWifi,
+            // Only the picked exit's rates, and only for the network this phone is set to now.
+            exitRates = kotlinx.coroutines.flow.combine(get<ExitFeeRates>().last, offgrid.exitId) { heard, exit ->
+                heard?.takeIf { it.exitId == exit }
+            }.map { heard -> heard?.takeIf { it.network == runCatching { offgrid.network() }.getOrNull() } },
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }
-    viewModel { RadioViewModel(link = get(), settings = get(), log = get(), sends = get()) }
+    viewModel {
+        RadioViewModel(link = get(), settings = get(), log = get(), sends = get(), server = get(), exitRates = get())
+    }
 }
 
 val dataModule = module {
@@ -234,14 +242,19 @@ val dataModule = module {
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
+    single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
+    single { ExitFeeRates() }
     single {
         val daemon: FlorestaDaemon = get()
+        val server: MempoolCheck = get()
         ExitRunner(
             link = get(),
             relay = ExitRelay(
                 decoder = get(),
                 rpc = get(),
                 runningNode = daemon::runningNode,
+                web = server,
+                feeRates = { server.lastRates },
                 nowMs = SystemClock::elapsedRealtime,
             ),
             log = get(),

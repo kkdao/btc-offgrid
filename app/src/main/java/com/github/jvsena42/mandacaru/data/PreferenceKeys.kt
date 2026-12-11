@@ -26,6 +26,7 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     OFFGRID_SENDER_ONLY(stringPreferencesKey("OFFGRID_SENDER_ONLY")),
     OFFGRID_EXIT_ID(stringPreferencesKey("OFFGRID_EXIT_ID")),
     OFFGRID_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RADIO_ADDRESS")),
+    OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
 
     /**
      * The wallets the send card can build from, as "NETWORK descriptor" lines; the first line of

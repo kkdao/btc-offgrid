@@ -260,7 +260,11 @@
     <string name="exit_sent_clip_label">Transaction id</string>
     <string name="exit_sent_copied">Transaction id copied</string>
     <string name="radio_exit_sends_title">sent by this exit</string>
-    <string name="radio_exit_sends_hint">Up to the last 20 transactions this phone sent for other phones since the app started.</string>
+    <string name="radio_exit_sends_hint">Up to the last 20 transactions other phones sent through this phone since the app started. A stopped one was not broadcast.</string>
+    <string name="radio_exit_sends_stopped">Stopped, not broadcast: %1$s</string>
+    <string name="radio_exit_sends_note">Broadcast, server test: %1$s</string>
+    <string name="radio_server_switch">Use a bitcoin server</string>
+    <string name="radio_server_hint">Before broadcasting, this phone asks mempool.space to test each transaction and gets fee rates for the senders. mempool.space sees each transaction it tests. These calls go through Tor when Tor is on. An absurd fee or a wrong signature or script stops the send. Off: sends go out unchecked.</string>
     <string name="radio_exit_sends_empty">Nothing sent yet.</string>
     <string name="radio_exit_sends_copy">copy id</string>
     <string name="radio_location_off">Location is off. On this phone Android needs it on to find a radio. Turn it on, come back and tap scan again.</string>
@@ -415,6 +419,9 @@
     </plurals>
     <string name="send_not_sent_yet">Not sent yet. Next, tap Show the QR for the signer, sign it on your signer, then tap Scan the signed transaction and send it.</string>
     <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
+    <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
+    <string name="send_exit_rate_use">use it</string>
+    <string name="send_exit_rate_below_minimum">Below the exit\'s minimum of %1$s sat/vB. Nodes may not pass it on.</string>
     <string name="send_fee_estimate">About %1$s sats for a send of one coin with change back.</string>
     <string name="network_bitcoin">Bitcoin (real money)</string>
     <string name="network_signet">Signet (test coins, no value)</string>

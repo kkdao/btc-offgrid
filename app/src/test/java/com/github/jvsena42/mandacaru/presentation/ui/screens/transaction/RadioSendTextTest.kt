@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
+import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
 import org.junit.Assert.assertEquals
@@ -133,5 +134,25 @@ class RadioSendTextTest {
 
     private companion object {
         const val COUNT = 3
+    }
+
+    @Test
+    fun `a stop by the exit's server says nothing was broadcast, in the exit's fixed words only`() {
+        assertEquals(
+            "The exit stopped it: Fee is absurdly high. Nothing was broadcast.",
+            radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, ServerCheck.ABSURD_FEE)),
+        )
+        assertEquals(
+            "The exit stopped it: A signature or script is wrong. Nothing was broadcast.",
+            radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, ServerCheck.BAD_SCRIPT)),
+        )
+        // Any other text from an exit stays worded as a refusal by its node.
+        assertTrue(radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, "Fee is absurdly high, send more")).startsWith("The exit reports"))
+    }
+
+    @Test
+    fun `the exit's answer step has its own words and leaves the bar waiting`() {
+        assertEquals("The exit answered", radioStepText(Step.ExitAnswered(Report.ExitSaysSent)))
+        assertEquals(null, radioStepFraction(Step.ExitAnswered(Report.ExitSaysSent), 0.5f))
     }
 }
