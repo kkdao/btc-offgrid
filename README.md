@@ -14,7 +14,9 @@
 </div>
 
 > [!CAUTION]
-> **Early test software.** Do not trust it with meaningful funds yet.
+> **Beta, and still a work in progress.** Do not use it with real money.
+> Try it on signet, where coins have no value. Parts of it change from one
+> release to the next, and some have only been tried on two phones.
 
 ## How it works
 
