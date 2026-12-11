@@ -230,7 +230,10 @@ class OfflineWalletStore(
                 check(tx.input().all { heldCoin(wallet, it.previousOutput) }) {
                     "this wallet doesn't hold the coins it spends"
                 }
-                wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
+                // Recorded once: a second Read the coins again after a cut short first leaves it as is.
+                if (tx.computeTxid().use { wallet.getTx(it) } == null) {
+                    wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
+                }
             }
             wallet.persist(persister)
             summaryOf(wallet)

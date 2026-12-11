@@ -314,9 +314,12 @@ class ExitRelay(
         // Never more than what is left of the minute's budget, so the total stays within it.
         val limit = minOf(TEST_TIMEOUT_MS, MAX_TEST_MS_PER_WINDOW - used)
         if (limit <= 0) return null
-        val answer = runSuspendCatching { withTimeoutOrNull(limit) { server.test(network, rawHex) } }.getOrNull()
-        testTimes.addLast(TestTime(start, (nowMs() - start).coerceIn(0, limit)))
-        return answer
+        // Charged in finally, so a test cut short by exit mode going off still counts its time.
+        try {
+            return runSuspendCatching { withTimeoutOrNull(limit) { server.test(network, rawHex) } }.getOrNull()
+        } finally {
+            testTimes.addLast(TestTime(start, (nowMs() - start).coerceIn(0, limit)))
+        }
     }
 
     private suspend fun nodeAnswer(node: RunningNode, rawHex: String, sessionId: Int, txidHex: String, txid: ByteArray): OffgridMessage {

@@ -337,7 +337,7 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
                 "The exit's node runs on ${name(status.network)}, and this phone is set to ${name(mine)}. " +
                     "It will refuse your sends until both phones use the same network." to true
             else -> {
-                val rates = status.feeRates?.let { "It sent fee rates, shown on the Wallet tab." } ?: "This exit sent no fee rates."
+                val rates = status.feeRates?.let { "It sent fee rates." } ?: "This exit sent no fee rates."
                 "The exit says its node runs on ${name(status.network)}, like this phone. $rates" to false
             }
         }

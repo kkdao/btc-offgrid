@@ -16,6 +16,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +54,12 @@ class MempoolCheck(
     var lastRates: FetchedFeeRates? = null
         private set
 
+    /** Held across a switch change and across reading it, so no call reads a value being changed. */
+    private val switchLock = Mutex()
+
+    /** Guards [lastRates] with [switchChanges], so a refresh's commit and a switch-off never interleave. */
+    private val cacheLock = Any()
+
     private val _isOn = MutableStateFlow<Boolean?>(null)
 
     /** The switch as last read or set, for the screen; null before the first read. */
@@ -64,16 +72,23 @@ class MempoolCheck(
     /** Bumped on every switch change, so a refresh that started before it keeps nothing. */
     private val switchChanges = AtomicInteger()
 
-    suspend fun setUseServer(on: Boolean) {
-        switchChanges.incrementAndGet()
-        if (!on) lastRates = null
+    suspend fun setUseServer(on: Boolean) = switchLock.withLock {
+        synchronized(cacheLock) {
+            switchChanges.incrementAndGet()
+            if (!on) lastRates = null
+        }
         preferences.setString(PreferenceKeys.OFFGRID_USE_SERVER, if (on) "" else OFF)
         _isOn.value = on
     }
 
+    /** The switch and the change count it was read at, read together. */
+    private suspend fun readSwitch(): Pair<Boolean, Int> = switchLock.withLock {
+        runSuspendCatching { useServer() }.getOrDefault(false) to switchChanges.get()
+    }
+
     override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? {
         val prefix = prefixFor(network) ?: return null
-        if (!runSuspendCatching { useServer() }.getOrDefault(false)) return null
+        if (!readSwitch().first) return null
         val request = Request.Builder()
             .url("$prefix/txs/test?maxfeerate=${ServerCheck.MAX_FEE_RATE_BTC_PER_KVB}")
             .post("[\"$rawHex\"]".toRequestBody(JSON))
@@ -88,16 +103,16 @@ class MempoolCheck(
      * unreadable) keeps none. Never throws, so it can't stop the exit it runs beside.
      */
     suspend fun refreshRates(network: OffgridNetwork?) {
-        val started = switchChanges.get()
+        val (on, started) = readSwitch()
         val prefix = network?.let(::prefixFor)
-        if (prefix == null || !runSuspendCatching { useServer() }.getOrDefault(false)) {
-            lastRates = null
+        if (prefix == null || !on) {
+            synchronized(cacheLock) { if (switchChanges.get() == started) lastRates = null }
             return
         }
         val body = call(Request.Builder().url("$prefix/v1/fees/precise").build())
         val rates = body?.let { parseRates(it, network, nowMs()) }
         // The switch changed while this fetch ran: what it got is not kept.
-        if (rates != null && switchChanges.get() == started) lastRates = rates
+        if (rates != null) synchronized(cacheLock) { if (switchChanges.get() == started) lastRates = rates }
     }
 
     private suspend fun call(request: Request): String? {

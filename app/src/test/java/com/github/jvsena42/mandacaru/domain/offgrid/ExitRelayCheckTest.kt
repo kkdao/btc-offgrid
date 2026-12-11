@@ -8,6 +8,8 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -179,6 +181,26 @@ class ExitRelayCheckTest {
 
         assertEquals(3_000L, testScheduler.currentTime - started)
         assertSentWithNote(fourth, ServerCheck.NOT_CHECKED)
+    }
+
+    @Test
+    fun `a test cut short when exit mode goes off still counts its time`() = runTest {
+        web.answer = TestAnswer.Allowed
+        web.takesMs = 15_000
+        web.clock = { now += it }
+        for (seed in 1..2) deliver(tx(seed), sender = alice + seed)
+        web.takesMs = 10_000
+        web.hang = true
+        val cut = launch { deliver(tx(3), sender = alice + 3) }
+        runCurrent()
+        cut.cancel()
+        runCurrent()
+        web.takesMs = 0
+
+        val started = testScheduler.currentTime
+        deliver(tx(9), sender = alice + 9)
+
+        assertEquals("only what is left of 45 seconds", 5_000L, testScheduler.currentTime - started)
     }
 
     @Test

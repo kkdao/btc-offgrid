@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.selects.select
 import kotlin.random.Random
 
 /**
@@ -97,24 +99,33 @@ class OffgridSender(
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.
             var toldIgnored = false
-            // The answer is checked and reported the moment it is heard, even while the last
-            // part still waits for its acknowledgement, so a caller never loses one it got.
-            val answer = async(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.mapNotNull { message ->
+            // Completed the moment a checked answer is heard, before it is reported: from then on
+            // it is what this send returns, whichever way the rest ends, and no wait for a part's
+            // acknowledgement holds it back from the caller, who keeps it at once.
+            val heard = CompletableDeferred<Report>()
+            val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+                val report = link.incoming.mapNotNull { message ->
                     if (message.from == exit && !message.encrypted && !toldIgnored) {
                         toldIgnored = true
                         onStep(Step.IgnoredUnencrypted)
                     }
                     answerIn(message, exit, sessionId, attempt)
-                }.first().toReport(txid).also { onStep(Step.ExitAnswered(it)) }
+                }.first().toReport(txid)
+                heard.complete(report)
+                onStep(Step.ExitAnswered(report))
             }
-            val failure = deliverAll(exit, parts, onStep)
+            val delivery = async { deliverAll(exit, parts, onStep) }
+            val failure = select {
+                heard.onAwait { null }
+                delivery.onAwait { it }
+            }
+            // An answer ends the delivery: a part still waiting for its acknowledgement no longer matters.
+            delivery.cancel()
             val reply = when {
-                // Heard while parts were still going out: taken below, nothing more to wait for.
-                answer.isCompleted -> null
-                failure == null -> awaitAnswer(exit, ask, onStep) { answer.await() }
+                heard.isCompleted -> null
+                failure == null -> awaitAnswer(exit, ask, onStep) { heard.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
-                failure.isUncertain -> awaitAnswer(exit, ask, onStep) { answer.await() }
+                failure.isUncertain -> awaitAnswer(exit, ask, onStep) { heard.await() }
                 // Parts left over from an earlier try can let the exit finish the transaction
                 // on a part of this one, so an answer that is already in counts.
                 else -> {
@@ -122,9 +133,10 @@ class OffgridSender(
                     null
                 }
             }
-            answer.cancel()
-            // An answer heard and reported is what this send returns, whichever way it ended.
-            reply ?: answer.takeIf { it.isCompleted && !it.isCancelled }?.getCompleted() ?: failure ?: Report.NoAnswer
+            // Waits for a listener that is reporting an answer right now to finish, so an answer
+            // it reports is always the one returned.
+            listener.cancelAndJoin()
+            if (heard.isCompleted) heard.getCompleted() else reply ?: failure ?: Report.NoAnswer
         }
     }
 

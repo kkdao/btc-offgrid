@@ -161,7 +161,7 @@ class OffgridSenderTest {
     }
 
     @Test
-    fun `a sent answer heard while the last part waits for its acknowledgement is reported at once and kept`() = runTest {
+    fun `a sent answer heard while the last part waits for its acknowledgement ends the send at once`() = runTest {
         val acked = kotlinx.coroutines.CompletableDeferred<Unit>()
         link.onSend = { _, bytes ->
             if (bytes.contentEquals(OffgridCodec.encode(parts.last()))) {
@@ -176,10 +176,8 @@ class OffgridSenderTest {
         val sending = startSend(steps)
 
         assertTrue("reported before the acknowledgement", steps.contains(Step.ExitAnswered(Report.ExitSaysSent)))
-        assertFalse(sending.isCompleted)
-        acked.complete(Unit)
-
-        assertEquals("a lost acknowledgement after it changes nothing", Report.ExitSaysSent, sending.await())
+        assertTrue("the send ends with the answer, not after the acknowledgement", sending.isCompleted)
+        assertEquals(Report.ExitSaysSent, sending.await())
         assertEquals(1, steps.count { it is Step.ExitAnswered })
     }
 

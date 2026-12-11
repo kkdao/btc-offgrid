@@ -824,9 +824,10 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     LaunchedEffect(heard) {
         while (true) {
             nowMs = SystemClock.elapsedRealtime()
-            // Wakes right at the 30 minute mark too, so an old rate never stays on screen.
+            // Wakes right at the 30 minute mark too, so an old rate never stays on screen, then stops.
             val untilOld = heard.fetchedAtMs + EXIT_RATES_MAX_AGE_MS - nowMs
-            delay(untilOld.coerceIn(1L, EXIT_RATE_TICK_MS))
+            if (untilOld <= 0) break
+            delay(untilOld.coerceAtMost(EXIT_RATE_TICK_MS))
         }
     }
     val offer = exitRateOffer(heard, nowMs) ?: return

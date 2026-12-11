@@ -233,7 +233,7 @@ class TransactionViewModel(
                 }
             } catch (stop: CancellationException) {
                 answered.get() ?: throw stop
-            }
+            }.let { returned -> answered.get() ?: returned }
             // From here on a Stop changes nothing: what the exit said is shown and recorded whole.
             if (!ended.compareAndSet(false, true)) return
             withContext(NonCancellable) { finishRadioSend(decoded, draft, exit, report) }
