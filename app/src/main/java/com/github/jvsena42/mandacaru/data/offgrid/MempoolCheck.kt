@@ -81,19 +81,30 @@ class MempoolCheck(
         _isOn.value = on
     }
 
-    /** The switch and the change count it was read at, read together. */
-    private suspend fun readSwitch(): Pair<Boolean, Int> = switchLock.withLock {
-        runSuspendCatching { useServer() }.getOrDefault(false) to switchChanges.get()
+    /** What a call may do, read together under [switchLock]: on, the change count, the proxy. */
+    private data class Switch(val on: Boolean, val changes: Int, val proxy: Proxy?)
+
+    /**
+     * The switch, its change count and the Tor route, all read before the lock is let go, so a
+     * switch-off saved after this returns is the only kind a call can still go out past. The
+     * call itself starts with no suspension in between.
+     */
+    private suspend fun readSwitch(): Switch = switchLock.withLock {
+        val on = runSuspendCatching { useServer() }.getOrDefault(false)
+        val route = if (on) runSuspendCatching { preferences.torRoute() } else null
+        // A Tor setting that can't be read means no call: nothing goes out directly.
+        Switch(on && route?.isSuccess == true, switchChanges.get(), route?.getOrNull()?.proxy?.let(::socksProxy))
     }
 
     override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? {
         val prefix = prefixFor(network) ?: return null
-        if (!readSwitch().first) return null
+        val switch = readSwitch()
+        if (!switch.on) return null
         val request = Request.Builder()
             .url("$prefix/txs/test?maxfeerate=${ServerCheck.MAX_FEE_RATE_BTC_PER_KVB}")
             .post("[\"$rawHex\"]".toRequestBody(JSON))
             .build()
-        val body = call(request) ?: return null
+        val body = call(request, switch.proxy) ?: return null
         return parseTestAnswer(body)
     }
 
@@ -103,22 +114,21 @@ class MempoolCheck(
      * unreadable) keeps none. Never throws, so it can't stop the exit it runs beside.
      */
     suspend fun refreshRates(network: OffgridNetwork?) {
-        val (on, started) = readSwitch()
+        val switch = readSwitch()
+        val (on, started) = switch.on to switch.changes
         val prefix = network?.let(::prefixFor)
         if (prefix == null || !on) {
             synchronized(cacheLock) { if (switchChanges.get() == started) lastRates = null }
             return
         }
-        val body = call(Request.Builder().url("$prefix/v1/fees/precise").build())
+        val body = call(Request.Builder().url("$prefix/v1/fees/precise").build(), switch.proxy)
         val rates = body?.let { parseRates(it, network, nowMs()) }
         // The switch changed while this fetch ran: what it got is not kept.
         if (rates != null) synchronized(cacheLock) { if (switchChanges.get() == started) lastRates = rates }
     }
 
-    private suspend fun call(request: Request): String? {
-        val proxy = runSuspendCatching { preferences.torRoute() }.getOrElse { return null }?.proxy?.let(::socksProxy)
-        return runSuspendCatching { fetch(request, proxy) }.getOrNull()
-    }
+    private suspend fun call(request: Request, proxy: Proxy?): String? =
+        runSuspendCatching { fetch(request, proxy) }.getOrNull()
 
     companion object {
         private const val OFF = "off"

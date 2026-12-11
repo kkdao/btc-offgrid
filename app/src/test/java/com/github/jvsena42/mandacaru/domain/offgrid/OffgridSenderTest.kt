@@ -182,6 +182,26 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `an answer to the second ask ends the send while that ask still waits for its acknowledgement`() = runTest {
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val askBytes = OffgridCodec.encode(OffgridMessage.Ask(sessionId, ATTEMPT, OffgridNetwork.BITCOIN.code))
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(askBytes)) {
+                link.receive(exit, sent())
+                held.await()
+            }
+            SendResult.Delivered
+        }
+        val sending = startSend()
+        advanceTimeBy(TIMEOUT_MS + 1)
+        runCurrent()
+
+        assertTrue("the ask went out", link.sent.any { it.second.contentEquals(askBytes) })
+        assertTrue(sending.isCompleted)
+        assertEquals(Report.ExitSaysSent, sending.await())
+    }
+
+    @Test
     fun `an exit with no node, no answer, and an ask that never left are told apart`() = runTest {
         val none = async { sender.askStatus(exit) }.also { runCurrent() }
         link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridMessage.Status.NO_NODE)))

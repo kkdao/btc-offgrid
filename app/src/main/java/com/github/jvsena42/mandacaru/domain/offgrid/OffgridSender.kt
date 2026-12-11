@@ -298,8 +298,11 @@ class OffgridSender(
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)
-        link.send(exit, OffgridCodec.encode(ask))
-        return withTimeoutOrNull(resultTimeoutMs) { answer() }
+        // The ask's acknowledgement is not waited for: an answer heard while it is out ends the wait.
+        return coroutineScope {
+            val asking = launch { link.send(exit, OffgridCodec.encode(ask)) }
+            withTimeoutOrNull(resultTimeoutMs) { answer() }.also { asking.cancel() }
+        }
     }
 
     companion object {

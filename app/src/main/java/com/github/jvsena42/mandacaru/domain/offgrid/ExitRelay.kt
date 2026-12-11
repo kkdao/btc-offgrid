@@ -318,7 +318,8 @@ class ExitRelay(
         try {
             return runSuspendCatching { withTimeoutOrNull(limit) { server.test(network, rawHex) } }.getOrNull()
         } finally {
-            testTimes.addLast(TestTime(start, (nowMs() - start).coerceIn(0, limit)))
+            // The real time taken, even past the limit (the phone may have slept meanwhile).
+            testTimes.addLast(TestTime(start, (nowMs() - start).coerceAtLeast(0)))
         }
     }
 
