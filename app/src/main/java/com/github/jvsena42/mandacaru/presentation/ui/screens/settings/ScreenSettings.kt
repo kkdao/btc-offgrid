@@ -273,56 +273,6 @@ private fun ScreenSettings(
                     }
                 }
 
-                item(span = heroSpan) {
-                    val clipboardManager = LocalClipboardManager.current
-                    val message = stringResource(R.string.node_address_copied_to_clipboard)
-
-                    TerminalCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
-                            .clickable {
-                                clipboardManager.setText(AnnotatedString(uiState.electrumAddress))
-                                scope.launch {
-                                    snackBarHostState.showSnackbar(message = message)
-                                }
-                            },
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        ),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(20.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Node Address",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    uiState.electrumAddress,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Icon(
-                                Icons.Outlined.ContentCopy,
-                                contentDescription = "Copy",
-                                modifier = Modifier.size(24.dp),
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
 
                 // Network Section, first: changing it restarts the app, so it is picked before the key.
                 item {
@@ -736,6 +686,58 @@ private fun ScreenSettings(
                                         .testTag("toggle_peer_flags"),
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Only for a wallet app on this phone that connects to its node: most people never need it, so not first.
+                item(span = heroSpan) {
+                    val clipboardManager = LocalClipboardManager.current
+                    val message = stringResource(R.string.node_address_copied_to_clipboard)
+
+                    TerminalCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                            .clickable {
+                                clipboardManager.setText(AnnotatedString(uiState.electrumAddress))
+                                scope.launch {
+                                    snackBarHostState.showSnackbar(message = message)
+                                }
+                            },
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.node_address_title),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    uiState.electrumAddress,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Icon(
+                                Icons.Outlined.ContentCopy,
+                                contentDescription = "Copy",
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                     }
                 }

@@ -493,7 +493,7 @@ private fun ScreenNodeAlertDialogs(
     peerToDisconnect?.let { address ->
         AlertDialog(
             onDismissRequest = onClearPeerToDisconnect,
-            title = { Text("Disconnect Peer") },
+            title = { Text("Disconnect peer") },
             text = { Text("Disconnect from $address?") },
             confirmButton = {
                 TextButton(onClick = {
@@ -514,7 +514,7 @@ private fun ScreenNodeAlertDialogs(
     if (showPingConfirmation) {
         AlertDialog(
             onDismissRequest = onClearPingConfirmation,
-            title = { Text("Ping All Peers") },
+            title = { Text("Ping all peers") },
             text = { Text("Send a ping to all connected peers?") },
             confirmButton = {
                 TextButton(onClick = {
@@ -704,7 +704,7 @@ private fun PeersCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ping All")
+                            Text("Ping all")
                         }
                     }
 

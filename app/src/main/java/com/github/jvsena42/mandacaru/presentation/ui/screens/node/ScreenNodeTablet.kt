@@ -425,7 +425,7 @@ private fun TabletPeersCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Ping All")
+                        Text("Ping all")
                     }
                 }
             }

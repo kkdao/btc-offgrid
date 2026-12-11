@@ -396,7 +396,7 @@ internal fun TransactionLookupCard(
                     onAction(TransactionAction.OnSearchChanged(newText.trim()))
                 },
                 label = { Text(stringResource(R.string.enter_the_transaction_id)) },
-                placeholder = { Text("Enter 64-character transaction ID") },
+                placeholder = { Text("64-character transaction ID") },
                 leadingIcon = {
                     Icon(
                         Icons.Outlined.Search,
