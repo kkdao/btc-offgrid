@@ -26,6 +26,9 @@ import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +61,7 @@ class TransactionViewModel(
     private var searchJob: Job? = null
     private var scanErrorJob: Job? = null
     private var decodeJob: Job? = null
+    private var radioJob: Job? = null
 
     // Counts scanner openings: a scan belongs to the opening it was made in.
     private var scannerOpenings = 0
@@ -109,6 +113,7 @@ class TransactionViewModel(
                 broadcastChecked(decoded, submitted = null, isStaged = true)
             }
             TransactionAction.OnSendByRadio -> sendByRadio()
+            TransactionAction.OnStopRadioSend -> radioJob?.cancel()
             TransactionAction.OnDismissConfirmation -> closeConfirmation()
         }
     }
@@ -143,11 +148,32 @@ class TransactionViewModel(
             return
         }
         val (rawTx, txid) = payload
-        _uiState.update { it.copy(isSendingByRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "") }
-        // Released when the send ends, and also if it is cancelled before it starts.
-        viewModelScope.launch(ioDispatcher) {
+        _uiState.update {
+            it.copy(isSendingByRadio = true, canStopRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "")
+        }
+        // Released when the send ends, and also if it is stopped before it starts. Only then is
+        // the sheet free again, so a Send right after a Stop finds the draft free.
+        radioJob = viewModelScope.launch(ioDispatcher) {
             radioSend(decoded, draft, exit, rawTx, txid)
-        }.invokeOnCompletion { draft?.let(pending::release) }
+        }.also { job ->
+            job.invokeOnCompletion { cause ->
+                draft?.let(pending::release)
+                // A Stop that came after the exit's answer changed nothing: that answer was handled whole.
+                if (cause !is CancellationException || !_uiState.value.isSendingByRadio) return@invokeOnCompletion
+                radioLog.add("Sender: $STOPPED")
+                _uiState.update {
+                    if (!it.isSendingByRadio) return@update it
+                    val now = it.copy(isSendingByRadio = false, canStopRadio = false)
+                        .notice(decoded.txid, SendWay.RADIO, STOPPED)
+                    if (now.decodedTx?.rawHex != decoded.rawHex) {
+                        now
+                    } else {
+                        // What was sent is no longer known: the exit may still send it.
+                        now.copy(radioProgress = "", radioResult = STOPPED, radioResultExit = null, isRadioResultGood = false)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun radioSend(
@@ -172,13 +198,39 @@ class TransactionViewModel(
             radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes, $on) to ${radioIdText(exit)}")
             // What the exit says belongs to this transaction: another one on screen by now doesn't show it.
             fun TransactionUiState.isThisOne() = decodedTx?.rawHex == decoded.rawHex
-            val report = OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
-                val text = radioStepText(step)
-                radioLog.add("Sender: $text")
-                _uiState.update {
-                    if (it.isThisOne()) it.copy(radioProgress = text, radioFraction = radioStepFraction(step, it.radioFraction)) else it
+            // Set the moment the exit's checked answer is in, without suspending, so a Stop that
+            // lands after it can't lose a Sent: the answer is then handled as if no Stop came.
+            var answered: OffgridSender.Report? = null
+            val report = try {
+                OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
+                    if (step is OffgridSender.Step.ExitAnswered) answered = step.report
+                    val text = radioStepText(step)
+                    radioLog.add("Sender: $text")
+                    _uiState.update {
+                        val stop = it.canStopRadio && answered == null
+                        if (it.isThisOne()) {
+                            it.copy(radioProgress = text, radioFraction = radioStepFraction(step, it.radioFraction), canStopRadio = stop)
+                        } else {
+                            it.copy(canStopRadio = stop)
+                        }
+                    }
                 }
+            } catch (stop: CancellationException) {
+                answered ?: throw stop
             }
+            // From here on a Stop changes nothing: what the exit said is shown and recorded whole.
+            withContext(NonCancellable) { finishRadioSend(decoded, draft, exit, report) }
+        }
+    }
+
+    private suspend fun finishRadioSend(
+        decoded: DecodedTransaction,
+        draft: PendingSend.Draft?,
+        exit: Long,
+        report: OffgridSender.Report,
+    ) {
+        run {
+            fun TransactionUiState.isThisOne() = decodedTx?.rawHex == decoded.rawHex
             val text = radioReportText(report)
             radioLog.add("Sender: $text")
             val sent = report == OffgridSender.Report.ExitSaysSent
@@ -201,10 +253,11 @@ class TransactionViewModel(
                 val now = (if (sent) it.sentNow(decoded.txid) else it).told(draft, note)
                     .notice(decoded.txid, SendWay.RADIO, text.takeUnless { sent }, exit)
                 if (!now.isThisOne()) {
-                    now.copy(isSendingByRadio = false)
+                    now.copy(isSendingByRadio = false, canStopRadio = false)
                 } else {
                     now.copy(
                         isSendingByRadio = false,
+                        canStopRadio = false,
                         radioProgress = "",
                         radioResult = text,
                         radioResultExit = exit,
@@ -236,9 +289,16 @@ class TransactionViewModel(
     // A refusal belongs to [rawHex]: another transaction on screen by now doesn't show it.
     private fun stopRadioSend(why: String, rawHex: String) = _uiState.update {
         if (it.decodedTx?.rawHex != rawHex) {
-            it.copy(isSendingByRadio = false)
+            it.copy(isSendingByRadio = false, canStopRadio = false)
         } else {
-            it.copy(isSendingByRadio = false, radioProgress = "", radioResult = why, radioResultExit = null, isRadioResultGood = false)
+            it.copy(
+                isSendingByRadio = false,
+                canStopRadio = false,
+                radioProgress = "",
+                radioResult = why,
+                radioResultExit = null,
+                isRadioResultGood = false,
+            )
         }
     }
 
@@ -736,6 +796,8 @@ class TransactionViewModel(
         private const val HELD_DRAFT = "The transaction built on this phone is on hold; the Send card says why." +
             " Nothing was sent."
         private const val BUSY = "Wait for the send under way to finish."
+        private const val STOPPED = "Stopped. If the exit got every part it may still send it. " +
+            "Sending the same transaction again is safe."
         private const val CHANGED_NOW = "The transaction built on this phone changed, is on hold or is being sent." +
             " Nothing was sent."
         private const val NO_NODE =

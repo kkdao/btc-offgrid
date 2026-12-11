@@ -586,6 +586,66 @@ class TransactionViewModelTest {
         assertEquals("", viewModel.uiState.value.radioResult)
     }
 
+    // --- stopping a radio send ---
+
+    @Test
+    fun `stop before any answer ends the send, says what may still happen, and frees the sheet`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.uiState.value.canStopRadio)
+
+        viewModel.onAction(TransactionAction.OnStopRadioSend)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isSendingByRadio)
+        assertFalse(state.canStopRadio)
+        assertFalse(state.isRadioResultGood)
+        assertTrue(state.radioResult, state.radioResult.startsWith("Stopped."))
+        assertTrue(state.radioResult.contains("Sending the same transaction again is safe."))
+
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes))) }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals("a send right after a stop goes out", "The exit says it sent it.", viewModel.uiState.value.radioResult)
+    }
+
+    @Test
+    fun `stop before the send even starts leaves nothing running`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        viewModel.onAction(TransactionAction.OnStopRadioSend)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(radio.sent.isEmpty())
+        assertFalse(viewModel.uiState.value.isSendingByRadio)
+        assertTrue(viewModel.uiState.value.radioResult.startsWith("Stopped."))
+    }
+
+    @Test
+    fun `stop goes away once the exit answers, and a stop after that changes nothing`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, bytes -> answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes))) }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.canStopRadio)
+
+        viewModel.onAction(TransactionAction.OnStopRadioSend)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("The exit says it sent it.", state.radioResult)
+        assertTrue(state.isRadioResultGood)
+        assertFalse(radioLog.lines.value.any { it.contains("Stopped.") })
+    }
+
     // --- helpers / fakes ---
 
     private fun openConfirmation(

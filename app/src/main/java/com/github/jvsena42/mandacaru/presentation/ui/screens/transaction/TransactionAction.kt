@@ -21,5 +21,8 @@ sealed interface TransactionAction {
     data class OnScanPasteSubmitted(val text: String) : TransactionAction
     data object OnConfirmBroadcast : TransactionAction
     data object OnSendByRadio : TransactionAction
+
+    /** Stop a radio send before the exit answers. */
+    data object OnStopRadioSend : TransactionAction
     data object OnDismissConfirmation : TransactionAction
 }

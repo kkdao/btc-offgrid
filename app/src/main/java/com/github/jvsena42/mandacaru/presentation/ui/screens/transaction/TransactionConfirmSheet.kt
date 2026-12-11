@@ -55,6 +55,7 @@ fun TransactionConfirmSheet(
     canBroadcast: Boolean,
     radio: RadioSendUi,
     onSendByRadio: () -> Unit,
+    onStopRadio: () -> Unit = {},
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     problem: String = "",
@@ -75,6 +76,7 @@ fun TransactionConfirmSheet(
             canBroadcast = canBroadcast,
             radio = radio,
             onSendByRadio = onSendByRadio,
+            onStopRadio = onStopRadio,
             onConfirm = onConfirm,
             onDismiss = onDismiss,
             problem = problem,
@@ -90,6 +92,7 @@ private fun TransactionConfirmContent(
     canBroadcast: Boolean,
     radio: RadioSendUi,
     onSendByRadio: () -> Unit,
+    onStopRadio: () -> Unit = {},
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     problem: String = "",
@@ -131,16 +134,28 @@ private fun TransactionConfirmContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    // Closing is refused only during a radio send; a broadcast's answer comes as a snackbar.
-                    enabled = !radio.isSending,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("button_confirm_cancel"),
-                ) {
-                    // Closing while this phone's node sends doesn't stop that send: never "Cancel" then.
-                    Text(stringResource(if (radio.result.isEmpty() && !isBroadcasting) R.string.cancel else R.string.close))
+                if (radio.isSending && radio.canStop) {
+                    // Until the exit answers, the send can be stopped; the sheet still can't close.
+                    OutlinedButton(
+                        onClick = onStopRadio,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("button_stop_radio_send"),
+                    ) {
+                        Text(stringResource(R.string.radio_stop_sending))
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        // Closing is refused only during a radio send; a broadcast's answer comes as a snackbar.
+                        enabled = !radio.isSending,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("button_confirm_cancel"),
+                    ) {
+                        // Closing while this phone's node sends doesn't stop that send: never "Cancel" then.
+                        Text(stringResource(if (radio.result.isEmpty() && !isBroadcasting) R.string.cancel else R.string.close))
+                    }
                 }
                 if (canBroadcast) {
                     Button(

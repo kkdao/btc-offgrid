@@ -35,6 +35,8 @@ data class TransactionUiState(
     val isDecoding: Boolean = false,
     val decodedTx: DecodedTransaction? = null,
     val isSendingByRadio: Boolean = false,
+    /** A radio send can still be stopped: no answer from the exit has come yet. */
+    val canStopRadio: Boolean = false,
     val radioProgress: String = "",
     /** How far the parts have got, 0 to 1; null while only the exit's answer is waited for. */
     val radioFraction: Float? = 0f,
@@ -55,6 +57,8 @@ data class RadioSendUi(
     val fraction: Float? = 0f,
     val result: String = "",
     val isResultGood: Boolean = false,
+    /** The send can still be stopped: the exit hasn't answered. */
+    val canStop: Boolean = false,
 )
 
 /** How a send was tried. */

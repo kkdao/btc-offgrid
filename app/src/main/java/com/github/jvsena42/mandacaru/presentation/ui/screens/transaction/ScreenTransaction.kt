@@ -308,8 +308,10 @@ fun ScreenTransactionContent(
                     fraction = uiState.radioFraction,
                     result = uiState.radioResult,
                     isResultGood = uiState.isRadioResultGood,
+                    canStop = uiState.canStopRadio && !uiState.isRadioResultGood,
                 ),
                 onSendByRadio = { onAction(TransactionAction.OnSendByRadio) },
+                onStopRadio = { onAction(TransactionAction.OnStopRadioSend) },
                 onConfirm = { onAction(TransactionAction.OnConfirmBroadcast) },
                 onDismiss = { onAction(TransactionAction.OnDismissConfirmation) },
             )

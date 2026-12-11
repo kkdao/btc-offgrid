@@ -165,6 +165,7 @@
 
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
+    <string name="radio_stop_sending">Stop sending</string>
     <string name="open_app_settings">Open app settings</string>
 
     <string name="share_validation">Share validation</string>
