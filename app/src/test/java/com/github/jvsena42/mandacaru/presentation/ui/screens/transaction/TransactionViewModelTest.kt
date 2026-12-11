@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockchainInfoResponse
@@ -644,6 +645,26 @@ class TransactionViewModelTest {
         assertEquals("The exit says it sent it.", state.radioResult)
         assertTrue(state.isRadioResultGood)
         assertFalse(radioLog.lines.value.any { it.contains("Stopped.") })
+    }
+
+    @Test
+    fun `the exit's server test shows under its answer, only for this transaction from this exit`() {
+        openConfirmation()
+        settings.setExitId(EXIT)
+        radio.onSend = { _, bytes ->
+            radio.receive(EXIT, OffgridCodec.encode(OffgridMessage.Checked(SESSION, CheckNote.FEE_TOO_LOW, attemptIn(bytes))))
+            radio.receive(EXIT + 1, OffgridCodec.encode(OffgridMessage.Checked(SESSION, CheckNote.CHECKED, attemptIn(bytes))))
+            radio.receive(EXIT, OffgridCodec.encode(OffgridMessage.Checked(SESSION + 1, CheckNote.CHECKED, attemptIn(bytes))))
+            answerFromExit(OffgridMessage.Sent(SESSION, RADIO_TXID, attemptIn(bytes)))
+        }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+
+        val state = viewModel.uiState.value
+        assertEquals("The exit says it sent it.", state.radioResult)
+        assertEquals("The exit's server warned: fee too low. The exit sent it anyway.", state.radioCheck)
+        assertTrue(state.isRadioCheckWarning)
     }
 
     // --- helpers / fakes ---

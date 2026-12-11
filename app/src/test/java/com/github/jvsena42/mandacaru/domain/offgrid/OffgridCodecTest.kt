@@ -260,6 +260,19 @@ class OffgridCodecTest {
     }
 
     @Test
+    fun `a server test note round trips, and an unknown note or size is dropped`() {
+        for (note in CheckNote.entries) {
+            val back = OffgridCodec.decode(OffgridCodec.encode(OffgridMessage.Checked(77, note, 5))) as OffgridMessage.Checked
+            assertEquals(note, back.note)
+            assertEquals(77, back.sessionId)
+            assertEquals(5, back.attempt)
+        }
+        val bytes = OffgridCodec.encode(OffgridMessage.Checked(77, CheckNote.CHECKED, 5))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = 99 }))
+        assertEquals(null, OffgridCodec.decode(bytes + 0))
+    }
+
+    @Test
     fun `encoding refuses a part that could not be decoded again`() {
         fun encode(index: Int, count: Int, size: Int) =
             OffgridCodec.encode(OffgridMessage.TxPart(sessionId, index, count, ByteArray(size)))

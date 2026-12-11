@@ -111,7 +111,9 @@ class ExitRunnerTest {
 
         sender.send(exitId, rawTx, txid)
 
-        assertEquals(listOf(senderId), exitRadio.sent.map { it.first })
+        // The answer and, beside it, what the server test said: both to the sender alone.
+        assertEquals(listOf(senderId), exitRadio.sent.map { it.first }.distinct())
+        assertTrue(exitRadio.sent.any { OffgridCodec.decode(it.second) is OffgridMessage.Sent })
     }
 
     @Test
@@ -176,7 +178,7 @@ class ExitRunnerTest {
         runCurrent()
 
         val toSender = exitRadio.sent.filter { it.first == senderId }.map { OffgridCodec.decode(it.second) }
-        assertTrue("got $toSender", toSender.single() is OffgridMessage.Sent)
+        assertTrue("got $toSender", toSender.filterNot { it is OffgridMessage.Checked }.single() is OffgridMessage.Sent)
     }
 
     @Test

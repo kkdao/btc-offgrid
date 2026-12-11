@@ -41,6 +41,10 @@ data class TransactionUiState(
     /** How far the parts have got, 0 to 1; null while only the exit's answer is waited for. */
     val radioFraction: Float? = 0f,
     val radioResult: String = "",
+    /** What the exit's server test said about the transaction it sent, "" until it says. */
+    val radioCheck: String = "",
+    /** True when [radioCheck] is a warning. */
+    val isRadioCheckWarning: Boolean = false,
     /** The exit [radioResult] came from; null when nothing went out. */
     val radioResultExit: Long? = null,
     val isRadioResultGood: Boolean = false,
@@ -59,6 +63,9 @@ data class RadioSendUi(
     val isResultGood: Boolean = false,
     /** The send can still be stopped: the exit hasn't answered. */
     val canStop: Boolean = false,
+    /** What the exit's server test said, "" for nothing heard. */
+    val check: String = "",
+    val isCheckWarning: Boolean = false,
 )
 
 /** How a send was tried. */

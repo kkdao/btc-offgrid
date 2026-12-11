@@ -91,6 +91,12 @@ sealed interface OffgridMessage {
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 
+    /**
+     * Sent by the exit beside the first [Sent] of a transaction: what its server test said
+     * about it. Builds before this one drop the type unread.
+     */
+    class Checked(override val sessionId: Int, val note: CheckNote, override val attempt: Int = 0) : OffgridMessage
+
     /** The exit's answer: the transaction was not broadcast. */
     class Failed(
         override val sessionId: Int,
@@ -98,6 +104,30 @@ sealed interface OffgridMessage {
         val detail: String,
         override val attempt: Int = 0,
     ) : OffgridMessage
+}
+
+/**
+ * What the exit's server test said about a transaction it went on to send. The code is what
+ * travels over the radio; [phrase] is the fixed text both phones show, never the server's.
+ */
+enum class CheckNote(val code: Int, val phrase: String) {
+    CHECKED(0, ""),
+    NOT_CHECKED(1, ServerCheck.NOT_CHECKED),
+    ALREADY_KNOWN(2, ServerCheck.ALREADY_KNOWN),
+    FEE_TOO_LOW(3, ServerCheck.FEE_TOO_LOW),
+    CONFLICT(4, ServerCheck.CONFLICT),
+    MISSING_COINS(5, ServerCheck.MISSING_COINS),
+    NON_STANDARD(6, ServerCheck.NON_STANDARD),
+    NOT_FINAL(7, ServerCheck.NOT_FINAL),
+    OTHER(8, ServerCheck.OTHER),
+    ;
+
+    companion object {
+        fun fromCode(code: Int): CheckNote? = entries.firstOrNull { it.code == code }
+
+        /** The note for a phrase from [ServerCheck]; "" is checked, anything unknown is other. */
+        fun fromPhrase(phrase: String): CheckNote = entries.firstOrNull { it.phrase == phrase } ?: OTHER
+    }
 }
 
 /** Why an exit did not broadcast a transaction. The code is what travels over the radio. */

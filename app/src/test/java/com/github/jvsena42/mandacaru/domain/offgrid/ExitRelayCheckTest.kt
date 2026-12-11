@@ -204,6 +204,24 @@ class ExitRelayCheckTest {
     }
 
     @Test
+    fun `a send tells its sender what the server test said, and a stop sends no note`() = runTest {
+        web.answer = TestAnswer.Allowed
+        val checked = OffgridCodec.decode(deliver(tx(1), sender = alice + 1)!!.extra!!) as OffgridMessage.Checked
+        assertEquals(CheckNote.CHECKED, checked.note)
+
+        web.answer = refused("min relay fee not met")
+        val low = OffgridCodec.decode(deliver(tx(2), sender = alice + 2)!!.extra!!) as OffgridMessage.Checked
+        assertEquals(CheckNote.FEE_TOO_LOW, low.note)
+
+        web.answer = null
+        val unchecked = OffgridCodec.decode(deliver(tx(3), sender = alice + 3)!!.extra!!) as OffgridMessage.Checked
+        assertEquals(CheckNote.NOT_CHECKED, unchecked.note)
+
+        web.answer = refused("max-fee-exceeded")
+        assertEquals(null, deliver(tx(4), sender = alice + 4)!!.extra)
+    }
+
+    @Test
     fun `a sent transaction is recorded once, a repeat records nothing`() = runTest {
         web.answer = TestAnswer.Allowed
         val sent = tx()

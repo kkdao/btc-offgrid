@@ -242,6 +242,14 @@ private fun RadioSendStatus(radio: RadioSendUi) {
             )
         }
     }
+    if (radio.check.isNotEmpty()) {
+        Text(
+            radio.check,
+            color = if (radio.isCheckWarning) TerminalColors.Amber else TerminalColors.TextDim,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("radio_send_check"),
+        )
+    }
 }
 
 @Composable

@@ -125,7 +125,11 @@ class ExitRelay(
         kept.addLast(entry)
         val outcome = broadcast(complete)
         entry.answer = outcome.message
-        return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true, record = outcome.record)
+        // A send tells its sender what the server test said, beside the answer.
+        val checked = outcome.record?.takeIf { !it.stopped && outcome.message is OffgridMessage.Sent }?.let {
+            OffgridCodec.encode(OffgridMessage.Checked(complete.sessionId, CheckNote.fromPhrase(it.note), complete.attempt))
+        }
+        return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true, extra = checked, record = outcome.record)
     }
 
     /**

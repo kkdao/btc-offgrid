@@ -45,7 +45,8 @@ class ExitRunner(
             }
             launch {
                 try {
-                    // The fee rates go side by side with their status, in the same place.
+                    // The fee rates go side by side with their status, and the server test with
+                    // a first sent answer, in the same place.
                     val extra = answer.extra?.let { launch { sendAndLog(message.from, it, from) } }
                     sendAndLog(message.from, reply, from)
                     extra?.join()
@@ -80,6 +81,7 @@ class ExitRunner(
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Status -> "node network ${OffgridNetwork.fromCode(decoded.network) ?: "none"}"
+        is OffgridMessage.Checked -> "server test: ${decoded.note.phrase.ifEmpty { "checked" }}"
         is OffgridMessage.FeeRates -> "fee rates, half hour ${decoded.halfHourTenths / TENTHS}.${decoded.halfHourTenths % TENTHS} sat/vB"
         is OffgridMessage.Failed ->
             when (decoded.error) {

@@ -14,6 +14,8 @@ import java.nio.ByteBuffer
  * - Fee rates: the network code, then the fast, half hour, hour and minimum rates in tenths of
  *   a sat/vB (four bytes each), then their age in seconds (two bytes). Builds before this one
  *   drop the type unread.
+ * - Checked: one [CheckNote] code, beside the first Sent of a transaction. Builds before
+ *   this one drop the type unread.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  *
@@ -48,6 +50,8 @@ object OffgridCodec {
     private const val FEE_RATES_FIRST_RATE_OFFSET = 8
     private const val FEE_RATES_AGE_OFFSET = 24
     private const val FEE_RATE_COUNT = 4
+    private const val TYPE_CHECKED = 7
+    private const val CHECKED_BYTES = 8
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -76,6 +80,8 @@ object OffgridCodec {
             header(TYPE_STATUS, 0, message.attempt, STATUS_BYTES).put(message.network.toByte()).array()
         }
         is OffgridMessage.FeeRates -> encodeFeeRates(message)
+        is OffgridMessage.Checked ->
+            header(TYPE_CHECKED, message.sessionId, message.attempt, CHECKED_BYTES).put(message.note.code.toByte()).array()
     }
 
     fun decode(bytes: ByteArray): OffgridMessage? {
@@ -99,6 +105,11 @@ object OffgridCodec {
                 null
             }
             TYPE_FEE_RATES -> decodeFeeRates(sessionId, attempt, bytes)
+            TYPE_CHECKED -> if (bytes.size == CHECKED_BYTES) {
+                CheckNote.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK)?.let { OffgridMessage.Checked(sessionId, it, attempt) }
+            } else {
+                null
+            }
             else -> null
         }
     }

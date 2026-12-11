@@ -1,5 +1,9 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import kotlinx.coroutines.withTimeoutOrNull
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
+import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -66,6 +70,7 @@ class TransactionViewModel(
     private var decodeJob: Job? = null
     @Volatile
     private var radioJob: Job? = null
+    private val checks = RadioCheckListener(radioLink)
 
     // Counts scanner openings: a scan belongs to the opening it was made in.
     private var scannerOpenings = 0
@@ -153,7 +158,12 @@ class TransactionViewModel(
         }
         val (rawTx, txid) = payload
         _uiState.update {
-            it.copy(isSendingByRadio = true, canStopRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "")
+            it.copy(isSendingByRadio = true, canStopRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "", radioCheck = "")
+        }
+        // The exit's server test comes beside its answer: listened for from before the first part.
+        checks.start(viewModelScope, ioDispatcher, exit, TxChunker.sessionIdOf(rawTx)) { note ->
+            radioLog.add("Sender: ${radioCheckText(note).first}")
+            _uiState.update { it.withCheck(decoded.rawHex, note) }
         }
         // Set once this send's outcome was shown: a Stop after that changes nothing.
         val ended = AtomicBoolean(false)
@@ -305,14 +315,6 @@ class TransactionViewModel(
     // A refusal belongs to [rawHex]: another transaction on screen by now doesn't show it.
     private fun stopRadioSend(why: String, rawHex: String) = _uiState.update { it.radioRefused(why, rawHex) }
 
-    /** The raw transaction and its 32 byte id, or null when either cannot be read. */
-    @OptIn(ExperimentalStdlibApi::class)
-    private fun radioPayload(decoded: DecodedTransaction): Pair<ByteArray, ByteArray>? {
-        val rawTx = runCatching { decoded.rawHex.hexToByteArray() }.getOrNull()
-        val txid = runCatching { decoded.txid.hexToByteArray() }.getOrNull()
-        return if (rawTx != null && txid?.size == OffgridCodec.TXID_BYTES) rawTx to txid else null
-    }
-
     private fun openScanner() {
         // What is on the sheet is what is being sent: another scan waits until that ends.
         if (_uiState.value.let { it.isBroadcasting || it.isSendingByRadio }) {
@@ -389,7 +391,7 @@ class TransactionViewModel(
                             isDecoding = false,
                             scanProgress = 0f,
                             radioProgress = "",
-                            radioResult = "",
+                            radioResult = "", radioCheck = "",
                             isRadioResultGood = false,
                         )
                     }
@@ -530,7 +532,7 @@ class TransactionViewModel(
             told.copy(
                 decodedTx = null,
                 radioProgress = "",
-                radioResult = "",
+                radioResult = "", radioCheck = "",
                 radioResultExit = null,
                 isRadioResultGood = false,
                 sheetSendProblem = "",
@@ -767,7 +769,7 @@ class TransactionViewModel(
                             decodedTx = if (closes) null else it.decodedTx,
                             rawTxHex = if (submitted != null && it.rawTxHex == submitted) "" else it.rawTxHex,
                             radioProgress = "",
-                            radioResult = "",
+                            radioResult = "", radioCheck = "",
                             isRadioResultGood = false,
                         )
                     }
@@ -895,3 +897,11 @@ private fun TransactionUiState.radioRefused(why: String, rawHex: String) =
             isRadioResultGood = false,
         )
     }
+
+/** The raw transaction and its 32 byte id, or null when either cannot be read. */
+@OptIn(ExperimentalStdlibApi::class)
+private fun radioPayload(decoded: DecodedTransaction): Pair<ByteArray, ByteArray>? {
+    val rawTx = runCatching { decoded.rawHex.hexToByteArray() }.getOrNull()
+    val txid = runCatching { decoded.txid.hexToByteArray() }.getOrNull()
+    return if (rawTx != null && txid?.size == OffgridCodec.TXID_BYTES) rawTx to txid else null
+}

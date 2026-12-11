@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
@@ -102,3 +103,17 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
 private val STOP_PHRASES = setOf(ServerCheck.ABSURD_FEE, ServerCheck.BAD_SCRIPT)
 private const val SAFE_AGAIN = "Sending the same transaction again is safe."
 private const val KEY_ADVICE = "Leave both radios switched on near each other for a minute, then try again."
+
+/** The line under the exit's answer for its server test, and whether it is a warning. */
+fun radioCheckText(note: CheckNote): Pair<String, Boolean> = when (note) {
+    CheckNote.CHECKED -> "The exit's server tested it first and found nothing wrong." to false
+    CheckNote.NOT_CHECKED, CheckNote.MISSING_COINS -> "The exit sent it without a server test." to true
+    else -> "The exit's server warned: ${note.phrase}. The exit sent it anyway." to true
+}
+
+/** [this] with the exit's server test [note] for [rawHex], if that is still the sheet's transaction. */
+fun TransactionUiState.withCheck(rawHex: String, note: CheckNote): TransactionUiState {
+    if (decodedTx?.rawHex != rawHex) return this
+    val (text, warning) = radioCheckText(note)
+    return copy(radioCheck = text, isRadioCheckWarning = warning)
+}
