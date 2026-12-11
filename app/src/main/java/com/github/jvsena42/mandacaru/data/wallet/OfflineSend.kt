@@ -68,6 +68,10 @@ sealed class SendRefusal(message: String) : Exception(message) {
         "Only a send of this wallet that is still waiting for a block, and allows a higher fee, can be sped up.",
     )
     class BumpTooLow : SendRefusal("The new fee rate must be higher than the old one, by at least 1 sat/vB.")
+    class ChangeUnclear : SendRefusal(
+        "This send pays more than one of the wallet's own change addresses, so speed it up can't tell its change apart.",
+    )
+    class OtherWalletNetwork : SendRefusal("This wallet is for another network than the one asked for.")
     class NothingToBump : SendRefusal(
         "The wallet has nothing left to pay the higher fee: the send has no change, and no other coin can be spent now.",
     )
@@ -77,6 +81,7 @@ sealed class SendRefusal(message: String) : Exception(message) {
 object OfflineSend {
 
     fun build(wallet: Wallet, network: Network, request: SendRequest): BuiltSend {
+        checkNetwork(wallet, network)
         checkNumbers(request)
         val script = parseAddress(request.address.trim(), network).use { it.scriptPubkey() }
         val (withheld, coins) = wallet.listUnspent().partition { awaitsBlock(wallet, it) }
@@ -104,23 +109,59 @@ object OfflineSend {
      * would leave out for now (from another waiting send, or mined too recently) is never added.
      */
     fun bump(wallet: Wallet, network: Network, txid: String, feeRateSatPerVb: Long): BuiltSend {
+        checkNetwork(wallet, network)
         val id = checkBumpable(wallet, txid, feeRateSatPerVb)
         val built = runCatching {
             BumpFeeTxBuilder(id, FeeRate.fromSatPerVb(feeRateSatPerVb.toULong())).finish(wallet).use { psbt ->
-                if (spendsHeldCoin(psbt, wallet)) null else describe(psbt, wallet, network).copy(replacesTxid = txid)
+                if (spendsHeldCoin(psbt, wallet) || !replacesFaithfully(psbt, wallet, txid)) {
+                    null
+                } else {
+                    describe(psbt, wallet, network).copy(replacesTxid = txid)
+                }
             }
         }.getOrElse { e -> throw bumpRefusal(e) }
         return built ?: throw SendRefusal.NothingToBump()
     }
 
+    private fun checkNetwork(wallet: Wallet, network: Network) {
+        if (wallet.network() != network) throw SendRefusal.OtherWalletNetwork()
+    }
+
+    /**
+     * Whether [psbt] replaces the waiting send [txid] of [wallet] as speed it up builds it: that
+     * send still waits and can be replaced, [psbt] spends every coin it spent, pays each of its
+     * payments (every output not to the wallet's change path) with the same address and amount,
+     * and pays a higher fee.
+     */
+    fun replacesFaithfully(psbt: Psbt, wallet: Wallet, txid: String): Boolean {
+        if (!isReplaceableSend(wallet, txid)) return false
+        val original = wallet.getTx(Txid.fromString(txid))?.transaction ?: return false
+        return original.use { old ->
+            psbt.extractTxUncheckedFeeRate().use { new ->
+                val spent = new.input().map { it.previousOutput.key() }.toSet()
+                val paid = new.output().map { it.scriptPubkey.toBytes().toList() to it.value.toSat() }.toMutableList()
+                val keepsCoins = old.input().all { it.previousOutput.key() in spent }
+                val keepsPayments = old.output()
+                    .filter { wallet.derivationOfSpk(it.scriptPubkey)?.keychain != KeychainKind.INTERNAL }
+                    .all { out -> paid.remove(out.scriptPubkey.toBytes().toList() to out.value.toSat()) }
+                val oldFee = runCatching { wallet.calculateFee(old).toSat().toLong() }.getOrNull()
+                val newFee = runCatching { inputsOf(psbt, new).sumOf { it.sats } - new.output().sumOf { it.value.toSat().toLong() } }
+                    .getOrNull()
+                keepsCoins && keepsPayments && oldFee != null && newFee != null && newFee > oldFee
+            }
+        }
+    }
+
     // The txid of a send [bump] can replace at [feeRateSatPerVb], or the refusal saying why not.
     private fun checkBumpable(wallet: Wallet, txid: String, feeRateSatPerVb: Long): Txid {
         val id = runCatching { Txid.fromString(txid) }.getOrNull()
-        return when {
-            feeRateSatPerVb < 1 -> throw SendRefusal.FeeRateOutOfRange()
-            id == null || !isReplaceableSend(wallet, txid) -> throw SendRefusal.NotReplaceable()
-            else -> id
+        val refusal = when {
+            feeRateSatPerVb < 1 -> SendRefusal.FeeRateOutOfRange()
+            id == null || !isReplaceableSend(wallet, txid) -> SendRefusal.NotReplaceable()
+            changeOutputs(wallet, txid) > 1 -> SendRefusal.ChangeUnclear()
+            else -> null
         }
+        return id?.takeIf { refusal == null } ?: throw refusal ?: SendRefusal.NotReplaceable()
     }
 
     private fun bumpRefusal(e: Throwable): Throwable = when (e) {
@@ -131,18 +172,30 @@ object OfflineSend {
     }
 
     /**
-     * Whether [txid] is a send of this wallet with no block yet whose every input signals it
-     * can be replaced (BIP 125), as the app's sends do.
+     * Whether [txid] is a send of this wallet with no block yet, every coin it spends this
+     * wallet's own, that signals it can be replaced (BIP 125: one input signalling is enough).
      */
     fun isReplaceableSend(wallet: Wallet, txid: String): Boolean {
         val canonical = runCatching { wallet.getTx(Txid.fromString(txid)) }.getOrNull() ?: return false
         if (canonical.chainPosition !is ChainPosition.Unconfirmed) return false
         return canonical.transaction.use { tx ->
-            wallet.sentAndReceived(tx).sent.toSat() > 0uL && tx.input().all { it.sequence < RBF_LIMIT }
+            wallet.sentAndReceived(tx).sent.toSat() > 0uL &&
+                tx.input().any { it.sequence < RBF_LIMIT } &&
+                tx.input().all { ownOutput(wallet, it.previousOutput) != null }
         }
     }
 
+    // How many outputs of the send [txid] go to the wallet's change path: bdk takes the last as
+    // the change it lowers, so with two it could lower one paid on purpose.
+    private fun changeOutputs(wallet: Wallet, txid: String): Int =
+        wallet.getTx(Txid.fromString(txid))?.transaction?.use { tx ->
+            tx.output().count { wallet.derivationOfSpk(it.scriptPubkey)?.keychain == KeychainKind.INTERNAL }
+        } ?: 0
+
     private const val RBF_LIMIT = 0xfffffffeu
+
+    // How bdk names a signature over every input and output (rust-bitcoin's PsbtSighashType text).
+    private val WHOLE_TX_SIGHASH = setOf("SIGHASH_ALL", "SIGHASH_DEFAULT")
 
     /**
      * A coin made by a send of this wallet that no block has yet, change or a payment to its own
@@ -184,6 +237,7 @@ object OfflineSend {
     }
 
     fun describe(psbt: Psbt, wallet: Wallet, network: Network): BuiltSend {
+        checkNetwork(wallet, network)
         val tx = psbt.extractTxUncheckedFeeRate()
         return tx.use {
             val inputs = inputsOf(psbt, tx)
@@ -213,6 +267,9 @@ object OfflineSend {
      */
     fun spendsOnlyOwnCoins(psbt: Psbt, wallet: Wallet, replaces: String? = null): Boolean = psbt.extractTxUncheckedFeeRate().use { tx ->
         val psbtInputs = psbt.input()
+        // Each coin once, and each signature over the whole transaction, as builds here ask.
+        if (tx.input().map { it.previousOutput.key() }.toSet().size != tx.input().size) return@use false
+        if (psbtInputs.any { it.sighashType != null && it.sighashType !in WHOLE_TX_SIGHASH }) return@use false
         // A replacement may also spend what the send it replaces spends, while that send waits.
         val replacedCoins = replaces?.takeIf { isReplaceableSend(wallet, it) }
             ?.let { id -> wallet.getTx(Txid.fromString(id))?.transaction?.use { r -> r.input().map { it.previousOutput.key() } } }
