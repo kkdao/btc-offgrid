@@ -177,10 +177,14 @@ signer, the two phones and the two radios.
   internet, signed on a signing device and sent by radio as above.
   It was confirmed in signet block 334198:
   [e1453328…5489d0b](https://mempool.space/signet/tx/e1453328e6302f4b488ac659a71d0152f40291212b3fef9fbec6b6f3e5489d0b).
-- **Not tried yet:** building the transaction on the sender phone;
-  scanning the signing device's QR straight into the sender phone, which
-  shows the fee; distance between the radios; a message passed through
-  other radios on the way to the exit; and any radio other than the T-Echo.
+- **Built on the phone, on signet, December 2026:** a transaction built
+  in the app on the P40 from its saved coins, scanned by the signing
+  device as a QR, signed, scanned back into the P40 and sent by radio to
+  the P20. It was confirmed in signet block 334688:
+  [2fab10e3…463653ca](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca).
+- **Not tried yet:** speed it up and a fee rate under 1 sat/vB on real
+  phones; distance between the radios; a message passed through other
+  radios on the way to the exit; and any radio other than the T-Echo.
 
 ## Limits today
 
