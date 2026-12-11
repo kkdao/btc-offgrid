@@ -4,6 +4,7 @@
 
 **Send a signed bitcoin transaction with no internet, by radio.**
 
+[Why btc-offgrid](#why-btc-offgrid) &nbsp;·&nbsp;
 [How it works](#how-it-works) &nbsp;·&nbsp;
 [What you need](#what-you-need) &nbsp;·&nbsp;
 [Get started](#get-started) &nbsp;·&nbsp;
@@ -14,9 +15,34 @@
 </div>
 
 > [!CAUTION]
-> **Beta, and still a work in progress.** Do not use it with real money.
+> **Beta.** Do not use it with real money.
 > Try it on signet, where coins have no value. Parts of it change from one
 > release to the next, and some have only been tried on two phones.
+
+## Why btc-offgrid
+
+- **No cables, and no computer to run it.** Each phone talks to its own
+  radio by Bluetooth, and the two radios reach each other by LoRa radio. An
+  old Huawei P20 works as the exit.
+- **The exit runs its own bitcoin node** inside the app, so it needs no
+  computer or node of yours. Tor, if you want it, needs a Tor app such as
+  Orbot.
+- **Build and sign with no internet.** The app builds the transaction from
+  the coins your wallet saw while online, and your signing device signs it
+  by QR.
+- **Few radio messages.** Each btc-offgrid message carries up to 209 bytes
+  of the transaction, so a usual payment's transaction fits in one or two.
+- **Encrypted on the radio.** Only the exit you picked can read the
+  transaction on the air. Your phone checks that the exit's answer names its
+  own transaction id. Check it online later to be sure it went out.
+- **The exit can check before it sends.** It asks a bitcoin server to run
+  Bitcoin Core's own test first, and stops a send that the test refuses for
+  a bad signature or a fee rate over 10,000 sat/vB.
+- **Ask the exit by radio.** If it uses a bitcoin server, get its fee rates
+  before you send, and ask later whether your send is in a block.
+- **Send with just the Meshtastic app.** A phone with only the Meshtastic
+  app and its own radio can send a signed transaction through an exit, as
+  encrypted direct messages of the network name and the transaction's hex.
 
 ## How it works
 
@@ -138,14 +164,22 @@ on mobile data only needs **Also use mobile data** turned on in Settings.
 
 ### What the exit checks
 
-Before its node gets a transaction, the exit tests it with Bitcoin Core's
-own test (testmempoolaccept) on a bitcoin server: mempool.space by default,
-through Tor when Tor is on. Only an absurdly high fee or a bad signature
-stops a send. Anything else the server dislikes is sent anyway, with a
-warning in the exit's list and on the sender. The same server gives the fee
-rates and answers "is it in a block?".
+Before its node gets a transaction, the exit tries to test it with Bitcoin
+Core's own test (testmempoolaccept) on a bitcoin server, mempool.space by
+default, through Tor when Tor is on. The server sees each transaction it
+tests. Whenever the test can't give a clear answer in time, for example when
+the server is down or slow, or your own server runs another network, the
+send goes on untested. Of the server's answers, only a bad signature or
+other broken script, or a fee rate over 10,000 sat/vB, stops a send. Some
+servers stop a script only when it breaks bitcoin's own rules, and pass one
+that only their relay rules refuse. Core checks scripts and that fee cap
+last, so a transaction it refuses earlier, for a low fee for example, is
+sent on with a warning, its signatures and fee rate unchecked. The warning
+shows in the exit's list, and on the sender when that message reaches it.
+The same server gives the fee rates and answers "is it in a block?".
 
-On the exit's Radio tab, **Use a bitcoin server** turns all of this off.
+On the exit's Radio tab, **Use a bitcoin server** turns all of this off, and
+every send then shows as untested.
 Under it, **Your own server** takes the address of your own mempool app,
 such as one on Umbrel or Start9, ending in `/api`. A `.onion` address needs
 Tor on in Settings. The app asks it for block 0 when you save it, and uses
@@ -155,7 +189,9 @@ refused, since anyone on the same Wi-Fi could answer for them.
 ### No app on the sender
 
 A phone with only the usual Meshtastic app can send through an exit too.
-Send the exit radio a direct message: the network, a space, then the signed
+Its radio must already know the exit radio's key, since the exit ignores,
+with no answer, a message not encrypted to it. Send the exit radio a direct
+message: the network, a space, then the signed
 transaction's hex, such as `signet 0200000000010...`. A long one can be
 split over several messages, the first starting with the network. The exit
 answers with the transaction id or the reason it didn't send it.
@@ -228,10 +264,11 @@ signer, the two phones and the two radios.
   to see your coins while it is online. After that, an outage of any length
   is fine, as long as an exit with internet is within reach. Until your internet is back,
   only the exit can see whether the transaction confirmed. Ask it by radio.
-- **The exit has to be within reach.** A radio reaches a limited distance,
-  which depends on the land and the antennas, and the radios pass a message
-  on through only a few other radios. An outage across a whole town or
-  country can leave every exit out of reach.
+- **The exit has to be within reach.** How far the radios reach has not been
+  tested yet. Distance, hills, buildings and the antennas all change it, and
+  how many other radios pass a message on is set on the radios themselves.
+  An outage across a whole town or country can leave every exit out of
+  reach.
 - **Single key wallets only.** The app builds for a wallet with one key.
   A multisig wallet still builds in a wallet such as Sparrow.
 - **You pick the fee rate.** The exit can send its server's rates by radio,
