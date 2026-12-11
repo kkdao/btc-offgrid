@@ -326,7 +326,7 @@ class SettingsViewModel(
                 action.enabled
             )
             _uiState.update { it.copy(useAlsoMobileData = action.enabled, isLoading = true) }
-            delay(2.seconds)
+            delay(RESTART_PAUSE)
             viewModelScope.sendEvent(SettingsEvents.OnNetworkPolicyChanged)
         }
     }
@@ -366,7 +366,7 @@ class SettingsViewModel(
                     isLoading = true,
                 )
             }
-            delay(2.seconds)
+            delay(RESTART_PAUSE)
             viewModelScope.sendEvent(SettingsEvents.OnBirthdayChanged)
         }
     }
@@ -381,7 +381,7 @@ class SettingsViewModel(
             )
             _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
             updateElectrumAddress()
-            delay(5.seconds)
+            delay(RESTART_PAUSE)
             viewModelScope.sendEvent(SettingsEvents.OnNetworkChanged)
         }
     }
@@ -421,7 +421,7 @@ class SettingsViewModel(
         viewModelScope.launch(dispatchers.io) {
             preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
             updateElectrumAddress()
-            delay(2.seconds)
+            delay(RESTART_PAUSE)
             viewModelScope.sendEvent(SettingsEvents.OnElectrumPortChanged)
         }
     }
@@ -695,6 +695,12 @@ class SettingsViewModel(
     }
 
     companion object {
+
+        /**
+         * Long enough to see the setting took before the app restarts to use it. The setting is
+         * already on disk when the pause starts, so this is only for the eye.
+         */
+        private val RESTART_PAUSE = 1.seconds
         private const val TAG = "SettingsViewModel"
         private const val VALIDATION_DEBOUNCE_MS = 500L
         private const val RESCAN_POLL_INTERVAL_MS = 3000L

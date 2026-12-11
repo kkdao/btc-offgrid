@@ -324,6 +324,132 @@ private fun ScreenSettings(
                     }
                 }
 
+                // Network Section, first: changing it restarts the app, so it is picked before the key.
+                item {
+                    SectionCard(
+                        title = stringResource(R.string.network),
+                        icon = Icons.Outlined.NetworkCheck,
+                        isExpanded = uiState.isNetworkExpanded,
+                        onToggle = { onAction(SettingsAction.ToggleNetworkExpanded) },
+                        modifier = Modifier.animateItem(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            var expanded by remember { mutableStateOf(false) }
+
+                            ExposedDropdownMenuBox(
+                                expanded = expanded,
+                                onExpandedChange = { expanded = !expanded }
+                            ) {
+                                OutlinedTextField(
+                                    value = networkLabel(uiState.selectedNetwork),
+                                    readOnly = true,
+                                    onValueChange = { },
+                                    label = { Text(stringResource(R.string.select_a_network)) },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .menuAnchor()
+                                        .testTag("input_network")
+                                )
+
+                                ExposedDropdownMenu(
+                                    expanded = expanded,
+                                    onDismissRequest = { expanded = false }
+                                ) {
+                                    uiState.network.forEach { network ->
+                                        DropdownMenuItem(
+                                            text = { Text(networkLabel(network.name)) },
+                                            onClick = {
+                                                onAction(SettingsAction.OnNetworkSelected(network.name))
+                                                expanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            TerminalCard(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
+                                )
+                            ) {
+                                Text(
+                                    stringResource(R.string.the_application_will_be_restarted_to_update_the_network),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+
+                            if (uiState.enableAdvancedFeatures) {
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                OutlinedTextField(
+                                    value = uiState.electrumPortText,
+                                    enabled = !uiState.isLoading,
+                                    onValueChange = {
+                                        onAction(SettingsAction.OnElectrumPortChanged(it))
+                                    },
+                                    label = { Text(stringResource(R.string.electrum_server_port)) },
+                                    placeholder = { Text(uiState.defaultElectrumPort) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    isError = uiState.electrumPortError != null,
+                                    supportingText = {
+                                        Text(
+                                            uiState.electrumPortError?.let { stringResource(it) }
+                                                ?: stringResource(
+                                                    R.string.electrum_port_supporting_text,
+                                                    uiState.defaultElectrumPort,
+                                                )
+                                        )
+                                    },
+                                    keyboardOptions = KeyboardOptions.Default.copy(
+                                        keyboardType = KeyboardType.Number,
+                                        imeAction = ImeAction.Done,
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = { onAction(SettingsAction.OnClickApplyElectrumPort) }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("input_electrum_port")
+                                )
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                Button(
+                                    onClick = { onAction(SettingsAction.OnClickApplyElectrumPort) },
+                                    enabled = !uiState.isLoading &&
+                                        uiState.electrumPortText != uiState.savedElectrumPort,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("button_apply_electrum_port"),
+                                    shape = RoundedCornerShape(12.dp),
+                                ) {
+                                    Text(stringResource(R.string.apply_and_restart))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Stays reachable while Tor is on so it can always be turned off again.
+                if (uiState.enableAdvancedFeatures || torState.savedMode != TorMode.OFF) {
+                    item {
+                        TorSettingsSection(
+                            state = torState,
+                            onAction = onTorAction,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
+
                 item {
                     SectionCard(
                         title = stringResource(R.string.descriptors),
@@ -523,132 +649,6 @@ private fun ScreenSettings(
                                 }
                             }
                         }
-                    }
-                }
-
-                // Network Section: shown to everyone, so a tester can move to signet.
-                item {
-                    SectionCard(
-                        title = stringResource(R.string.network),
-                        icon = Icons.Outlined.NetworkCheck,
-                        isExpanded = uiState.isNetworkExpanded,
-                        onToggle = { onAction(SettingsAction.ToggleNetworkExpanded) },
-                        modifier = Modifier.animateItem(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            var expanded by remember { mutableStateOf(false) }
-
-                            ExposedDropdownMenuBox(
-                                expanded = expanded,
-                                onExpandedChange = { expanded = !expanded }
-                            ) {
-                                OutlinedTextField(
-                                    value = networkLabel(uiState.selectedNetwork),
-                                    readOnly = true,
-                                    onValueChange = { },
-                                    label = { Text(stringResource(R.string.select_a_network)) },
-                                    trailingIcon = {
-                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .menuAnchor()
-                                        .testTag("input_network")
-                                )
-
-                                ExposedDropdownMenu(
-                                    expanded = expanded,
-                                    onDismissRequest = { expanded = false }
-                                ) {
-                                    uiState.network.forEach { network ->
-                                        DropdownMenuItem(
-                                            text = { Text(networkLabel(network.name)) },
-                                            onClick = {
-                                                onAction(SettingsAction.OnNetworkSelected(network.name))
-                                                expanded = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            TerminalCard(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                                )
-                            ) {
-                                Text(
-                                    stringResource(R.string.the_application_will_be_restarted_to_update_the_network),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-
-                            if (uiState.enableAdvancedFeatures) {
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                OutlinedTextField(
-                                    value = uiState.electrumPortText,
-                                    enabled = !uiState.isLoading,
-                                    onValueChange = {
-                                        onAction(SettingsAction.OnElectrumPortChanged(it))
-                                    },
-                                    label = { Text(stringResource(R.string.electrum_server_port)) },
-                                    placeholder = { Text(uiState.defaultElectrumPort) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    isError = uiState.electrumPortError != null,
-                                    supportingText = {
-                                        Text(
-                                            uiState.electrumPortError?.let { stringResource(it) }
-                                                ?: stringResource(
-                                                    R.string.electrum_port_supporting_text,
-                                                    uiState.defaultElectrumPort,
-                                                )
-                                        )
-                                    },
-                                    keyboardOptions = KeyboardOptions.Default.copy(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done,
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = { onAction(SettingsAction.OnClickApplyElectrumPort) }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("input_electrum_port")
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Button(
-                                    onClick = { onAction(SettingsAction.OnClickApplyElectrumPort) },
-                                    enabled = !uiState.isLoading &&
-                                        uiState.electrumPortText != uiState.savedElectrumPort,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("button_apply_electrum_port"),
-                                    shape = RoundedCornerShape(12.dp),
-                                ) {
-                                    Text(stringResource(R.string.apply_and_restart))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Stays reachable while Tor is on so it can always be turned off again.
-                if (uiState.enableAdvancedFeatures || torState.savedMode != TorMode.OFF) {
-                    item {
-                        TorSettingsSection(
-                            state = torState,
-                            onAction = onTorAction,
-                            modifier = Modifier.animateItem(),
-                        )
                     }
                 }
 

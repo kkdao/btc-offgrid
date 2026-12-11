@@ -3,6 +3,9 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 import android.Manifest
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import android.content.Context
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import android.os.PowerManager
+import android.net.Uri
 import android.content.Intent
 import android.location.LocationManager
 import android.provider.Settings
@@ -34,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -433,6 +437,7 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
             switchTag = "toggle_sender_only",
             onChange = { onAction(RadioAction.OnToggleSenderOnly(it)) },
         )
+        if (uiState.isExit) KeepRunning()
         if (uiState.needsRestart) {
             TerminalButton(
                 text = stringResource(R.string.radio_restart),
@@ -679,3 +684,47 @@ private fun ScreenRadioPreview() {
         }
     }
 }
+
+/**
+ * An exit is left on all night: Android's battery saving, and on Huawei phones their own App
+ * launch setting, stop it in the background. Asks Android to let it run and says where the
+ * Huawei setting is. Read again each time the app comes back, so the button goes once allowed.
+ */
+@Composable
+private fun KeepRunning() {
+    val context = LocalContext.current
+    var isAllowed by remember { mutableStateOf(isBatteryFree(context)) }
+    LifecycleResumeEffect(Unit) {
+        isAllowed = isBatteryFree(context)
+        onPauseOrDispose { }
+    }
+    val isHuawei = Build.MANUFACTURER.equals("HUAWEI", ignoreCase = true) ||
+        Build.MANUFACTURER.equals("HONOR", ignoreCase = true)
+    if (isAllowed && !isHuawei) return
+    HorizontalDivider(color = TerminalColors.Line)
+    if (!isAllowed) {
+        TerminalHint(stringResource(R.string.radio_keep_running_hint))
+        TerminalButton(
+            text = stringResource(R.string.radio_keep_running),
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
+                    )
+                }.onFailure {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                }
+            },
+            kind = TerminalButtonKind.SOLID,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("radio_keep_running"),
+        )
+    } else {
+        TerminalHint(stringResource(R.string.radio_keep_running_done))
+    }
+    if (isHuawei) TerminalHint(stringResource(R.string.radio_keep_running_huawei))
+}
+
+private fun isBatteryFree(context: Context): Boolean =
+    context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true

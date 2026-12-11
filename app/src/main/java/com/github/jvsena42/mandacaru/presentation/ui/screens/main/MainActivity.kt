@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -356,11 +357,18 @@ private fun MainScreen(
             }
         }
     }
-    val pages = Destinations.entries
-    val pagerState = rememberPagerState(
-        initialPage = pages.indexOf(Destinations.NODE),
-        pageCount = { pages.size }
-    )
+    // A phone that runs no node has nothing to show on Node and Blockchain, so it opens on
+    // Transactions, the tab it is used for, and shows only the tabs it can use.
+    val isSenderOnly = isNodeOff == true
+    val pages = remember(isSenderOnly) {
+        if (isSenderOnly) Destinations.entries - setOf(Destinations.NODE, Destinations.BLOCKCHAIN) else Destinations.entries
+    }
+    val pagerState = key(isSenderOnly) {
+        rememberPagerState(
+            initialPage = pages.indexOf(if (isSenderOnly) Destinations.TRANSACTION else Destinations.NODE),
+            pageCount = { pages.size }
+        )
+    }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 

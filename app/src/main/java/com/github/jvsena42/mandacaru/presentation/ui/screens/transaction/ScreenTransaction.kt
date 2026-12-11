@@ -236,29 +236,6 @@ fun ScreenTransactionContent(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    TransactionLookupCard(
-                        uiState = uiState,
-                        onAction = onAction,
-                        focusManager = focusManager,
-                        needsDescriptor = needsDescriptor,
-                        onAddDescriptor = onAddDescriptor,
-                    )
-
-                    AnimatedVisibility(
-                        visible = uiState.searchResult != null,
-                        enter = revealEnterTransition(),
-                        exit = revealExitTransition(),
-                    ) {
-                        Column {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            uiState.searchResult?.result?.let { tx ->
-                                TransactionDetailsCard(tx)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
                     if (sendState.isShown(needsDescriptor)) {
                         SendCard(
                             uiState = sendState,
@@ -278,6 +255,31 @@ fun ScreenTransactionContent(
                         uiState = uiState,
                         onAction = onAction,
                     )
+
+                    // Looking a transaction up needs the node: last, under what a sender came for.
+                    // The send card above already asks for the key, so this one doesn't again.
+                    // A phone with no node can't look anything up, so it isn't offered there.
+                    if (!uiState.isNodeOff) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        TransactionLookupCard(
+                            uiState = uiState,
+                            onAction = onAction,
+                            focusManager = focusManager,
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.searchResult != null,
+                        enter = revealEnterTransition(),
+                        exit = revealExitTransition(),
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            uiState.searchResult?.result?.let { tx ->
+                                TransactionDetailsCard(tx)
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(16.dp + bottomContentPadding))
                 }
