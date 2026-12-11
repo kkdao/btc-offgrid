@@ -73,6 +73,28 @@ class OffgridSenderTest {
         assertEquals(OffgridSender.ConfirmStatus.Answered(TxState.WAITING, 0), asked.await())
     }
 
+    @Test
+    fun `an answer heard before the ask's delivery ends is used at once`() = runTest {
+        val txid = ByteArray(32) { 7 }
+        link.onSend = { _, _ ->
+            link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.WAITING)))
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val asked = async { sender.askConfirmation(exit, txid) }.also { runCurrent() }
+        assertTrue("answered without waiting for the delivery", asked.isCompleted)
+        assertEquals(OffgridSender.ConfirmStatus.Answered(TxState.WAITING, 0), asked.await())
+
+        link.onSend = { _, _ ->
+            link.receive(exit, status())
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val status = async { sender.askStatus(exit) }.also { runCurrent() }
+        advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS + 1)
+        runCurrent()
+        assertTrue("answered without waiting for the delivery", status.isCompleted)
+        assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), status.await())
+    }
+
     private fun feeRates(attempt: Int = ATTEMPT, network: OffgridNetwork = OffgridNetwork.BITCOIN) =
         OffgridMessage.FeeRates(attempt, network.code, 25, 9, 3, 1, 60)
 

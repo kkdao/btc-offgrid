@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -197,10 +198,10 @@ class OffgridSender(
                     }
                 }
             }
-            val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
+            val (sent, early) = sendOrHear(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)), status)
             // A status already heard counts even when the ask's acknowledgement was lost.
             if (sent is SendResult.Failed) yield()
-            val heard = if (sent is SendResult.Failed && !status.isCompleted) {
+            val heard = early ?: if (sent is SendResult.Failed && !status.isCompleted) {
                 null
             } else {
                 withTimeoutOrNull(resultTimeoutMs) { status.await() }
@@ -219,6 +220,24 @@ class OffgridSender(
             coroutineContext.cancelChildren()
             result
         }
+    }
+
+    /**
+     * Sends [bytes] to [exit] and waits for its delivery, unless [answer] is heard first: then
+     * the answer is used at once, with no wait for an acknowledgement that may have been lost.
+     * When delivery ends first, the caller still gives the answer its whole wait.
+     */
+    private suspend fun <T> CoroutineScope.sendOrHear(exit: Long, bytes: ByteArray, answer: CompletableDeferred<T>): Pair<SendResult?, T?> {
+        val sending = async { link.send(exit, bytes) }
+        val early = select<T?> {
+            answer.onAwait { it }
+            sending.onAwait { null }
+        }
+        if (early != null) {
+            sending.cancel()
+            return null to early
+        }
+        return sending.await() to null
     }
 
     /** What the exit said about a transaction asked with [askConfirmation]. */
@@ -246,10 +265,10 @@ class OffgridSender(
                     if (heard.attempt == attempt && heard.txid.contentEquals(txid)) reply.complete(heard)
                 }
             }
-            val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.ConfirmAsk(attempt, network.code, txid)))
+            val (sent, early) = sendOrHear(exit, OffgridCodec.encode(OffgridMessage.ConfirmAsk(attempt, network.code, txid)), reply)
             // An answer already heard counts even when the ask's acknowledgement was lost.
             if (sent is SendResult.Failed) yield()
-            val heard = if (sent is SendResult.Failed && !reply.isCompleted) {
+            val heard = early ?: if (sent is SendResult.Failed && !reply.isCompleted) {
                 null
             } else {
                 withTimeoutOrNull(resultTimeoutMs) { reply.await() }
