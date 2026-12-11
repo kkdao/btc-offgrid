@@ -20,7 +20,7 @@ data class WalletChoice(
     val isInUse: Boolean,
     /** The account number, the path's third step, when it isn't 0; null otherwise. */
     val account: Long? = null,
-    /** The key is one of the public test seed's account keys, whatever fingerprint is written. */
+    /** Every key in it is the public test seed's (see [of]). */
     private val isTestKey: Boolean = false,
 ) {
     enum class Type { NATIVE_SEGWIT, NESTED_SEGWIT, TAPROOT, LEGACY, MULTISIG, OTHER }
@@ -29,7 +29,7 @@ data class WalletChoice(
      * The key comes from the 12 words "abandon ... about" printed in every developer guide:
      * anyone can spend its coins.
      */
-    val isPublicTestSeed: Boolean get() = isTestKey || fingerprint == PUBLIC_TEST_FINGERPRINT
+    val isPublicTestSeed: Boolean get() = isTestKey
 
     companion object {
         /** The master fingerprint of "abandon abandon ... abandon about" with no passphrase. */
@@ -38,6 +38,9 @@ data class WalletChoice(
         private val FINGERPRINT = Regex("""\[([0-9a-fA-F]{8})[/\]]""")
         private val ACCOUNT = Regex("""\[[0-9a-fA-F]{8}/[0-9]+[hH']/[0-9]+[hH']/([0-9]+)[hH']""")
         private val EXTENDED_KEY = Regex("""[xt]pub[1-9A-HJ-NP-Za-km-z]{100,115}""")
+
+        // A key with the fingerprint written before it, if any.
+        private val KEY_EXPRESSION = Regex("""(?:\[([0-9a-fA-F]{8})[^\]]*\])?([xt]pub[1-9A-HJ-NP-Za-km-z]{100,115})""")
         private const val TEST_WORDS =
             "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
@@ -53,7 +56,7 @@ data class WalletChoice(
                         Descriptor.newBip49(secret, KeychainKind.EXTERNAL, kind),
                         Descriptor.newBip84(secret, KeychainKind.EXTERNAL, kind),
                         Descriptor.newBip86(secret, KeychainKind.EXTERNAL, kind),
-                    ).mapNotNull { d -> d.use { EXTENDED_KEY.find(it.toString())?.value } }
+                    ).mapNotNull { d -> d.use { EXTENDED_KEY.find(it.toString())?.value?.let(::keyItself) } }
                 }.toSet()
             }.getOrDefault(emptySet())
         }
@@ -70,8 +73,29 @@ data class WalletChoice(
             }
             val fingerprint = FINGERPRINT.find(text)?.groupValues?.get(1)?.lowercase()
             val account = ACCOUNT.find(text)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it != 0L }
-            val isTestKey = EXTENDED_KEY.findAll(text).any { it.value in TEST_KEYS }
+            // Anyone can spend only when every key is the test seed's: one of its account keys
+            // (matched by the key and chain code, whatever parent data the QR wrote), or one the
+            // signer says comes from it by its fingerprint. With no key, the fingerprint alone.
+            val keys = KEY_EXPRESSION.findAll(text).toList()
+            val isTestKey = if (keys.isEmpty()) {
+                fingerprint == PUBLIC_TEST_FINGERPRINT
+            } else {
+                keys.all { k ->
+                    k.groupValues[1].lowercase() == PUBLIC_TEST_FINGERPRINT || keyItself(k.groupValues[2]) in TEST_KEYS
+                }
+            }
             return WalletChoice(descriptor, fingerprint, type, network, isInUse, account, isTestKey)
         }
+
+        // An extended key's chain code and public key, without the version, depth, parent and
+        // child number a QR may write differently for the same key.
+        private fun keyItself(extendedKey: String): String? =
+            com.github.jvsena42.mandacaru.domain.wallet.DescriptorUtils.base58CheckDecode(extendedKey)
+                ?.takeIf { it.size == EXTENDED_KEY_SIZE }
+                ?.copyOfRange(CHAIN_CODE_AT, EXTENDED_KEY_SIZE)
+                ?.joinToString("") { "%02x".format(it) }
+
+        private const val EXTENDED_KEY_SIZE = 78
+        private const val CHAIN_CODE_AT = 13
     }
 }

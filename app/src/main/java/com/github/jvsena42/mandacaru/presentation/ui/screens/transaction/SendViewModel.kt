@@ -81,6 +81,8 @@ class SendViewModel(
     val uiState = _uiState.asStateFlow()
 
     private var spendable: SpendableDescriptor? = null
+    // The wallet a build or speed it up runs for, until its draft is kept: the card stays on it.
+    private var building: SpendableDescriptor? = null
     private var loadJob: Job? = null
     private var nodeWait: Job? = null
 
@@ -129,7 +131,11 @@ class SendViewModel(
             is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text, error = "") }
             SendAction.OnBuild -> build()
             SendAction.OnShowQr -> _uiState.update {
-                it.copy(isQrVisible = it.built != null && it.hold == null && !it.isSentNotRecorded)
+                if (it.isDraftOtherNetwork) {
+                    it.copy(isQrVisible = false, error = DRAFT_OTHER_NETWORK)
+                } else {
+                    it.copy(isQrVisible = it.built != null && it.hold == null && !it.isSentNotRecorded)
+                }
             }
             SendAction.OnDismissQr -> _uiState.update { it.copy(isQrVisible = false) }
             SendAction.OnStartOver -> startOver()
@@ -160,6 +166,8 @@ class SendViewModel(
                 else -> it.copy(error = NOT_CLEARED)
             }
         }
+        // The card goes back to the wallet in use now, which may have changed while it waited.
+        if (cleared) load()
     }
 
     /**
@@ -176,6 +184,7 @@ class SendViewModel(
             return
         }
         _uiState.update { it.copy(isBuilding = true, error = "") }
+        building = picked
         viewModelScope.launch { keepBuilt(picked, store.bump(picked, txid, feeRate)) }
     }
 
@@ -216,15 +225,31 @@ class SendViewModel(
                 wallets.importOnce(network, usableFirst.map { keptText(it, network) })
             }
             val kept = network?.let { wallets.list(it) }
-            // A waiting draft keeps the wallet it was built from in use, whatever the list says
-            // now: the card shows the coins and name of the wallet whose coins it spends.
-            val draftWallet = pending.current()?.wallet?.takeIf { it.network == network }
+            // A waiting draft, or a build still running, keeps its wallet in use whatever the list
+            // says now, on whatever network it was built: the card shows the coins and name of the
+            // wallet whose coins it spends. One of another network is held from the signer below.
+            val draftWallet = pending.current()?.wallet ?: building
             val wallet = walletToShow(network, draftWallet, kept, senderOnly, node, status)
             val picked = (wallet as? SendWallet.Picked)?.descriptor
-            val choices = kept.orEmpty().mapIndexed { i, text ->
-                WalletChoice.of(text, network, isInUse = if (picked != null) text == picked.text else i == 0)
+            val drafted = picked?.takeIf { draftWallet != null }
+            val listed = kept.orEmpty().mapIndexed { i, text ->
+                WalletChoice.of(text, network, isInUse = if (drafted != null) text == drafted.text else i == 0)
             }
+            // A draft's wallet no longer in the list is still named, with its warnings.
+            val choices = if (drafted != null && listed.none { it.isInUse }) {
+                listOf(WalletChoice.of(drafted.text, drafted.network, isInUse = true)) + listed
+            } else {
+                listed
+            }
+            if (picked != spendable) _uiState.update { it.copy(receive = null, receiveWallet = null) }
             spendable = picked
+            val otherNetwork = network != null && picked != null && picked.network != network
+            _uiState.update {
+                it.copy(
+                    isDraftOtherNetwork = otherNetwork,
+                    isQrVisible = it.isQrVisible && !otherNetwork,
+                )
+            }
             if (picked == null) {
                 _uiState.update { it.copy(wallet = wallet, wallets = choices, history = emptyList(), isSyncing = false, syncNote = "") }
             } else {
@@ -248,9 +273,10 @@ class SendViewModel(
             draftWallet != null -> SendWallet.Picked(draftWallet)
             kept == null -> SendWallet.SavedUnreadable
             kept.isNotEmpty() -> pick(listOf(SpendableDescriptor.check(kept.first(), network)))
+            senderOnly -> SendWallet.NoneSaved
             // Once the node's wallets were copied in, an empty list means the user removed
             // them: the node's copy doesn't put one back.
-            senderOnly || wallets.imported(network) != false -> SendWallet.NoneSaved
+            wallets.imported(network) != false -> SendWallet.NoWallet
             node != null && node.network != network.name -> SendWallet.Unusable(SendWallet.Reason.NODE_OTHER_NETWORK)
             !status.isKnown -> SendWallet.Loading
             // Its descriptors are copied in once the node counts as running; until then the
@@ -508,6 +534,7 @@ class SendViewModel(
             return
         }
         _uiState.update { it.copy(isBuilding = true, error = "") }
+        building = picked
         viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate))) }
     }
 
@@ -523,7 +550,7 @@ class SendViewModel(
         result
             .onSuccess { built ->
                 // Not kept means not checked after a restart, so it isn't offered to the signer.
-                pending.set(built, picked)
+                pending.setIfNone(built, picked)
                     .onSuccess { _uiState.update { it.copy(isBuilding = false, built = built) } }
                     .onFailure { e ->
                         _uiState.update { it.copy(isBuilding = false, error = "$NOT_KEPT (${e.message})") }
@@ -533,8 +560,9 @@ class SendViewModel(
                 val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
                 _uiState.update { it.copy(isBuilding = false, error = text) }
             }
+        building = null
         // The change address the build used is saved, so refresh what the card shows.
-        store.summary(picked).getOrNull()?.let { summary ->
+        store.summary(picked).getOrNull()?.takeIf { spendable == picked }?.let { summary ->
             _uiState.update {
                 val readAt = (it.wallet as? SendWallet.Ready)?.readAt
                 it.copy(wallet = SendWallet.Ready(summary, picked.hasKeyOrigin, readAt))
@@ -573,6 +601,8 @@ class SendViewModel(
         const val NOTE_TAP_TO_READ =
             "These are the coins this phone saved before. To read them again, connect to Wi-Fi and tap Read the coins again."
         const val RECEIVE_FAILED = "Couldn't get a receive address from the wallet on this phone."
+        const val DRAFT_OTHER_NETWORK =
+            "This transaction was built on another network than the one picked in Settings. Pick that network to sign it, or start over."
         const val SENDING_OR_START_OVER = "Send or start over the built transaction before building another."
         const val WALLET_BUSY = "Send or start over the built transaction before changing the wallet."
         const val WALLET_NOT_CHANGED = "Couldn't change the wallets kept on this phone. Try again."
@@ -618,6 +648,8 @@ data class SendUiState(
     val isSyncing: Boolean = false,
     /** The receive address on show; null when none is. */
     val receive: ReceiveAddress? = null,
+    /** A waiting draft was built on another network than the one picked: not offered to the signer. */
+    val isDraftOtherNetwork: Boolean = false,
     /** The wallet [receive] comes from, named on the sheet. */
     val receiveWallet: WalletChoice? = null,
     // Receive was tapped and waits for the wallet, which a coin read holds until it ends.

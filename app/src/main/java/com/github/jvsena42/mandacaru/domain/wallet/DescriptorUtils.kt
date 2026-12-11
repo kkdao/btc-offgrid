@@ -370,7 +370,8 @@ object DescriptorUtils {
     private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
     @Suppress("ReturnCount")
-    private fun base58CheckDecode(input: String): ByteArray? {
+    /** The payload of base58check text [input], or null when it isn't that or its checksum fails. */
+    fun base58CheckDecode(input: String): ByteArray? {
         val decoded = base58Decode(input) ?: return null
         if (decoded.size < CHECKSUM_LENGTH) return null
 

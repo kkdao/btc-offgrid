@@ -104,4 +104,24 @@ class SavedWalletsTest {
         assertFalse(unreadable.importOnce(Network.SIGNET, listOf("node")))
         assertEquals("SIGNET old", preferences.strings[PreferenceKeys.OFFLINE_WALLET_DESCRIPTORS])
     }
+
+    @Test
+    fun `a node with no wallet yet doesn't stop one it lists later from being copied in`() = runTest {
+        val wallets = SavedWallets(com.github.jvsena42.mandacaru.fakes.MapPreferences())
+
+        assertFalse(wallets.importOnce(Network.SIGNET, emptyList()))
+        assertTrue(wallets.importOnce(Network.SIGNET, listOf("node1")))
+        assertEquals(listOf("node1"), wallets.list(Network.SIGNET))
+    }
+
+    @Test
+    fun `a wallet removed before the node's were copied in doesn't come back from the node`() = runTest {
+        val wallets = SavedWallets(com.github.jvsena42.mandacaru.fakes.MapPreferences())
+        wallets.add(Network.SIGNET, "mine")
+
+        wallets.remove(Network.SIGNET, "mine")
+
+        assertFalse(wallets.importOnce(Network.SIGNET, listOf("mine")))
+        assertEquals(emptyList<String>(), wallets.list(Network.SIGNET))
+    }
 }

@@ -771,7 +771,8 @@ class SendViewModelTest {
         vm.onAction(SendAction.OnRemoveWallet(inUse))
         advanceUntilIdle()
 
-        assertEquals(SendWallet.NoneSaved, vm.uiState.value.wallet)
+        // As on a phone whose node never had one.
+        assertEquals(SendWallet.NoWallet, vm.uiState.value.wallet)
         vm.onAction(SendAction.OnShowReceive)
         advanceUntilIdle()
         assertNull(vm.uiState.value.receive)
@@ -788,6 +789,24 @@ class SendViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, (vm.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+    }
+
+    @Test
+    fun `a draft built on another network than the one picked now is not shown to the signer`() = runTest(dispatcher) {
+        fund(50_000)
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)
+        pending.set(WalletFixtures.built(), WalletFixtures.spendable()).getOrThrow()
+        preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "BITCOIN"
+        senderOnly = true
+        val vm = viewModel()
+
+        vm.onAction(SendAction.OnShowQr)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isDraftOtherNetwork)
+        assertFalse(vm.uiState.value.isQrVisible)
+        assertTrue(vm.uiState.value.error.startsWith("This transaction was built on another network"))
+        assertEquals(WalletFixtures.spendable().text, vm.uiState.value.wallets.single { it.isInUse }.descriptor)
     }
 
     @Test

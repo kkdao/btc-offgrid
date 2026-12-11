@@ -129,28 +129,49 @@ object OfflineSend {
 
     /**
      * Whether [psbt] replaces the waiting send [txid] of [wallet] as speed it up builds it: that
-     * send still waits and can be replaced, [psbt] spends every coin it spent, pays each of its
-     * payments (every output not to the wallet's change path) with the same address and amount,
-     * and pays a higher fee.
+     * send can still be sped up ([canBump]); [psbt] spends every coin it spent, and any coin it
+     * adds is one a block has; its payments (every output not to the wallet's change path) are
+     * exactly the old ones, no more; it has at most one change output; and it pays a higher fee
+     * rate and at least 1 sat/vB of its own size more in fee (BIP 125 rule 4).
      */
     fun replacesFaithfully(psbt: Psbt, wallet: Wallet, txid: String): Boolean {
-        if (!isReplaceableSend(wallet, txid)) return false
+        if (!canBump(wallet, txid)) return false
         val original = wallet.getTx(Txid.fromString(txid))?.transaction ?: return false
+        val isChange = { out: org.bitcoindevkit.TxOut -> wallet.derivationOfSpk(out.scriptPubkey)?.keychain == KeychainKind.INTERNAL }
+        // Every output not to the change path, as script and amount, in an order of their own.
+        val payments = { tx: Transaction ->
+            tx.output().filter { !isChange(it) }
+                .map { it.scriptPubkey.toBytes().joinToString("") { b -> "%02x".format(b) } + ":" + it.value.toSat() }
+                .sorted()
+        }
         return original.use { old ->
             psbt.extractTxUncheckedFeeRate().use { new ->
-                val spent = new.input().map { it.previousOutput.key() }.toSet()
-                val paid = new.output().map { it.scriptPubkey.toBytes().toList() to it.value.toSat() }.toMutableList()
-                val keepsCoins = old.input().all { it.previousOutput.key() in spent }
-                val keepsPayments = old.output()
-                    .filter { wallet.derivationOfSpk(it.scriptPubkey)?.keychain != KeychainKind.INTERNAL }
-                    .all { out -> paid.remove(out.scriptPubkey.toBytes().toList() to out.value.toSat()) }
+                val oldCoins = old.input().map { it.previousOutput.key() }.toSet()
+                val keepsCoins = new.input().map { it.previousOutput.key() }.containsAll(oldCoins)
+                val addsOnlyMined = new.input().filter { it.previousOutput.key() !in oldCoins }
+                    .all { wallet.getUtxo(it.previousOutput)?.chainPosition is ChainPosition.Confirmed }
+                val samePayments = payments(old) == payments(new)
+                val oneChange = new.output().count { isChange(it) } <= 1
                 val oldFee = runCatching { wallet.calculateFee(old).toSat().toLong() }.getOrNull()
                 val newFee = runCatching { inputsOf(psbt, new).sumOf { it.sats } - new.output().sumOf { it.value.toSat().toLong() } }
                     .getOrNull()
-                keepsCoins && keepsPayments && oldFee != null && newFee != null && newFee > oldFee
+                val paysMore = oldFee != null && newFee != null && paysMoreThan(newFee, new, oldFee, old, wallet)
+                keepsCoins && addsOnlyMined && samePayments && oneChange && paysMore
             }
         }
     }
+
+    // A higher fee rate than the old send, and enough more fee to pay for its own size at 1 sat/vB.
+    private fun paysMoreThan(newFee: Long, new: Transaction, oldFee: Long, old: Transaction, wallet: Wallet): Boolean {
+        val network = wallet.network()
+        val newSize = signedVsize(new, wallet, network)
+        val unsigned = old.input().all { it.witness.isEmpty() && it.scriptSig.toBytes().isEmpty() }
+        val oldSize = if (unsigned) signedVsize(old, wallet, network) else old.vsize().toLong()
+        return newFee - oldFee >= newSize && newFee * oldSize > oldFee * newSize
+    }
+
+    /** Whether the send [txid] can be sped up: a waiting replaceable send with one change output at most. */
+    fun canBump(wallet: Wallet, txid: String): Boolean = isReplaceableSend(wallet, txid) && changeOutputs(wallet, txid) <= 1
 
     // The txid of a send [bump] can replace at [feeRateSatPerVb], or the refusal saying why not.
     private fun checkBumpable(wallet: Wallet, txid: String, feeRateSatPerVb: Long): Txid {
@@ -269,19 +290,26 @@ object OfflineSend {
         val psbtInputs = psbt.input()
         // Each coin once, and each signature over the whole transaction, as builds here ask.
         if (tx.input().map { it.previousOutput.key() }.toSet().size != tx.input().size) return@use false
-        if (psbtInputs.any { it.sighashType != null && it.sighashType !in WHOLE_TX_SIGHASH }) return@use false
+        // SIGHASH_DEFAULT exists only for taproot keys.
+        val taproot = wallet.publicDescriptor(KeychainKind.EXTERNAL).startsWith("tr(")
+        val whole = if (taproot) WHOLE_TX_SIGHASH else setOf("SIGHASH_ALL")
+        if (psbtInputs.any { it.sighashType != null && it.sighashType !in whole }) return@use false
         // A replacement may also spend what the send it replaces spends, while that send waits.
         val replacedCoins = replaces?.takeIf { isReplaceableSend(wallet, it) }
             ?.let { id -> wallet.getTx(Txid.fromString(id))?.transaction?.use { r -> r.input().map { it.previousOutput.key() } } }
             .orEmpty()
         tx.input().withIndex().all { (i, txIn) ->
             val input = psbtInputs.getOrNull(i)
-            val claimed = input?.witnessUtxo
-                ?: input?.nonWitnessUtxo?.output()?.getOrNull(txIn.previousOutput.vout.toInt())
             val coin = wallet.getUtxo(txIn.previousOutput)?.txout
                 ?: txIn.previousOutput.takeIf { it.key() in replacedCoins }?.let { ownOutput(wallet, it) }
-            claimed != null && coin != null && claimed.value.toSat() == coin.value.toSat() &&
-                claimed.scriptPubkey.toBytes().contentEquals(coin.scriptPubkey.toBytes())
+            // Each form the PSBT gives the coin in must be that coin: the whole parent transaction
+            // must also be the one the input names.
+            val witness = input?.witnessUtxo
+            val parent = input?.nonWitnessUtxo
+            val parentAgrees = parent == null ||
+                (parent.computeTxid().use { it.toString() } == txIn.previousOutput.txid.toString() &&
+                    sameOutput(parent.output().getOrNull(txIn.previousOutput.vout.toInt()), coin))
+            coin != null && (witness != null || parent != null) && (witness == null || sameOutput(witness, coin)) && parentAgrees
         }
     }
 
@@ -349,3 +377,7 @@ object OfflineSend {
         else -> SendRefusal.Other(message ?: javaClass.simpleName)
     }
 }
+
+// The same amount to the same script, both given.
+private fun sameOutput(a: org.bitcoindevkit.TxOut?, b: org.bitcoindevkit.TxOut?): Boolean =
+    a != null && b != null && a.value.toSat() == b.value.toSat() && a.scriptPubkey.toBytes().contentEquals(b.scriptPubkey.toBytes())

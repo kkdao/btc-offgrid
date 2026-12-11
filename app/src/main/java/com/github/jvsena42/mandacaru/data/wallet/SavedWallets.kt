@@ -47,9 +47,12 @@ class SavedWallets(private val preferences: PreferencesDataSource) {
         return changed && kept
     }
 
-    /** Forgets [descriptor] on [network]; the next one kept for that network is then in use. */
+    /**
+     * Forgets [descriptor] on [network]; the next one kept for that network is then in use. The
+     * node's copy of the list is then never copied in again, so the wallet doesn't come back.
+     */
     suspend fun remove(network: Network, descriptor: String): Boolean =
-        change { lines -> lines.filter { it != network.name + " " + descriptor } }
+        change { lines -> lines.filter { it != network.name + " " + descriptor } } && markImported(network)
 
     /** Whether the node's wallets for [network] were copied in already; null when it can't be read. */
     suspend fun imported(network: Network): Boolean? =
@@ -65,14 +68,20 @@ class SavedWallets(private val preferences: PreferencesDataSource) {
      */
     suspend fun importOnce(network: Network, descriptors: List<String>): Boolean {
         if (imported(network) != false) return false
+        // A node with none yet copies nothing: one it lists later is still copied in.
+        if (descriptors.isEmpty()) return false
         val kept = descriptors.all { keep(network, it) }
         if (!kept) return false
-        return runSuspendCatching {
-            val before = preferences.getString(PreferenceKeys.OFFLINE_WALLET_IMPORTED, "")
-            val names = (before.lines() + network.name).filter { it.isNotBlank() }
-            preferences.setString(PreferenceKeys.OFFLINE_WALLET_IMPORTED, names.joinToString("\n"))
-        }.isSuccess
+        return markImported(network)
     }
+
+    private suspend fun markImported(network: Network): Boolean = runSuspendCatching {
+        val before = preferences.getString(PreferenceKeys.OFFLINE_WALLET_IMPORTED, "")
+        val names = before.lines().filter { it.isNotBlank() }
+        if (network.name !in names) {
+            preferences.setString(PreferenceKeys.OFFLINE_WALLET_IMPORTED, (names + network.name).joinToString("\n"))
+        }
+    }.isSuccess
 
     /** When the coins of the wallet file [fileKey] were last read, in seconds; null if never. */
     suspend fun readAt(fileKey: String): Long? =

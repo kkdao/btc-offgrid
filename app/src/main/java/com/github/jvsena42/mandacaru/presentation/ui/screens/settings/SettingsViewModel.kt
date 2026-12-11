@@ -113,9 +113,12 @@ class SettingsViewModel(
             updateElectrumAddress()
         }
         observeDescriptors()
+        // Read again whenever the list changes, on this screen or the send card.
         viewModelScope.launch {
-            val kept = savedWallets.listFor(preferencesDataSource)
-            _uiState.update { it.copy(keptWallets = kept) }
+            savedWallets.version.collect {
+                val kept = savedWallets.listFor(preferencesDataSource)
+                _uiState.update { it.copy(keptWallets = kept) }
+            }
         }
         observeUpdateStatus()
         observeRescanState()
@@ -544,8 +547,9 @@ class SettingsViewModel(
                 }
                 return@launch
             }
-            florestaRpc.loadDescriptor(descriptor)
-                .collect { result ->
+            // A call that fails before it answers still ends the wait.
+            runSuspendCatching {
+                florestaRpc.loadDescriptor(descriptor).collect { result ->
                     result.onSuccess { _ ->
                         onSuccess()
                         // The node has it; the send card needs the phone's copy too.
@@ -560,6 +564,10 @@ class SettingsViewModel(
                     delay(2.seconds)
                     _uiState.update { it.copy(isLoading = false) }
                 }
+            }.onFailure { error ->
+                _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
+            }
+            _uiState.update { it.copy(isLoading = false) }
         }
     }
 
@@ -721,11 +729,14 @@ private fun loadRefusal(descriptor: String, network: Network?): String? {
     val unreadable = listOf(Network.BITCOIN, Network.SIGNET)
         .filter { SpendableDescriptor.check(descriptor, it) == SpendableCheck.Unreadable }
     return when {
+        network == null -> NETWORK_UNKNOWN
         unreadable.size == 2 -> UNREADABLE_KEY
         network != null && SpendableDescriptor.check(descriptor, network) == SpendableCheck.Unreadable -> OTHER_NETWORK_KEY
         else -> null
     }
 }
+private const val NETWORK_UNKNOWN =
+    "Couldn't read which network is picked, so the wallet isn't loaded. Pick the network again and retry."
 private const val WALLET_NOT_KEPT = "Couldn't keep this wallet on this phone. Try again."
 
 private suspend fun PreferencesDataSource.pickedNetwork(): Network? = bdkNetworkNamed(

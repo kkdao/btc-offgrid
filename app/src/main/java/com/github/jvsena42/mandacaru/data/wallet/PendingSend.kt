@@ -71,6 +71,15 @@ class PendingSend(private val file: File? = null) {
      * Keeps [send] as pending, as a new draft. Fails, keeping what was pending before, when it
      * can't be saved: a build the check would forget after a restart is not shown to the signer.
      */
+    /**
+     * Keeps [send] as pending only if nothing is pending: two builds finishing at once never
+     * replace each other's draft, nor one still to be sent or recorded.
+     */
+    fun setIfNone(send: BuiltSend, wallet: SpendableDescriptor): Result<Draft> = synchronized(lock) {
+        if (_draft.value != null) return Result.failure(IllegalStateException("a draft is pending"))
+        set(send, wallet)
+    }
+
     fun set(send: BuiltSend, wallet: SpendableDescriptor): Result<Draft> = synchronized(lock) {
         if (sendingId != null) return Result.failure(IllegalStateException("a draft is being sent"))
         val draft = Draft(UUID.randomUUID().toString(), send, wallet)
@@ -218,7 +227,9 @@ class PendingSend(private val file: File? = null) {
                 val fromPsbt = OfflineSend.coinsAndPayments(psbt, network)
                 fromPsbt.first == built.inputs &&
                     fromPsbt.second == built.outputs.map { it.address to it.sats } &&
-                    built.feeSats == built.inputs.sumOf { it.sats } - built.outputs.sumOf { it.sats }
+                    built.feeSats == built.inputs.sumOf { it.sats } - built.outputs.sumOf { it.sats } &&
+                    // Outputs above inputs is no transaction a node takes.
+                    built.feeSats > 0
             }
         }.getOrDefault(false)
         if (!agrees) return null

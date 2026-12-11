@@ -56,6 +56,42 @@ class SendChecksTest {
     }
 
     @Test
+    fun `a saved speed up that adds a payment out of the change is not taken as a replacement`() = runTest {
+        val store = OfflineWalletStore(folder.root)
+        funded(store, 50_000L to 0x11)
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        store.applySent(spendable, hexOf(first), 2).getOrThrow()
+        val waiting = txidOf(hexOf(first))
+        val faster = store.bump(spendable, waiting, 6).getOrThrow()
+        // Same coins, same payment, same higher fee, and 5,000 sats of the change paid elsewhere.
+        val other = org.bitcoindevkit.Address(OTHER_PAYEE, Network.SIGNET).use { it.scriptPubkey().toBytes() }
+        val extra = store.withWallet(spendable) { wallet, _ ->
+            PsbtEdit.withOutputs(faster.psbtBase64) { outs ->
+                outs.map { (script, sats) ->
+                    val isChange = wallet.derivationOfSpk(org.bitcoindevkit.Script(script))?.keychain == KeychainKind.INTERNAL
+                    script to if (isChange) sats - 5_000 else sats
+                } + (other to 5_000L)
+            }
+        }.getOrThrow()
+
+        store.withWallet(spendable) { wallet, _ ->
+            Psbt(faster.psbtBase64).use { assertTrue(OfflineSend.replacesFaithfully(it, wallet, waiting)) }
+            Psbt(extra).use { assertFalse(OfflineSend.replacesFaithfully(it, wallet, waiting)) }
+        }.getOrThrow()
+    }
+
+    @Test
+    fun `a draft asking a segwit v0 key for a taproot only signature type is not the wallet's`() = runTest {
+        val store = OfflineWalletStore(folder.root)
+        funded(store, 50_000L to 0x11)
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+
+        store.withWallet(spendable) { wallet, _ ->
+            Psbt(PsbtEdit.withSighash(built.psbtBase64, 0x00)).use { assertFalse(OfflineSend.spendsOnlyOwnCoins(it, wallet)) }
+        }.getOrThrow()
+    }
+
+    @Test
     fun `a send that spent a coin of someone else is not sped up`() = runTest {
         val store = OfflineWalletStore(folder.root)
         funded(store, 50_000L to 0x11)
@@ -175,6 +211,9 @@ class SendChecksTest {
 
     private companion object {
         const val PAYEE = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+
+        // BIP173's P2WSH example for testnets: not this wallet's either.
+        const val OTHER_PAYEE = "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7"
     }
 }
 
@@ -192,6 +231,33 @@ internal object PsbtEdit {
         p.inputs[0].pairs += byteArrayOf(0x03) to byteArrayOf(type.toByte(), 0, 0, 0)
         return write(p)
     }
+
+    /** [base64] with its outputs changed by [edit]; a new output gets an empty map. */
+    fun withOutputs(base64: String, edit: (List<Pair<ByteArray, Long>>) -> List<Pair<ByteArray, Long>>): String {
+        val p = parse(base64)
+        val txPair = p.global.pairs.first { it.first.contentEquals(byteArrayOf(0x00)) }
+        val newTx = Transaction(txPair.second).use { t ->
+            val outs = edit(t.output().map { it.scriptPubkey.toBytes() to it.value.toSat().toLong() })
+            val out = ByteArrayOutputStream()
+            out.write(le(t.version().toLong(), 4))
+            out.write(t.input().size)
+            t.input().forEach {
+                out.write(it.previousOutput.txid.serialize())
+                out.write(le(it.previousOutput.vout.toLong(), 4))
+                out.write(0)
+                out.write(le(it.sequence.toLong(), 4))
+            }
+            out.write(outs.size)
+            outs.forEach { (script, sats) -> out.write(le(sats, 8)); out.write(script.size); out.write(script) }
+            out.write(le(t.lockTime().toLong(), 4))
+            while (p.outputs.size < outs.size) p.outputs += Map(mutableListOf())
+            out.toByteArray()
+        }
+        p.global.pairs[p.global.pairs.indexOf(txPair)] = txPair.first to newTx
+        return write(p)
+    }
+
+    private fun le(value: Long, bytes: Int) = ByteArray(bytes) { (value shr (8 * it)).toByte() }
 
     fun duplicateFirstInput(base64: String): String {
         val p = parse(base64)

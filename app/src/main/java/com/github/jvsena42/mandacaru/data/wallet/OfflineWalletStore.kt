@@ -328,7 +328,7 @@ class OfflineWalletStore(
             feeSats = fee,
             height = height,
             time = time,
-            canSpeedUp = height == null && OfflineSend.isReplaceableSend(wallet, tx.computeTxid().use { it.toString() }),
+            canSpeedUp = height == null && OfflineSend.canBump(wallet, tx.computeTxid().use { it.toString() }),
             feeRateSatPerVb = fee?.let { it.toDouble() / tx.vsize().toLong() },
         )
     }.sortedWith(HISTORY_ORDER)
