@@ -177,7 +177,8 @@ warning. On Core 30 the two read the same, so the exit stops both. Core
 checks scripts and the fee cap last, so a transaction it refuses earlier,
 for a low fee for example, is sent on with a warning, its signatures and the
 10,000 sat/vB cap unchecked. The warning shows in the exit's list once its
-node takes the transaction, and on the sender when that message reaches it.
+node takes the transaction. The sender shows it beside the exit's answer
+when both reach it while it still waits on that send.
 The same server gives the fee rates and answers "is it in a block?".
 
 On the exit's Radio tab, **Use a bitcoin server** turns all of this off, and
@@ -196,10 +197,11 @@ Its radio must already know the exit radio's key, since the exit ignores,
 with no answer, a message not encrypted to it. Send the exit radio a direct
 message: the network, a space, then the signed
 transaction's hex, such as `signet 0200000000010...`. A long one can be
-split over several messages, the first starting with the network. When the
-exit sent it, it answers with the transaction id. Otherwise it answers with
-the reason when it can tell, and it may not answer at all, for example when
-the rest of the parts never come.
+split over several messages, the first starting with the network. When its
+node takes it, the exit answers with the transaction id. When its node may
+have taken it but the exit can't tell, the answer says so. Otherwise it
+answers with the reason, and it may give no final answer at all, for example
+when the rest of the parts never come.
 
 <table>
 <tr>
