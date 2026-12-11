@@ -85,7 +85,7 @@ class SendViewModelTest {
         val vm = SendViewModel(
             status, preferences, { node }, { senderOnly }, store, pending,
             nodeWaitLimit = kotlin.time.Duration.parse("1m"),
-            readFromPeers = null, exitChecker = checker, canAskExit = canAsk,
+            readFromPeers = null, exitChecker = checker, canAskExit = canAsk, exitId = settings.exitId,
         )
         runCurrent()
         assertFalse(vm.uiState.value.canAskExit)
@@ -105,7 +105,22 @@ class SendViewModelTest {
         runCurrent()
         assertFalse(vm.uiState.value.isAskingExit)
         assertTrue(vm.uiState.value.exitAskText, vm.uiState.value.exitAskText.startsWith("No answer from the exit"))
+        // Another exit picked: what the last one said no longer shows as this one's.
+        settings.setExitId(EXIT_ID + 1)
+        runCurrent()
+        assertEquals("", vm.uiState.value.exitAskText)
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
+    fun `a failed fee ask still shows when the last rates are too old to offer`() {
+        val old = com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates.Heard(
+            exitId = EXIT_ID, network = com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET,
+            fastTenths = 30, halfHourTenths = 20, minimumTenths = 1, fetchedAtMs = 0L,
+        )
+        val state = SendUiState(exitRates = old, exitAskText = "No answer from the exit.")
+        assertFalse(isAskExitTextShown(state, nowMs = 60_000L))
+        assertTrue(isAskExitTextShown(state, nowMs = 31 * 60_000L))
     }
 
     @Test
@@ -122,7 +137,7 @@ class SendViewModelTest {
         val vm = SendViewModel(
             status, preferences, { node }, { senderOnly }, store, pending,
             nodeWaitLimit = kotlin.time.Duration.parse("1m"),
-            readFromPeers = null, confirmAsker = asker,
+            readFromPeers = null, confirmAsker = asker, exitId = settings.exitId,
         )
         runCurrent()
         val txid = "ab".repeat(32)
@@ -142,6 +157,9 @@ class SendViewModelTest {
         runCurrent()
         assertEquals(null, vm.uiState.value.askingConfirmTxid)
         assertEquals("The exit's server says it is in block 12.", vm.uiState.value.confirmTexts[txid])
+        settings.setExitId(EXIT_ID + 1)
+        runCurrent()
+        assertTrue(vm.uiState.value.confirmTexts.isEmpty())
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 

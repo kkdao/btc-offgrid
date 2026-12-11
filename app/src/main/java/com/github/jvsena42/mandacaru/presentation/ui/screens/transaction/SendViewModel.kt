@@ -37,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -89,6 +90,8 @@ class SendViewModel(
     private val canAskExit: Flow<Boolean> = flowOf(false),
     /** Asks the picked exit whether a send is in a block; null for no radio. */
     private val confirmAsker: ConfirmAsker? = null,
+    /** The picked exit: what an exit said shows only while that exit is the one picked. */
+    private val exitId: Flow<Long?> = flowOf(null),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -99,6 +102,8 @@ class SendViewModel(
     private var building: SpendableDescriptor? = null
     private var loadJob: Job? = null
     private var nodeWait: Job? = null
+    // The exit picked now, so an answer from one picked before is never shown as this one's.
+    @Volatile private var exitNow: Long? = null
 
     init {
         viewModelScope.launch {
@@ -108,7 +113,17 @@ class SendViewModel(
         viewModelScope.launch { canAskExit.collect { can -> _uiState.update { it.copy(canAskExit = can) } } }
         exitChecker?.let { checker ->
             viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
-            viewModelScope.launch { checker.last.collect { check -> _uiState.update { it.copy(exitAskText = check?.text.orEmpty()) } } }
+            viewModelScope.launch {
+                combine(checker.last, exitId) { check, exit -> check?.takeIf { it.exitId == exit }?.text.orEmpty() }
+                    .collect { text -> _uiState.update { it.copy(exitAskText = text) } }
+            }
+        }
+        viewModelScope.launch {
+            // Another exit picked: what the last one said about sends no longer shows.
+            exitId.distinctUntilChanged().collect { exit ->
+                exitNow = exit
+                _uiState.update { it.copy(confirmTexts = emptyMap()) }
+            }
         }
         viewModelScope.launch {
             // A wallet loaded or removed in Settings shows here at once, Sender only included.
@@ -148,13 +163,14 @@ class SendViewModel(
         val asker = confirmAsker ?: return
         if (_uiState.value.askingConfirmTxid != null) return
         _uiState.update { it.copy(askingConfirmTxid = txid) }
+        val askedExit = exitNow
         viewModelScope.launch {
             val text = try {
                 asker.ask(txid)
             } finally {
                 _uiState.update { it.copy(askingConfirmTxid = null) }
             }
-            if (text != null) _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
+            if (text != null && exitNow == askedExit) _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
         }
     }
 

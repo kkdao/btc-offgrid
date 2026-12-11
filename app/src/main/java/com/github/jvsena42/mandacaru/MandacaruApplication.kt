@@ -185,6 +185,7 @@ val presentationModule = module {
             }.map { heard -> heard?.takeIf { it.network == runCatching { offgrid.network() }.getOrNull() } },
             exitChecker = get(),
             confirmAsker = ConfirmAsker(link = get(), settings = offgrid, log = get()),
+            exitId = offgrid.exitId,
             canAskExit = kotlinx.coroutines.flow.combine(get<RadioLink>().state, offgrid.exitId) { state, exit ->
                 state == RadioState.Connected && exit != null
             },

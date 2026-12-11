@@ -892,7 +892,7 @@ private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     ) {
         Text(stringResource(if (uiState.isAskingExit) R.string.send_asking_exit else R.string.send_ask_exit))
     }
-    if (uiState.exitRates == null && uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit) {
+    if (isAskExitTextShown(uiState, SystemClock.elapsedRealtime())) {
         Text(
             uiState.exitAskText,
             style = MaterialTheme.typography.bodySmall,
@@ -900,6 +900,13 @@ private fun AskExitLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
         )
     }
 }
+
+/**
+ * What the last ask said shows whenever no rate is offered, which includes rates that have
+ * grown too old to offer: an ask that brought none must never leave the form silent.
+ */
+internal fun isAskExitTextShown(uiState: SendUiState, nowMs: Long): Boolean =
+    uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit && exitRateOffer(uiState.exitRates, nowMs) == null
 
 private const val EXIT_RATE_TICK_MS = 30_000L
 private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
