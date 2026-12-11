@@ -200,9 +200,9 @@ class OfflineWalletStoreTest {
     @Test
     fun `the lowest speed up rate is the old rate plus a little over 1, rounded up to a tenth`() {
         // 141 sats over 141 vB is 1 sat/vB: 2.05, rounded up to 2.1.
-        assertEquals(21L, OfflineSend.lowestBumpTenths(141, 141))
+        assertEquals(21L, lowestBumpTenths(141, 141))
         // 423 over 141 is 3: 4.05 rounds up to 4.1.
-        assertEquals(41L, OfflineSend.lowestBumpTenths(423, 141))
+        assertEquals(41L, lowestBumpTenths(423, 141))
         assertEquals("2.1", tenthsText(21))
         assertEquals("2", tenthsText(20))
         assertEquals("0.1", tenthsText(1))

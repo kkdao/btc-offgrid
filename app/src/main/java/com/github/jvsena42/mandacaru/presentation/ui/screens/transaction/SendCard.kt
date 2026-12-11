@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import com.github.jvsena42.mandacaru.data.wallet.tenthsText
+import com.github.jvsena42.mandacaru.data.wallet.TENTHS
 import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -804,7 +805,7 @@ private fun feeEstimateSats(uiState: SendUiState): Long? {
         WalletChoice.Type.LEGACY -> VSIZE_PKH
         else -> return null
     }
-    return (tenths * vsize + 9) / 10
+    return (tenths * vsize + TENTHS - 1) / TENTHS
 }
 
 // One input and two outputs, signed, in vB: what a usual send with change weighs.

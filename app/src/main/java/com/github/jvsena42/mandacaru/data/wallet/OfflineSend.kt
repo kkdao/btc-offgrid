@@ -219,31 +219,8 @@ object OfflineSend {
             tx.output().count { wallet.derivationOfSpk(it.scriptPubkey)?.keychain == KeychainKind.INTERNAL }
         } ?: 0
 
-    /**
-     * The lowest rate, in tenths of a sat/vB, that speed it up can replace the waiting send
-     * [txid] at: its own rate plus the 1 sat/vB more that [replacesFaithfully] and bdk ask for,
-     * with a little room for the new send coming out a few bytes larger. Null when unknown.
-     */
-    fun lowestBumpTenths(wallet: Wallet, txid: String): Long? = runCatching {
-        val id = Txid.fromString(txid)
-        val fee = wallet.calculateFee(wallet.getTx(id)!!.transaction).toSat().toLong()
-        val size = wallet.getTx(id)!!.transaction.use { it.vsize().toLong() }
-        lowestBumpTenths(fee, size)
-    }.getOrNull()
-
-    /** [lowestBumpTenths] for a send that paid [feeSats] at [vsize] vB. */
-    fun lowestBumpTenths(feeSats: Long, vsize: Long): Long =
-        // (fee / size + 1.05) sat/vB, rounded up to a tenth, in whole numbers only.
-        (feeSats * TENTHS * 100 + BUMP_ROOM * vsize + vsize * 100 - 1) / (vsize * 100)
-
-    /** A fee rate of [tenths] tenths of a sat/vB: 1 sat/vB is 250 sat per 1000 weight units. */
-    internal fun feeRateOf(tenths: Long): FeeRate = FeeRate.fromSatPerKwu((tenths * KWU_PER_TENTH).toULong())
-
-    private const val TENTHS = 10L
-    private const val KWU_PER_TENTH = 25L
 
     // 1.05 sat/vB, in hundredths of a tenth: 10.5 tenths.
-    private const val BUMP_ROOM = 1050L
 
     private const val RBF_LIMIT = 0xfffffffeu
 
@@ -414,5 +391,34 @@ object OfflineSend {
 private fun sameOutput(a: org.bitcoindevkit.TxOut?, b: org.bitcoindevkit.TxOut?): Boolean =
     a != null && b != null && a.value.toSat() == b.value.toSat() && a.scriptPubkey.toBytes().contentEquals(b.scriptPubkey.toBytes())
 
+/**
+ * The lowest rate, in tenths of a sat/vB, that speed it up can replace the waiting send
+ * [txid] at: its own rate plus the 1 sat/vB more that [replacesFaithfully] and bdk ask for,
+ * with a little room for the new send coming out a few bytes larger. Null when unknown.
+ */
+fun lowestBumpTenths(wallet: Wallet, txid: String): Long? = runCatching {
+    val id = Txid.fromString(txid)
+    val fee = wallet.calculateFee(wallet.getTx(id)!!.transaction).toSat().toLong()
+    val size = wallet.getTx(id)!!.transaction.use { it.vsize().toLong() }
+    lowestBumpTenths(fee, size)
+}.getOrNull()
+
+/** [lowestBumpTenths] for a send that paid [feeSats] at [vsize] vB. */
+fun lowestBumpTenths(feeSats: Long, vsize: Long): Long =
+    // (fee / size + 1.05) sat/vB, rounded up to a tenth, in whole numbers only: hundredths of a
+    // tenth keep the 0.05 exact.
+    (feeSats * TENTHS * HUNDRED + BUMP_ROOM * vsize + vsize * HUNDRED - 1) / (vsize * HUNDRED)
+
+/** A fee rate of [tenths] tenths of a sat/vB: 1 sat/vB is 250 sat per 1000 weight units. */
+internal fun feeRateOf(tenths: Long): FeeRate = FeeRate.fromSatPerKwu((tenths * KWU_PER_TENTH).toULong())
+
 /** [tenths] tenths of a sat/vB as typed: "2", "0.1", "2.1". */
-fun tenthsText(tenths: Long): String = if (tenths % 10 == 0L) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
+fun tenthsText(tenths: Long): String =
+    if (tenths % TENTHS == 0L) "${tenths / TENTHS}" else "${tenths / TENTHS}.${tenths % TENTHS}"
+
+/** Tenths in a sat/vB, the unit fee rates are kept in. */
+const val TENTHS = 10L
+private const val HUNDRED = 100L
+private const val KWU_PER_TENTH = 25L
+// 1.05 sat/vB, the most a replacement must add, in hundredths of a tenth.
+private const val BUMP_ROOM = 1050L

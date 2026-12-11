@@ -6,6 +6,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.wallet.BuiltMatch
+import com.github.jvsena42.mandacaru.data.wallet.TENTHS
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
 import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
@@ -766,7 +767,7 @@ internal fun feeRateTenths(text: String): Long? {
     val match = FEE_RATE.matchEntire(text.trim()) ?: return null
     val whole = match.groupValues[1].toLongOrNull() ?: return null
     val tenth = match.groupValues[2].takeIf { it.isNotEmpty() }?.toLong() ?: 0L
-    return whole * 10 + tenth
+    return whole * TENTHS + tenth
 }
 
 private val FEE_RATE = Regex("([0-9]{1,6})(?:[.,]([0-9]))?")
