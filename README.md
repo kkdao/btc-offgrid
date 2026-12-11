@@ -35,9 +35,9 @@
 - **Encrypted on the radio.** Only the exit you picked can read the
   transaction on the air. Your phone checks that the exit's success answer
   names its own transaction id. Check it online later to be sure it went out.
-- **The exit can check before it sends.** It asks a bitcoin server to run
-  Bitcoin Core's own test first, and stops a send that the test refuses for
-  a bad signature or a fee rate over 10,000 sat/vB.
+- **The exit can check before it sends.** It asks a bitcoin server,
+  mempool.space or your own, to test the transaction first, and stops a send
+  the server finds has a bad signature or a fee rate over 10,000 sat/vB.
 - **Ask the exit by radio.** If it uses a bitcoin server, get its fee rates
   before you send, and ask later whether your send is in a block.
 - **Send with just the Meshtastic app.** A phone with only the Meshtastic
@@ -164,21 +164,21 @@ on mobile data only needs **Also use mobile data** turned on in Settings.
 
 ### What the exit checks
 
-Before its node gets a transaction, the exit tries to test it with Bitcoin
-Core's own test (testmempoolaccept) on a bitcoin server, mempool.space by
-default, through Tor when Tor is on. The server sees each transaction it
-tests. Whenever the test can't give a clear answer in time, for example when
-the server is down or slow, or your own server runs another network, the
-send goes on untested. Of the server's answers, only a bad signature or
-other broken script, or a fee rate over 10,000 sat/vB, stops a send. A
-server on Bitcoin Core 29 or older names a script that only breaks relay
-rules differently, and the exit sends that one on with a non-standard
-warning. On Core 30 the two read the same, so the exit stops both. Core
-checks scripts and the fee cap last, so a transaction it refuses earlier,
-for a low fee for example, is sent on with a warning, its signatures and the
-10,000 sat/vB cap unchecked. The warning shows in the exit's list once its
-node takes the transaction. The sender shows it beside the exit's answer
-when both reach it while it still waits on that send.
+The exit's own node passes a transaction on without checking its signatures.
+So before broadcasting, the exit asks a bitcoin server to test it,
+mempool.space by default, or your own server, through Tor when Tor is on.
+The server sees each transaction it tests.
+
+Only two answers stop a send, a bad signature or other broken script, and a
+fee rate over 10,000 sat/vB. Depending on the server's version, a script
+that breaks only the network's relay rules may be sent on with a warning
+instead. Any other refusal, a low fee for example, is sent on with a
+warning, and its signatures went unchecked, since the server checks scripts
+last. If the server can't answer in time, for example when it is down or
+slow, or your own server runs another network, the send goes on untested.
+
+A warning shows in the exit's list once its node takes the transaction, and
+on the sender beside the exit's answer while it still waits on that send.
 The same server gives the fee rates and answers "is it in a block?".
 
 On the exit's Radio tab, **Use a bitcoin server** turns all of this off, and
@@ -308,8 +308,8 @@ signer, the two phones and the two radios.
       while online, signet included
 - [x] Count the coins of an offline send as spent, so the next offline
       send picks other coins
-- [x] The exit tests each send with Bitcoin Core's own test first, and
-      stops an absurd fee or a bad signature
+- [x] The exit has a bitcoin server test each send first, and stops an
+      absurd fee or a bad signature
 - [x] Get the exit's fee rates by radio
 - [x] Stop a radio send before the exit answers
 - [x] Ask the exit by radio whether a send is in a block
