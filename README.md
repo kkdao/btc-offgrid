@@ -55,8 +55,9 @@ broadcasts the transaction and answers with its id. That phone is the
 - **Two Android phones**, Android 10 or newer, 64 bit. One needs internet.
 - **Two Meshtastic radios.** Tested with the
   [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic), about US$50.
-  Others on [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/)
-  should work but are not tested yet. Buy one approved for the band your
+  The LILYGO T-Beam, T-Deck Plus and T3-S3, and the Seeed SenseCAP T1000-E,
+  are on [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/),
+  so they should work, but are not tested yet. Buy one approved for the band your
   country uses.
 - **A signing device or a phone wallet** that signs by QR.
   The app builds for single key wallets only.

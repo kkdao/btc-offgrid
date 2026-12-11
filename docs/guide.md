@@ -241,4 +241,4 @@ signer, the two phones and the two radios.
 - [ ] Test a message passed through several radios to a far exit
 - [ ] Long range radio, such as shortwave, to reach an exit in another
       region or country
-- [ ] Test the T-Beam, T-Deck Plus and T1000-E
+- [ ] Test the T-Beam, T-Deck Plus, T3-S3 and T1000-E
