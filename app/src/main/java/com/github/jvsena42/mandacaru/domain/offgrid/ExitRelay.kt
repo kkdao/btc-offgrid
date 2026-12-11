@@ -56,7 +56,10 @@ class ExitRelay(
         val network: Int,
         var answer: OffgridMessage,
         val takenMs: Long,
-    )
+    ) {
+        /** What the server test said about a send, sent again beside a repeated "sent". */
+        var note: CheckNote? = null
+    }
 
     /** How long one server test took, so all tests together stay inside [MAX_TEST_MS_PER_WINDOW]. */
     private class TestTime(val atMs: Long, val tookMs: Long)
@@ -184,9 +187,8 @@ class ExitRelay(
         val outcome = broadcast(complete)
         entry.answer = outcome.message
         // A send tells its sender what the server test said, beside the answer.
-        val checked = outcome.record?.takeIf { !it.stopped && outcome.message is OffgridMessage.Sent }?.let {
-            OffgridCodec.encode(OffgridMessage.Checked(complete.sessionId, CheckNote.fromPhrase(it.note), complete.attempt))
-        }
+        entry.note = outcome.record?.takeIf { !it.stopped && outcome.message is OffgridMessage.Sent }?.let { CheckNote.fromPhrase(it.note) }
+        val checked = entry.note?.let { OffgridCodec.encode(OffgridMessage.Checked(complete.sessionId, it, complete.attempt)) }
         return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true, extra = checked, record = outcome.record)
     }
 
@@ -248,6 +250,7 @@ class ExitRelay(
             else -> when (val found = timedWeb(keepMs = TEST_TIMEOUT_MS) { server.txState(network, ask.txid.toHexString()) }) {
                 is TxLookup.Confirmed -> TxState.CONFIRMED to found.height
                 TxLookup.Waiting -> TxState.WAITING to 0
+                TxLookup.NoServer -> TxState.NO_SERVER to 0
                 null -> TxState.UNKNOWN to 0
             }
         }
@@ -273,8 +276,17 @@ class ExitRelay(
         )
     }
 
-    private fun repeated(kept: Kept, attempt: Int): Answer? =
-        repeatedAnswer(stateFor(kept.sender), kept.answer.forAttempt(attempt))?.let { Answer(it, false) }
+    /**
+     * A kept answer again, and beside a "sent" the server test's note again, since the first
+     * one may have been lost with it. The note costs one more shared answer, and is left out
+     * when none is left.
+     */
+    private fun repeated(kept: Kept, attempt: Int): Answer? {
+        val bytes = repeatedAnswer(stateFor(kept.sender), kept.answer.forAttempt(attempt)) ?: return null
+        val note = kept.note?.takeIf { kept.answer is OffgridMessage.Sent && extraAnswersMs.size < MAX_EXTRA_ANSWERS_PER_WINDOW }
+        if (note != null) extraAnswersMs.addLast(nowMs())
+        return Answer(bytes, false, extra = note?.let { OffgridCodec.encode(OffgridMessage.Checked(kept.sessionId, it, attempt)) })
+    }
 
     private fun OffgridMessage.forAttempt(attempt: Int): OffgridMessage = when (this) {
         is OffgridMessage.Sent -> OffgridMessage.Sent(sessionId, txid, attempt)

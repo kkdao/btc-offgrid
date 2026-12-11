@@ -222,6 +222,21 @@ class ExitRelayCheckTest {
     }
 
     @Test
+    fun `a repeated sent answer carries the server test's note again`() = runTest {
+        web.answer = null
+        val sent = tx(1)
+        assertNotNull(deliver(sent)!!.extra)
+        val ask = OffgridCodec.encode(OffgridMessage.Ask(TxChunker.sessionIdOf(sent), attempts, OffgridNetwork.SIGNET.code))
+
+        val again = relay.answer(alice, ask)!!
+
+        assertTrue(OffgridCodec.decode(again.bytes) is OffgridMessage.Sent)
+        val note = OffgridCodec.decode(again.extra!!) as OffgridMessage.Checked
+        assertEquals(CheckNote.NOT_CHECKED, note.note)
+        assertEquals(attempts, note.attempt)
+    }
+
+    @Test
     fun `a confirm ask gets what the server says, within the repeat budget`() = runTest {
         val txid = ByteArray(32) { 0xab.toByte() }
         web.found = TxLookup.Confirmed(123)
@@ -234,7 +249,10 @@ class ExitRelayCheckTest {
         val second = OffgridCodec.decode(relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(2, OffgridNetwork.SIGNET.code, txid)))!!.bytes)
             as OffgridMessage.Confirmation
         assertEquals(TxState.UNKNOWN, second.state)
-        relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(3, OffgridNetwork.SIGNET.code, txid)))
+        web.found = TxLookup.NoServer
+        val third = OffgridCodec.decode(relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(3, OffgridNetwork.SIGNET.code, txid)))!!.bytes)
+            as OffgridMessage.Confirmation
+        assertEquals(TxState.NO_SERVER, third.state)
         // A sender's repeats are spent: the next ask gets nothing and asks no server.
         assertEquals(null, relay.answer(alice, OffgridCodec.encode(OffgridMessage.ConfirmAsk(4, OffgridNetwork.SIGNET.code, txid))))
         assertEquals(3, web.looked.size)

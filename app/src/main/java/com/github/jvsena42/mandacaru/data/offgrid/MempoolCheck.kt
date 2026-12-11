@@ -186,8 +186,8 @@ class MempoolCheck(
         // Only a txid as this app writes it goes into the address.
         if (!TXID_HEX.matches(txidHex)) return null
         val switch = readSwitch()
-        if (!switch.on) return null
-        val prefix = switch.prefix(network) ?: return null
+        if (!switch.on) return TxLookup.NoServer
+        val prefix = switch.prefix(network) ?: return TxLookup.NoServer
         val body = call(Request.Builder().url("$prefix/tx/$txidHex/status").build(), switch.proxy) ?: return null
         return parseTxState(body)
     }

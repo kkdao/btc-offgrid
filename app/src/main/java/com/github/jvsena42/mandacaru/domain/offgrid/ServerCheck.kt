@@ -13,8 +13,9 @@ interface ExitWeb {
     suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer?
 
     /**
-     * Whether the server knows transaction [txidHex] on [network], and in which block; null
-     * when no server is used or it gave no readable answer, which includes "not found".
+     * Whether the server knows transaction [txidHex] on [network], and in which block;
+     * [TxLookup.NoServer] when no server is used for [network], null when it gave no readable
+     * answer, which includes "not found".
      */
     suspend fun txState(network: OffgridNetwork, txidHex: String): TxLookup? = null
 }
@@ -24,6 +25,9 @@ sealed interface TxLookup {
     data object Waiting : TxLookup
 
     data class Confirmed(val height: Int) : TxLookup
+
+    /** No server is used for this network: switched off, regtest, or an own server for another. */
+    data object NoServer : TxLookup
 }
 
 sealed interface TestAnswer {

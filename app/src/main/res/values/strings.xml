@@ -265,7 +265,7 @@
     <string name="radio_exit_sends_stopped">Stopped, not broadcast: %1$s</string>
     <string name="radio_exit_sends_note">Broadcast, server test: %1$s</string>
     <string name="radio_server_switch">Use a bitcoin server</string>
-    <string name="radio_server_hint">Before broadcasting, this phone asks mempool.space to test each transaction and gets fee rates for the senders. mempool.space sees each transaction it tests. These calls go through Tor when Tor is on. An absurd fee or a wrong signature or script stops the send. Off: sends go out unchecked.</string>
+    <string name="radio_server_hint">Before broadcasting, this phone asks a bitcoin server to test each transaction and gets fee rates for the senders. That is mempool.space unless you save your own server below, and the server sees each transaction it tests. These calls go through Tor when Tor is on. A fee rate over 10,000 sat/vB or a wrong signature or script stops the send. When off, sends go out unchecked.</string>
     <string name="radio_exit_sends_empty">Nothing sent yet.</string>
     <string name="radio_exit_sends_copy">copy id</string>
     <string name="radio_location_off">Location is off. On this phone Android needs it on to find a radio. Turn it on, come back and tap scan again.</string>

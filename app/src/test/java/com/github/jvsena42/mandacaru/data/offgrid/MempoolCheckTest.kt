@@ -268,6 +268,14 @@ class MempoolCheckTest {
 
     private suspend fun setUseServerDuringFetch() = turnOff()
     @Test
+    fun `a status lookup with no server for the network says so, and asks nothing`() = runTest {
+        assertEquals(TxLookup.NoServer, check.txState(OffgridNetwork.REGTEST, "ab".repeat(32)))
+        check.setUseServer(false)
+        assertEquals(TxLookup.NoServer, check.txState(OffgridNetwork.SIGNET, "ab".repeat(32)))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
     fun `a transaction status is read strictly`() {
         assertEquals(TxLookup.Waiting, MempoolCheck.parseTxState("""{"confirmed":false}"""))
         assertEquals(
