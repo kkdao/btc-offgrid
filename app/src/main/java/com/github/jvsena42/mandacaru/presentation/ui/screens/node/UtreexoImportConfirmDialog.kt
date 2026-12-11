@@ -11,9 +11,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,7 +26,7 @@ fun UtreexoImportConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -56,7 +55,7 @@ fun UtreexoImportConfirmDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                clipboard.setText(AnnotatedString(preview.blockHash))
+                                copy(preview.blockHash)
                             },
                     )
                 }

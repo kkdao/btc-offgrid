@@ -178,14 +178,14 @@ class SendViewModel(
         val picked = spendable ?: return
         if (_uiState.value.isBuilding) return
         if (draftWaits()) return
-        val feeRate = wholeNumber(feeRateText)
+        val feeRate = feeRateTenths(feeRateText)
         if (feeRate == null) {
-            _uiState.update { it.copy(error = "Type the new fee rate as a whole number of sat/vB.") }
+            _uiState.update { it.copy(bumpError = FEE_RATE_FORMAT, bumpTxid = txid) }
             return
         }
-        _uiState.update { it.copy(isBuilding = true, error = "") }
+        _uiState.update { it.copy(isBuilding = true, error = "", bumpError = "", bumpTxid = txid) }
         building = picked
-        viewModelScope.launch { keepBuilt(picked, store.bump(picked, txid, feeRate)) }
+        viewModelScope.launch { keepBuilt(picked, store.bump(picked, txid, feeRate), isBump = true) }
     }
 
     private fun onAddressChanged(text: String) {
@@ -523,18 +523,18 @@ class SendViewModel(
         if (state.isBuilding) return
         if (draftWaits()) return
         val amount = if (state.isSendAll) null else wholeNumber(state.amount)
-        val feeRate = wholeNumber(state.feeRate)
+        val feeRate = feeRateTenths(state.feeRate)
         val problem = when {
             state.address.isBlank() -> "Type, paste or scan the address to pay."
             !state.isSendAll && amount == null -> "Type the amount as a whole number of sats, or pick send all."
-            feeRate == null -> "Type the fee rate as a whole number of sat/vB."
+            feeRate == null -> FEE_RATE_FORMAT
             else -> null
         }
         if (problem != null || feeRate == null) {
             _uiState.update { it.copy(error = problem.orEmpty()) }
             return
         }
-        _uiState.update { it.copy(isBuilding = true, error = "") }
+        _uiState.update { it.copy(isBuilding = true, error = "", bumpError = "") }
         building = picked
         viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate))) }
     }
@@ -547,7 +547,7 @@ class SendViewModel(
         return true
     }
 
-    private suspend fun keepBuilt(picked: SpendableDescriptor, result: Result<BuiltSend>) {
+    private suspend fun keepBuilt(picked: SpendableDescriptor, result: Result<BuiltSend>, isBump: Boolean = false) {
         result
             .onSuccess { built ->
                 // Not kept means not checked after a restart, so it isn't offered to the signer.
@@ -559,7 +559,8 @@ class SendViewModel(
             }
             .onFailure { e ->
                 val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
-                _uiState.update { it.copy(isBuilding = false, error = text) }
+                // A speed up's refusal shows by its own button, not under the send form.
+                _uiState.update { if (isBump) it.copy(isBuilding = false, bumpError = text) else it.copy(isBuilding = false, error = text) }
             }
         building = null
         // The change address the build used is saved, so refresh what the card shows.
@@ -595,6 +596,7 @@ class SendViewModel(
 
     private companion object {
         val WHOLE = Regex("[0-9]{1,15}")
+        const val FEE_RATE_FORMAT = "Type the fee rate in sat/vB with at most one decimal, like 1, 2.5 or 0.1."
         const val BITCOIN = "BITCOIN"
         const val NOTE_NODE_OTHER_NETWORK =
             "This phone's node runs on another network than the one picked in Settings, so these are the" +
@@ -667,6 +669,9 @@ data class SendUiState(
     val feeRate: String = "",
     val isBuilding: Boolean = false,
     val error: String = "",
+    /** Why the last speed up of [bumpTxid] built nothing; shown by its button. */
+    val bumpError: String = "",
+    val bumpTxid: String? = null,
     val built: BuiltSend? = null,
     /** [built] was sent, but the wallet hasn't marked its coins spent yet: no new send of it. */
     val isSentNotRecorded: Boolean = false,
@@ -680,19 +685,24 @@ data class SendUiState(
      */
     fun isShown(needsDescriptor: Boolean): Boolean = built != null || wallet != SendWallet.NoWallet || needsDescriptor
 
+    /** The rate is above [HIGH_FEE_RATE]: most likely a typo, worth a warning. */
+    val isFeeRateHigh: Boolean
+        get() = built?.let { it.feeRateSatPerVb > HIGH_FEE_RATE } ?: false
+
     /**
-     * The fee is more than a tenth of what goes to the recipient, or the rate is above
-     * [HIGH_FEE_RATE], which catches a typo on a large send where the share stays small.
+     * The fee as a whole percent of what is paid out, when it is more than a tenth: normal for a
+     * small send, as the fee follows the size, so said plainly rather than as a warning. Null otherwise.
      */
-    val isFeeHigh: Boolean
+    val feeSharePercent: Long?
         get() = built?.let { b ->
             val paid = b.outputs.filter { it.kind != OutputKind.CHANGE }.sumOf { it.sats }
-            b.feeSats * FEE_SHARE_LIMIT > paid || b.feeRateSatPerVb > HIGH_FEE_RATE
-        } ?: false
+            if (paid > 0 && b.feeSats * FEE_SHARE_LIMIT > paid) (b.feeSats * PERCENT + paid / 2) / paid else null
+        }
 
     private companion object {
         const val FEE_SHARE_LIMIT = 10
         const val HIGH_FEE_RATE = 100L
+        const val PERCENT = 100L
     }
 }
 
@@ -747,3 +757,16 @@ sealed interface SendAction {
     data object OnDismissQr : SendAction
     data object OnStartOver : SendAction
 }
+
+/**
+ * A fee rate as typed, in tenths of a sat/vB: "2" is 20, "0.1" is 1, "2,5" is 25 (a comma as
+ * some keyboards type it). Null for anything else: more than one decimal, a sign, or no digits.
+ */
+internal fun feeRateTenths(text: String): Long? {
+    val match = FEE_RATE.matchEntire(text.trim()) ?: return null
+    val whole = match.groupValues[1].toLongOrNull() ?: return null
+    val tenth = match.groupValues[2].takeIf { it.isNotEmpty() }?.toLong() ?: 0L
+    return whole * 10 + tenth
+}
+
+private val FEE_RATE = Regex("([0-9]{1,6})(?:[.,]([0-9]))?")

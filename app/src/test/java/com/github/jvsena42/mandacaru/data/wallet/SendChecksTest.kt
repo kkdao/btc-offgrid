@@ -41,13 +41,13 @@ class SendChecksTest {
     fun `a saved draft naming a send it doesn't replace is not taken as its replacement`() = runTest {
         val store = OfflineWalletStore(folder.root)
         funded(store, 50_000L to 0x11, 40_000L to 0x22)
-        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         store.applySent(spendable, hexOf(first), 2).getOrThrow()
         val waiting = txidOf(hexOf(first))
         // The same payment again from the other coin, at a higher fee: it spends none of the
         // waiting send's coins, so both could be mined.
-        val unrelated = store.build(spendable, SendRequest(PAYEE, 30_000, 9)).getOrThrow()
-        val faster = store.bump(spendable, waiting, 6).getOrThrow()
+        val unrelated = store.build(spendable, SendRequest(PAYEE, 30_000, 90)).getOrThrow()
+        val faster = store.bump(spendable, waiting, 60).getOrThrow()
 
         store.withWallet(spendable) { wallet, _ ->
             Psbt(unrelated.psbtBase64).use { assertFalse(OfflineSend.replacesFaithfully(it, wallet, waiting)) }
@@ -59,10 +59,10 @@ class SendChecksTest {
     fun `a saved speed up that adds a payment out of the change is not taken as a replacement`() = runTest {
         val store = OfflineWalletStore(folder.root)
         funded(store, 50_000L to 0x11)
-        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         store.applySent(spendable, hexOf(first), 2).getOrThrow()
         val waiting = txidOf(hexOf(first))
-        val faster = store.bump(spendable, waiting, 6).getOrThrow()
+        val faster = store.bump(spendable, waiting, 60).getOrThrow()
         // Same coins, same payment, same higher fee, and 5,000 sats of the change paid elsewhere.
         val other = org.bitcoindevkit.Address(OTHER_PAYEE, Network.SIGNET).use { it.scriptPubkey().toBytes() }
         val extra = store.withWallet(spendable) { wallet, _ ->
@@ -84,7 +84,7 @@ class SendChecksTest {
     fun `a draft asking a segwit v0 key for a taproot only signature type is not the wallet's`() = runTest {
         val store = OfflineWalletStore(folder.root)
         funded(store, 50_000L to 0x11)
-        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
 
         store.withWallet(spendable) { wallet, _ ->
             Psbt(PsbtEdit.withSighash(built.psbtBase64, 0x00)).use { assertFalse(OfflineSend.spendsOnlyOwnCoins(it, wallet)) }
@@ -110,7 +110,7 @@ class SendChecksTest {
         val sent = store.history(spendable).getOrThrow().single { it.sentSats > 0 }
 
         assertFalse(sent.canSpeedUp)
-        assertTrue(store.bump(spendable, sent.txid, 9).exceptionOrNull() is SendRefusal.NotReplaceable)
+        assertTrue(store.bump(spendable, sent.txid, 90).exceptionOrNull() is SendRefusal.NotReplaceable)
     }
 
     @Test
@@ -150,7 +150,7 @@ class SendChecksTest {
         }.getOrThrow()
         store.applySent(spendable, hex, 2).getOrThrow()
 
-        assertTrue(store.bump(spendable, txidOf(hex), 9).exceptionOrNull() is SendRefusal.ChangeUnclear)
+        assertTrue(store.bump(spendable, txidOf(hex), 90).exceptionOrNull() is SendRefusal.ChangeUnclear)
     }
 
     @Test
@@ -159,7 +159,7 @@ class SendChecksTest {
         funded(store, 50_000L to 0x11)
 
         val refusal = store.withWallet(spendable) { wallet, _ ->
-            runCatching { OfflineSend.build(wallet, Network.BITCOIN, SendRequest(PAYEE, 10_000, 2)) }.exceptionOrNull()
+            runCatching { OfflineSend.build(wallet, Network.BITCOIN, SendRequest(PAYEE, 10_000, 20)) }.exceptionOrNull()
         }.getOrThrow()
 
         assertTrue(refusal.toString(), refusal is SendRefusal.OtherWalletNetwork)
@@ -169,7 +169,7 @@ class SendChecksTest {
     fun `a draft spending one coin twice, or asking for a signature over part of it, is not the wallet's`() = runTest {
         val store = OfflineWalletStore(folder.root)
         funded(store, 50_000L to 0x11)
-        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         val twice = PsbtEdit.duplicateFirstInput(built.psbtBase64)
         // SIGHASH_ALL|ANYONECANPAY: the signature would leave the other inputs open to change.
         val partial = PsbtEdit.withSighash(built.psbtBase64, 0x81)

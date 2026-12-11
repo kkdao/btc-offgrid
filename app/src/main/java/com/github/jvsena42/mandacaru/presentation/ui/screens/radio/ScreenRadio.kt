@@ -39,11 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -533,7 +532,7 @@ private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onCl
 /** What this exit sent for other phones, each with its full transaction id to copy. */
 @Composable
 private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
     TerminalPanel(title = stringResource(R.string.radio_exit_sends_title)) {
         TerminalHint(stringResource(R.string.radio_exit_sends_hint))
         if (sends.isEmpty()) {
@@ -556,7 +555,7 @@ private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
                 }
                 TerminalButton(
                     text = stringResource(R.string.radio_exit_sends_copy),
-                    onClick = { clipboard.setText(AnnotatedString(sent.txid)) },
+                    onClick = { copy(sent.txid) },
                     kind = TerminalButtonKind.OUTLINE,
                     modifier = Modifier.testTag("radio_exit_send_copy"),
                 )
@@ -569,13 +568,13 @@ private val SEND_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 private fun LogPanel(lines: List<String>) {
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
     TerminalPanel(
         title = stringResource(R.string.radio_log_title),
         trailing = {
             TerminalButton(
                 text = stringResource(R.string.radio_log_copy),
-                onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) },
+                onClick = { copy(lines.joinToString("\n")) },
                 isEnabled = lines.isNotEmpty(),
                 modifier = Modifier.testTag("radio_log_copy"),
             )

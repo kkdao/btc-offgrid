@@ -106,7 +106,7 @@ class SignatureCheckTest {
             val coin = WalletFixtures.payment(script, 50_000)
             WalletFixtures.receive(watch, coin)
             WalletFixtures.receive(signer, WalletFixtures.payment(script, 50_000))
-            val built = OfflineSend.build(watch, Network.SIGNET, SendRequest(PAYEE, 30_000, 2))
+            val built = OfflineSend.build(watch, Network.SIGNET, SendRequest(PAYEE, 30_000, 20))
             val signed = Psbt(built.psbtBase64).use { psbt ->
                 signer.sign(psbt, SignOptions(true, null, false, true, true, true))
                 lastSignedPsbt = psbt.serialize()

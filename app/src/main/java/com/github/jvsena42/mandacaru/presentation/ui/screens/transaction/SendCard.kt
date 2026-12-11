@@ -1,6 +1,11 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import com.github.jvsena42.mandacaru.data.wallet.tenthsText
+import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +62,6 @@ import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
-import androidx.compose.ui.platform.LocalClipboardManager
 import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
 import android.text.format.DateUtils
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,6 +78,7 @@ import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
 /** Build a transaction from the saved coins, show it, then show it to the signer as a QR. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SendCard(
     uiState: SendUiState,
@@ -121,7 +126,7 @@ internal fun SendCard(
                     )
                 }
             }
-            HistoryList(uiState.history, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
+            HistoryList(uiState, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
             if (built == null) {
@@ -129,7 +134,24 @@ internal fun SendCard(
                     SendForm(uiState, onAction, onScanPayee = { isPayeeScannerVisible = true })
                 }
             } else {
-                BuiltSummary(built, isFeeHigh = uiState.isFeeHigh)
+                // Brought on screen once built, so the next step is never below the fold.
+                val requester = remember { BringIntoViewRequester() }
+                LaunchedEffect(built) { requester.bringIntoView() }
+                Column(
+                    modifier = Modifier.bringIntoViewRequester(requester),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!uiState.isSentNotRecorded) {
+                        Text(
+                            stringResource(R.string.send_not_sent_yet),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("text_send_not_sent"),
+                        )
+                    }
+                    BuiltSummary(built, isFeeRateHigh = uiState.isFeeRateHigh, feeSharePercent = uiState.feeSharePercent)
+                }
                 SendError(uiState.error)
                 if (uiState.isSentNotRecorded) {
                     // Sent already: the only step left is recording it, not sending or dropping it.
@@ -218,10 +240,11 @@ private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
  * block or "waiting for a block", and the id to copy.
  */
 @Composable
-private fun HistoryList(history: List<HistoryLine>, canBuild: Boolean, onAction: (SendAction) -> Unit) {
+private fun HistoryList(uiState: SendUiState, canBuild: Boolean, onAction: (SendAction) -> Unit) {
+    val history = uiState.history
     if (history.isEmpty()) return
     var isOpen by rememberSaveable { mutableStateOf(false) }
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
     val context = androidx.compose.ui.platform.LocalContext.current
     TextButton(onClick = { isOpen = !isOpen }, modifier = Modifier.testTag("button_send_history")) {
         Text(
@@ -249,7 +272,9 @@ private fun HistoryList(history: List<HistoryLine>, canBuild: Boolean, onAction:
             } ?: stringResource(R.string.send_history_waiting)
             val fee = line.feeSats?.takeIf { net < 0 }?.let { " " + stringResource(R.string.send_history_fee, sats(it)) }.orEmpty()
             Text(where + fee, style = MaterialTheme.typography.bodySmall)
-            if (line.canSpeedUp && canBuild) SpeedUp(line, onAction)
+            if (line.canSpeedUp && canBuild) {
+                SpeedUp(line, error = uiState.bumpError.takeIf { uiState.bumpTxid == line.txid }.orEmpty(), onAction = onAction)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     line.txid.take(TXID_EDGE) + "…" + line.txid.takeLast(TXID_EDGE),
@@ -257,7 +282,7 @@ private fun HistoryList(history: List<HistoryLine>, canBuild: Boolean, onAction:
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(line.txid)) }) {
+                TextButton(onClick = { copy(line.txid) }) {
                     Text(stringResource(R.string.send_history_copy))
                 }
             }
@@ -270,18 +295,24 @@ private fun HistoryList(history: List<HistoryLine>, canBuild: Boolean, onAction:
  * send again at that rate for the signer.
  */
 @Composable
-private fun SpeedUp(line: HistoryLine, onAction: (SendAction) -> Unit) {
+private fun SpeedUp(line: HistoryLine, error: String, onAction: (SendAction) -> Unit) {
     var isOpen by rememberSaveable(line.txid) { mutableStateOf(false) }
-    var rate by rememberSaveable(line.txid) { mutableStateOf("") }
+    // Starts at the lowest rate that can replace it, so there is nothing to guess.
+    var rate by rememberSaveable(line.txid) { mutableStateOf(line.lowestBumpTenths?.let { tenthsText(it) }.orEmpty()) }
     if (!isOpen) {
         TextButton(onClick = { isOpen = true }, modifier = Modifier.testTag("button_send_speed_up")) {
             Text(stringResource(R.string.send_speed_up))
         }
         return
     }
+    val paid = line.feeRateSatPerVb
+    val lowest = line.lowestBumpTenths
     Text(
-        line.feeRateSatPerVb?.let { stringResource(R.string.send_speed_up_hint, "%.1f".format(it)) }
-            ?: stringResource(R.string.send_speed_up_hint_no_rate),
+        if (paid != null && lowest != null) {
+            stringResource(R.string.send_speed_up_hint, String.format(Locale.US, "%.2f", paid), tenthsText(lowest))
+        } else {
+            stringResource(R.string.send_speed_up_hint_no_rate)
+        },
         style = MaterialTheme.typography.bodySmall,
     )
     OutlinedTextField(
@@ -289,7 +320,7 @@ private fun SpeedUp(line: HistoryLine, onAction: (SendAction) -> Unit) {
         onValueChange = { rate = it },
         label = { Text(stringResource(R.string.send_speed_up_rate)) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = Modifier.fillMaxWidth().testTag("input_send_speed_up_rate"),
     )
     Button(
@@ -297,6 +328,7 @@ private fun SpeedUp(line: HistoryLine, onAction: (SendAction) -> Unit) {
         modifier = Modifier.fillMaxWidth().testTag("button_send_speed_up_build"),
         shape = RoundedCornerShape(12.dp),
     ) { Text(stringResource(R.string.send_speed_up_build)) }
+    SendError(error)
 }
 
 /** How far a read from the network's nodes is, as the library reports it. */
@@ -311,7 +343,7 @@ private fun ReadProgressLine(progress: ReadProgress?) {
         modifier = Modifier.fillMaxWidth().testTag("progress_send_read"),
     )
     Text(
-        stringResource(R.string.send_wallet_read_progress, progress.percent, progress.pass, progress.height),
+        stringResource(R.string.send_wallet_read_progress, progress.percent),
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.testTag("text_send_read_progress"),
     )
@@ -495,9 +527,18 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
         value = uiState.feeRate,
         onValueChange = { onAction(SendAction.OnFeeRateChanged(it)) },
         label = { Text(stringResource(R.string.send_fee_rate)) },
-        supportingText = { Text(stringResource(R.string.send_fee_rate_hint)) },
+        supportingText = {
+            val estimate = feeEstimateSats(uiState)
+            Text(
+                if (estimate != null) {
+                    stringResource(R.string.send_fee_estimate, sats(estimate))
+                } else {
+                    stringResource(R.string.send_fee_rate_hint)
+                },
+            )
+        },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -527,7 +568,7 @@ private fun SendError(error: String) {
 }
 
 @Composable
-private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
+private fun BuiltSummary(built: BuiltSend, isFeeRateHigh: Boolean, feeSharePercent: Long?) {
     built.replacesTxid?.let { old ->
         Text(
             stringResource(R.string.send_replaces, old.take(TXID_EDGE) + "…" + old.takeLast(TXID_EDGE)),
@@ -545,7 +586,14 @@ private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
                 OutputKind.OWN_RECEIVE -> stringResource(R.string.send_out_own, sats(out.sats))
             }
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(out.address, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            // In the accent color, so each address stands out from the words around it.
+            Text(
+                out.address,
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
     HorizontalDivider()
@@ -558,11 +606,17 @@ private fun BuiltSummary(built: BuiltSend, isFeeHigh: Boolean) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (isFeeHigh) {
+    if (isFeeRateHigh) {
         Text(
             stringResource(R.string.send_fee_high),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
+        )
+    } else if (feeSharePercent != null) {
+        Text(
+            stringResource(R.string.send_fee_share, feeSharePercent),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     Text(
@@ -593,7 +647,7 @@ private fun readAtText(readAtSeconds: Long): String {
 private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismiss: () -> Unit) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val image = remember(receive.address) { encodeQr(receive.address, size = QR_SIZE_PX) }
-    val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
@@ -621,7 +675,7 @@ private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismi
                 textAlign = TextAlign.Center,
                 modifier = Modifier.testTag("text_receive_address"),
             )
-            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(receive.address)) }) {
+            TextButton(onClick = { copy(receive.address) }) {
                 Text(stringResource(R.string.receive_copy))
             }
             Text(
@@ -730,6 +784,28 @@ private fun PayeeScanSheet(onScanned: (String) -> Unit, onDismiss: () -> Unit) {
 }
 
 private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
+
+/**
+ * About what a send of one coin with change back costs at the rate typed, for the wallet's
+ * kind of address, so the fee shows in sats before building. Null when the rate isn't read.
+ */
+private fun feeEstimateSats(uiState: SendUiState): Long? {
+    val tenths = feeRateTenths(uiState.feeRate) ?: return null
+    val vsize = when (uiState.wallets.firstOrNull { it.isInUse }?.type) {
+        WalletChoice.Type.NATIVE_SEGWIT -> VSIZE_WPKH
+        WalletChoice.Type.TAPROOT -> VSIZE_TR
+        WalletChoice.Type.NESTED_SEGWIT -> VSIZE_SH_WPKH
+        WalletChoice.Type.LEGACY -> VSIZE_PKH
+        else -> return null
+    }
+    return (tenths * vsize + 9) / 10
+}
+
+// One input and two outputs, signed, in vB: what a usual send with change weighs.
+private const val VSIZE_WPKH = 141L
+private const val VSIZE_TR = 154L
+private const val VSIZE_SH_WPKH = 166L
+private const val VSIZE_PKH = 226L
 
 private val FRAME_TIME = 250.milliseconds
 private const val QR_SIZE_PX = 768

@@ -76,7 +76,7 @@ class OfflineWalletStoreTest {
             WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
             wallet.persist(persister)
         }.getOrThrow()
-        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         val change = built.outputs.single { it.kind == OutputKind.CHANGE }.sats
         // The wallet does not check signatures, so the unsigned transaction stands in for the signed one.
         val sentHex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
@@ -89,7 +89,7 @@ class OfflineWalletStoreTest {
         assertEquals(0, summary.coinCount)
         assertEquals(0L, summary.pendingSats)
         assertEquals(change, summary.awaitingSats)
-        val again = OfflineWalletStore(folder.root).build(spendable, SendRequest(PAYEE, 30_000, 2))
+        val again = OfflineWalletStore(folder.root).build(spendable, SendRequest(PAYEE, 30_000, 20))
         assertTrue(again.exceptionOrNull() is SendRefusal.NoCoins)
     }
 
@@ -121,7 +121,7 @@ class OfflineWalletStoreTest {
             WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
             wallet.persist(persister)
         }.getOrThrow()
-        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow()
+        val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         val change = built.outputs.single { it.kind == OutputKind.CHANGE }.sats
         val sentHex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
             psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
@@ -140,7 +140,7 @@ class OfflineWalletStoreTest {
     }
 
     /** A wallet funded with one 50,000 sat coin that sent 30,000 of it at [feeRate], not yet in a block. */
-    private suspend fun sentOnce(store: OfflineWalletStore, feeRate: Long = 2): Pair<BuiltSend, String> {
+    private suspend fun sentOnce(store: OfflineWalletStore, feeRate: Long = 20): Pair<BuiltSend, String> {
         val spendable = WalletFixtures.spendable()
         store.withWallet(spendable) { wallet, persister ->
             val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
@@ -165,7 +165,7 @@ class OfflineWalletStoreTest {
         val store = OfflineWalletStore(folder.root)
         val (first, txid) = sentOnce(store)
 
-        val faster = store.bump(spendable, txid, 6).getOrThrow()
+        val faster = store.bump(spendable, txid, 60).getOrThrow()
 
         assertEquals(txid, faster.replacesTxid)
         assertEquals(first.inputs, faster.inputs)
@@ -180,15 +180,44 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `the lowest rate the history offers for a speed up builds, and a rate below the old one names it`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        // A send at 1 sat/vB, as on the phone: it pays a little over 1 once signed.
+        val (_, txid) = sentOnce(store, feeRate = 10)
+        val line = store.history(spendable).getOrThrow().single { it.txid == txid }
+        val lowest = line.lowestBumpTenths!!
+        // The fixture records the send unsigned, so it looks smaller and its rate a little higher than 1.
+        assertTrue("$lowest", lowest in 20L..24L)
+
+        val faster = store.bump(spendable, txid, lowest).getOrThrow()
+        assertEquals(txid, faster.replacesTxid)
+
+        val refusal = store.bump(spendable, txid, 10).exceptionOrNull()
+        assertTrue("$refusal", refusal is SendRefusal.BumpTooLow && refusal.message!!.contains(tenthsText(lowest)))
+    }
+
+    @Test
+    fun `the lowest speed up rate is the old rate plus a little over 1, rounded up to a tenth`() {
+        // 141 sats over 141 vB is 1 sat/vB: 2.05, rounded up to 2.1.
+        assertEquals(21L, OfflineSend.lowestBumpTenths(141, 141))
+        // 423 over 141 is 3: 4.05 rounds up to 4.1.
+        assertEquals(41L, OfflineSend.lowestBumpTenths(423, 141))
+        assertEquals("2.1", tenthsText(21))
+        assertEquals("2", tenthsText(20))
+        assertEquals("0.1", tenthsText(1))
+    }
+
+    @Test
     fun `a speed up at no higher rate, of a payment received, or of no send is refused`() = runTest {
         val spendable = WalletFixtures.spendable()
         val store = OfflineWalletStore(folder.root)
-        val (_, txid) = sentOnce(store, feeRate = 4)
+        val (_, txid) = sentOnce(store, feeRate = 40)
         val received = store.history(spendable).getOrThrow().last().txid
 
-        assertTrue(store.bump(spendable, txid, 4).exceptionOrNull() is SendRefusal.BumpTooLow)
-        assertTrue(store.bump(spendable, received, 9).exceptionOrNull() is SendRefusal.NotReplaceable)
-        assertTrue(store.bump(spendable, "00".repeat(32), 9).exceptionOrNull() is SendRefusal.NotReplaceable)
+        assertTrue(store.bump(spendable, txid, 40).exceptionOrNull() is SendRefusal.BumpTooLow)
+        assertTrue(store.bump(spendable, received, 90).exceptionOrNull() is SendRefusal.NotReplaceable)
+        assertTrue(store.bump(spendable, "00".repeat(32), 90).exceptionOrNull() is SendRefusal.NotReplaceable)
     }
 
     @Test
@@ -203,7 +232,7 @@ class OfflineWalletStoreTest {
         val received = store.history(spendable).getOrThrow().single()
 
         assertTrue(!received.canSpeedUp)
-        assertTrue(store.bump(spendable, received.txid, 9).exceptionOrNull() is SendRefusal.NotReplaceable)
+        assertTrue(store.bump(spendable, received.txid, 90).exceptionOrNull() is SendRefusal.NotReplaceable)
     }
 
     @Test
@@ -231,7 +260,7 @@ class OfflineWalletStoreTest {
         store.applySent(spendable, other, 2).getOrThrow()
         val sendAllId = org.bitcoindevkit.Transaction(sendAll.hexToByteArray()).use { tx -> tx.computeTxid().use { it.toString() } }
 
-        val result = store.bump(spendable, sendAllId, 9)
+        val result = store.bump(spendable, sendAllId, 90)
 
         // The only coin that could pay more is the second send's change, which waits for a block.
         assertTrue(result.toString(), result.exceptionOrNull() is SendRefusal.NothingToBump)
@@ -242,7 +271,7 @@ class OfflineWalletStoreTest {
         val spendable = WalletFixtures.spendable()
         val store = OfflineWalletStore(folder.root)
         val (_, txid) = sentOnce(store)
-        val faster = store.bump(spendable, txid, 6).getOrThrow()
+        val faster = store.bump(spendable, txid, 60).getOrThrow()
 
         store.withWallet(spendable) { wallet, _ ->
             org.bitcoindevkit.Psbt(faster.psbtBase64).use { psbt ->
@@ -299,7 +328,7 @@ class OfflineWalletStoreTest {
             WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
             wallet.persist(persister)
         }.getOrThrow()
-        val hex = WalletFixtures.unsignedHex(store.build(spendable, SendRequest(PAYEE, 30_000, 2)).getOrThrow().psbtBase64)
+        val hex = WalletFixtures.unsignedHex(store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow().psbtBase64)
 
         assertTrue(store.applySent(spendable, hex, 2).isSuccess)
         assertTrue(store.applySent(spendable, hex, 3).isSuccess)

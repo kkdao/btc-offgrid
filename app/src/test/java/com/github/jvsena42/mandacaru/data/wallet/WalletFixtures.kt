@@ -104,7 +104,7 @@ object WalletFixtures {
         return try {
             val script = wallet.peekAddress(org.bitcoindevkit.KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
             receive(wallet, payment(script, coin))
-            OfflineSend.build(wallet, Network.SIGNET, SendRequest("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", amount, 2))
+            OfflineSend.build(wallet, Network.SIGNET, SendRequest("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", amount, 20))
         } finally {
             wallet.close()
             persister.close()

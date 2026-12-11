@@ -34,7 +34,7 @@ class OfflineSendTest {
         }
     }
 
-    private fun build(address: String = OTHER, amount: Long? = 30_000, rate: Long = 2) =
+    private fun build(address: String = OTHER, amount: Long? = 30_000, rate: Long = 20) =
         OfflineSend.build(wallet, Network.SIGNET, SendRequest(address, amount, rate))
 
     private inline fun <reified T : SendRefusal> refused(block: () -> Unit): T {

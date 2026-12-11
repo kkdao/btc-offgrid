@@ -384,21 +384,53 @@ class SendViewModelTest {
     }
 
     @Test
-    fun `an amount or fee rate that is not a whole number builds nothing`() = runTest(dispatcher) {
+    fun `an amount that is not a whole number, or a fee rate with more than one decimal, builds nothing`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
         val vm = viewModel()
         vm.onAction(SendAction.OnAddressChanged(OTHER))
-        listOf("1.5" to "2", "-1000" to "2", "30000" to "2.5", "30000" to "-2").forEach { (amount, rate) ->
+        listOf(
+            Triple("1.5", "2", "whole number"),
+            Triple("-1000", "2", "whole number"),
+            Triple("30000", "2.55", "one decimal"),
+            Triple("30000", "-2", "one decimal"),
+            Triple("30000", "abc", "one decimal"),
+        ).forEach { (amount, rate, said) ->
             vm.onAction(SendAction.OnAmountChanged(amount))
             vm.onAction(SendAction.OnFeeRateChanged(rate))
 
             vm.onAction(SendAction.OnBuild)
             advanceUntilIdle()
 
-            assertTrue("$amount at $rate", vm.uiState.value.error.contains("whole number"))
+            assertTrue("$amount at $rate", vm.uiState.value.error.contains(said))
             assertNull(pending.built.value)
         }
+    }
+
+    @Test
+    fun `a fee rate of a tenth of a sat per vB builds`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAddressChanged(OTHER))
+        vm.onAction(SendAction.OnAmountChanged("30000"))
+        vm.onAction(SendAction.OnFeeRateChanged("0.1"))
+
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+
+        val built = vm.uiState.value.built
+        assertNotNull(vm.uiState.value.error, built)
+        assertTrue("${built!!.feeRateSatPerVb}", built.feeRateSatPerVb in 0.09..0.2)
+    }
+
+    @Test
+    fun `fee rates are read in tenths, with a point or a comma, and nothing else`() {
+        assertEquals(20L, feeRateTenths("2"))
+        assertEquals(1L, feeRateTenths("0.1"))
+        assertEquals(25L, feeRateTenths(" 2,5 "))
+        assertEquals(0L, feeRateTenths("0"))
+        listOf("", ".5", "2.", "2.55", "-1", "1e3", "abc", "1234567").forEach { assertNull(it, feeRateTenths(it)) }
     }
 
     @Test
@@ -517,7 +549,7 @@ class SendViewModelTest {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
         // A first send went: its change waits for a block.
-        val first = store.build(WalletFixtures.spendable(), SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        val first = store.build(WalletFixtures.spendable(), SendRequest(OTHER, 30_000, 20)).getOrThrow()
         store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
         // A draft spending that change, as no build here would.
         val onChange = store.withWallet(WalletFixtures.spendable()) { wallet, _ ->
@@ -612,7 +644,7 @@ class SendViewModelTest {
     fun `a waiting send is sped up, kept as a draft, and still offered after a restart`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
-        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
         val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
         store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
         val file = folder.newFolder().resolve("pending.json")
@@ -637,7 +669,7 @@ class SendViewModelTest {
     fun `a speed up at a rate that isn't higher says so and builds nothing`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
-        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 4)).getOrThrow()
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 40)).getOrThrow()
         val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
         store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
         val vm = viewModel()
@@ -645,8 +677,12 @@ class SendViewModelTest {
         vm.onAction(SendAction.OnBump(vm.uiState.value.history.first().txid, "4"))
         advanceUntilIdle()
 
-        assertNull(vm.uiState.value.built)
-        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("higher than the old one"))
+        val state = vm.uiState.value
+        assertNull(state.built)
+        // Said by the speed up's own button, with the rate that works, not under the send form.
+        assertTrue(state.bumpError, state.bumpError.contains("too low to replace") && state.bumpError.contains("or more"))
+        assertEquals(state.history.first().txid, state.bumpTxid)
+        assertEquals("", state.error)
     }
 
     @Test
@@ -813,7 +849,7 @@ class SendViewModelTest {
     fun `a speed up is not built while a draft waits`() = runTest(dispatcher) {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
-        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
         store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
         val vm = viewModel()
         val waiting = vm.uiState.value.history.first()
@@ -837,12 +873,12 @@ class SendViewModelTest {
             wallet.persist(persister)
         }.getOrThrow()
         loaded(WalletFixtures.WPKH)
-        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 2)).getOrThrow()
+        val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
         store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
         val waiting = org.bitcoindevkit.Transaction(WalletFixtures.unsignedHex(first.psbtBase64).hexToByteArray())
             .use { tx -> tx.computeTxid().use { it.toString() } }
         // A new payment from the other coin, with a replaces label it has no right to.
-        val unrelated = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 10_000, 9)).getOrThrow()
+        val unrelated = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 10_000, 90)).getOrThrow()
         pending.set(unrelated.copy(replacesTxid = waiting), WalletFixtures.spendable())
 
         val vm = viewModel()
@@ -932,7 +968,7 @@ class SendViewModelTest {
     }
 
     @Test
-    fun `a fee over a tenth of the amount or above 100 sat per vB is flagged`() {
+    fun `a rate above 100 sat per vB is a warning, and a fee over a tenth of the amount is a plain note`() {
         fun state(fee: Long, rate: Long, paid: Long) = SendUiState(
             built = BuiltSend(
                 psbtBase64 = "",
@@ -942,9 +978,15 @@ class SendViewModelTest {
                 feeRateSatPerVb = rate.toDouble(),
             ),
         )
-        assertFalse(state(fee = 1_000, rate = 10, paid = 100_000_000).isFeeHigh)
-        assertTrue(state(fee = 11_000, rate = 10, paid = 100_000).isFeeHigh)
-        assertTrue(state(fee = 282_000, rate = 2_000, paid = 100_000_000).isFeeHigh)
+        state(fee = 1_000, rate = 10, paid = 100_000_000).let {
+            assertFalse(it.isFeeRateHigh)
+            assertNull(it.feeSharePercent)
+        }
+        state(fee = 141, rate = 1, paid = 1_000).let {
+            assertFalse(it.isFeeRateHigh)
+            assertEquals(14L, it.feeSharePercent)
+        }
+        assertTrue(state(fee = 282_000, rate = 2_000, paid = 100_000_000).isFeeRateHigh)
     }
 
     private companion object {

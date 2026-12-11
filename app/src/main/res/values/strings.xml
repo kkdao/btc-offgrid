@@ -343,7 +343,7 @@
     <string name="send_wallet_no_origin">This wallet\'s key has no fingerprint and path in front of it, so most signers won\'t sign what is built here. Load the descriptor your signer exports, which has them.</string>
     <string name="send_wallet_syncing">Reading the coins. A first read can take several minutes; later reads start where the last one ended and are quick.</string>
     <string name="send_wallet_read_starting">Finding the network\'s nodes…</string>
-    <string name="send_wallet_read_progress">%1$d%% of pass %2$d, at block %3$d. A pass that finds something new is followed by another.</string>
+    <string name="send_wallet_read_progress">Reading your coins, %1$d%%. If it finds something new, it reads once more.</string>
     <string name="send_wallet_read_at">Read %1$s.</string>
     <plurals name="send_history_open">
         <item quantity="one">recent transactions (%d)</item>
@@ -358,8 +358,8 @@
     <string name="send_history_fee">Fee %1$s sats.</string>
     <string name="send_history_copy">copy id</string>
     <string name="send_speed_up">speed it up</string>
-    <string name="send_speed_up_hint">Its fee rate is about %1$s sat/vB. Type a higher one: the same send is built again with a bigger fee, taken from its change, for your signer to sign.</string>
-    <string name="send_speed_up_hint_no_rate">Type a higher fee rate: the same send is built again with a bigger fee, taken from its change, for your signer to sign.</string>
+    <string name="send_speed_up_hint">It paid about %1$s sat/vB. The lowest new rate that can replace it is %2$s sat/vB, filled in below. The bigger fee comes from its change, and your signer signs the new send.</string>
+    <string name="send_speed_up_hint_no_rate">Type a higher fee rate. The same send is built again with a bigger fee, taken from its change, for your signer to sign.</string>
     <string name="send_speed_up_rate">New fee rate, sat/vB</string>
     <string name="send_speed_up_build">Build the faster send</string>
     <string name="send_replaces">This replaces the waiting send %1$s, with a higher fee. Once one of the two is in a block, the other can never be.</string>
@@ -396,7 +396,7 @@
     <string name="send_amount">Amount in sats</string>
     <string name="send_all">Send every coin, less the fee</string>
     <string name="send_fee_rate">Fee rate in sat/vB</string>
-    <string name="send_fee_rate_hint">There is no fee estimate without internet. Use a rate you saw recently: too low, and it can take a long time to confirm.</string>
+    <string name="send_fee_rate_hint">No internet here, so no fee estimate. Use a rate you saw recently. The lowest is 0.1.</string>
     <string name="send_build">Build the transaction</string>
     <string name="send_built_check">Check this here, then again on your signer:</string>
     <string name="send_out_recipient">Pay %1$s sats to</string>
@@ -407,7 +407,11 @@
         <item quantity="one">Spends %1$s sats from %2$d coin</item>
         <item quantity="other">Spends %1$s sats from %2$d coins</item>
     </plurals>
-    <string name="send_fee_high">This fee is high: more than a tenth of what you send, or above 100 sat/vB. Check the fee rate.</string>
+    <string name="send_not_sent_yet">Not sent yet. Next, tap Show the QR for the signer, sign it on your signer, then tap Scan the signed transaction and send it.</string>
+    <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
+    <string name="send_fee_estimate">About %1$s sats for a send of one coin with change back.</string>
+    <string name="copied">Copied</string>
+    <string name="send_fee_high">This fee rate is above 100 sat/vB. Check it isn\'t a typo before you sign.</string>
     <string name="send_signer_check">Your signer shows the addresses and amounts before it signs. Sign only if they match these.</string>
     <string name="send_show_qr">Show the QR for the signer</string>
     <string name="send_scan_signed">Scan the signed transaction</string>

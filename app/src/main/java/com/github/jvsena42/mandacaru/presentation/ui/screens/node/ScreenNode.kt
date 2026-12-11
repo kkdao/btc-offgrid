@@ -48,8 +48,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalClipboardManager
+import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -120,6 +120,7 @@ fun ScreenNode(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val copy = rememberCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val currentRestartApplication by rememberUpdatedState(restartApplication)
 
@@ -135,7 +136,7 @@ fun ScreenNode(
                     context.startActivity(Intent.createChooser(share, null))
                 }
                 is NodeEvents.OnCopyAccumulator ->
-                    clipboard.setText(AnnotatedString(event.payload))
+                    copy(event.payload)
             }
         }
     }

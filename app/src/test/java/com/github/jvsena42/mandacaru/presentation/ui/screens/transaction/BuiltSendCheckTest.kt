@@ -128,7 +128,7 @@ class BuiltSendCheckTest {
     }
 
     private fun build(address: String = PAYEE, amount: Long? = 30_000): BuiltSend =
-        OfflineSend.build(wallet, Network.SIGNET, SendRequest(address, amount, 2))
+        OfflineSend.build(wallet, Network.SIGNET, SendRequest(address, amount, 20))
 
     /** Signs and finalizes [psbtBase64] with the wallet's key; returns the signed PSBT. */
     private fun sign(psbtBase64: String): String = Psbt(psbtBase64).use { psbt ->
@@ -1342,7 +1342,7 @@ class BuiltSendCheckTest {
         try {
             val script = nested.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
             WalletFixtures.receive(nested, WalletFixtures.payment(script, 50_000, prevByte = 0x31))
-            val built = OfflineSend.build(nested, Network.SIGNET, SendRequest(PAYEE, 30_000, 2))
+            val built = OfflineSend.build(nested, Network.SIGNET, SendRequest(PAYEE, 30_000, 20))
             pending.set(built, WalletFixtures.spendable("sh(wpkh($public/<0;1>/*))"))
             val signed = Psbt(built.psbtBase64).use { psbt ->
                 assertTrue(nested.sign(psbt, SIGN_OPTIONS))

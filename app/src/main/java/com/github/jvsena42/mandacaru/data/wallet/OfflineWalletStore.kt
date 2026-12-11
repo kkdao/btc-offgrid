@@ -210,10 +210,10 @@ class OfflineWalletStore(
             OfflineSend.build(wallet, spendable.network, request).also { wallet.persist(persister) }
         }
 
-    /** Builds the waiting send [txid] again at [feeRateSatPerVb] ([OfflineSend.bump]); needs no node. */
-    suspend fun bump(spendable: SpendableDescriptor, txid: String, feeRateSatPerVb: Long): Result<BuiltSend> =
+    /** Builds the waiting send [txid] again at [feeRateTenths] tenths of a sat/vB ([OfflineSend.bump]); needs no node. */
+    suspend fun bump(spendable: SpendableDescriptor, txid: String, feeRateTenths: Long): Result<BuiltSend> =
         withWallet(spendable) { wallet, persister ->
-            OfflineSend.bump(wallet, spendable.network, txid, feeRateSatPerVb).also { wallet.persist(persister) }
+            OfflineSend.bump(wallet, spendable.network, txid, feeRateTenths).also { wallet.persist(persister) }
         }
 
     /**
@@ -330,6 +330,7 @@ class OfflineWalletStore(
             time = time,
             canSpeedUp = height == null && OfflineSend.canBump(wallet, tx.computeTxid().use { it.toString() }),
             feeRateSatPerVb = fee?.let { it.toDouble() / tx.vsize().toLong() },
+            lowestBumpTenths = fee?.let { OfflineSend.lowestBumpTenths(it, tx.vsize().toLong()) },
         )
     }.sortedWith(HISTORY_ORDER)
 
@@ -418,6 +419,8 @@ data class HistoryLine(
     val canSpeedUp: Boolean = false,
     /** The fee over its size, once [feeSats] is known. */
     val feeRateSatPerVb: Double? = null,
+    /** The lowest rate speed it up can replace it at, in tenths of a sat/vB, once [feeSats] is known. */
+    val lowestBumpTenths: Long? = null,
 ) {
     /** What the wallet gained (above 0) or lost (below 0), fee included. */
     val netSats: Long get() = receivedSats - sentSats
