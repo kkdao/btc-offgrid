@@ -202,6 +202,22 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `after a slow second ask is acknowledged the exit still gets the full wait to answer`() = runTest {
+        val askBytes = OffgridCodec.encode(OffgridMessage.Ask(sessionId, ATTEMPT, OffgridNetwork.BITCOIN.code))
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(askBytes)) kotlinx.coroutines.delay(40_000)
+            SendResult.Delivered
+        }
+        val sending = startSend()
+        advanceTimeBy(TIMEOUT_MS + 1)
+        advanceTimeBy(40_000 + TIMEOUT_MS - 10)
+        assertFalse("still listening after the ask was acknowledged", sending.isCompleted)
+        link.receive(exit, sent())
+
+        assertEquals(Report.ExitSaysSent, sending.await())
+    }
+
+    @Test
     fun `an exit with no node, no answer, and an ask that never left are told apart`() = runTest {
         val none = async { sender.askStatus(exit) }.also { runCurrent() }
         link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridMessage.Status.NO_NODE)))

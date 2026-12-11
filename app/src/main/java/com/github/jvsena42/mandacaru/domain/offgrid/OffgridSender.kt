@@ -298,10 +298,17 @@ class OffgridSender(
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)
-        // The ask's acknowledgement is not waited for: an answer heard while it is out ends the wait.
+        // An answer heard while the ask waits for its acknowledgement ends the wait at once;
+        // otherwise the full wait for the answer starts once the ask is acknowledged, as before.
         return coroutineScope {
+            val reply = async { answer() }
             val asking = launch { link.send(exit, OffgridCodec.encode(ask)) }
-            withTimeoutOrNull(resultTimeoutMs) { answer() }.also { asking.cancel() }
+            val early = select {
+                reply.onAwait { it }
+                asking.onJoin { null }
+            }
+            asking.cancel()
+            (early ?: withTimeoutOrNull(resultTimeoutMs) { reply.await() }).also { reply.cancel() }
         }
     }
 
