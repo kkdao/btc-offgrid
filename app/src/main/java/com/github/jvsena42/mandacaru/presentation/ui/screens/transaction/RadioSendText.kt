@@ -107,9 +107,14 @@ private const val KEY_ADVICE = "Leave both radios switched on near each other fo
 /** The line under the exit's answer for its server test, and whether it is a warning. */
 fun radioCheckText(note: CheckNote): Pair<String, Boolean> = when (note) {
     CheckNote.CHECKED -> "The exit's server tested it first and found nothing wrong." to false
-    CheckNote.NOT_CHECKED, CheckNote.MISSING_COINS -> "The exit sent it without a server test." to true
+    CheckNote.NOT_CHECKED -> "The exit sent it without a server test." to true
+    CheckNote.MISSING_COINS -> "The exit's server didn't know its coins, so it wasn't fully tested. The exit sent it anyway." to true
     else -> "The exit's server warned: ${note.phrase}. The exit sent it anyway." to true
 }
+
+/** The log line for a server test [note]: neutral, since it may come before the exit's answer, or without it. */
+fun radioCheckLog(note: CheckNote): String =
+    "Sender: note from the exit's server test, ${if (note == CheckNote.CHECKED) "nothing wrong" else note.phrase}"
 
 /** [this] with the exit's server test [note] for [rawHex], if that is still the sheet's transaction. */
 fun TransactionUiState.withCheck(rawHex: String, note: CheckNote): TransactionUiState {

@@ -162,7 +162,7 @@ class TransactionViewModel(
         }
         // The exit's server test comes beside its answer: listened for from before the first part.
         checks.start(viewModelScope, ioDispatcher, exit, TxChunker.sessionIdOf(rawTx)) { note ->
-            radioLog.add("Sender: ${radioCheckText(note).first}")
+            radioLog.add(radioCheckLog(note))
             _uiState.update { it.withCheck(decoded.rawHex, note) }
         }
         // Set once this send's outcome was shown: a Stop after that changes nothing.

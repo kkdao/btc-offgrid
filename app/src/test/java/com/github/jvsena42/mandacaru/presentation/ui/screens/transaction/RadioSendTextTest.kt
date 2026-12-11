@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.domain.offgrid.RelayError
@@ -154,5 +155,11 @@ class RadioSendTextTest {
     fun `the exit's answer step has its own words and leaves the bar waiting`() {
         assertEquals("The exit answered", radioStepText(Step.ExitAnswered(Report.ExitSaysSent)))
         assertEquals(null, radioStepFraction(Step.ExitAnswered(Report.ExitSaysSent), 0.5f))
+    }
+
+    @Test
+    fun `missing coins and no test at all are worded apart`() {
+        assertEquals("The exit sent it without a server test.", radioCheckText(CheckNote.NOT_CHECKED).first)
+        assertTrue(radioCheckText(CheckNote.MISSING_COINS).first.contains("didn't know its coins"))
     }
 }

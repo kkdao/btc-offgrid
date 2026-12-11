@@ -674,7 +674,7 @@ class TransactionViewModelTest {
         openConfirmation()
         settings.setExitId(EXIT)
         radio.onSend = { _, bytes ->
-            radio.receive(EXIT, OffgridCodec.encode(OffgridMessage.Checked(SESSION, CheckNote.CHECKED, attemptIn(bytes))))
+            radio.receive(EXIT, OffgridCodec.encode(OffgridMessage.Checked(SESSION, CheckNote.FEE_TOO_LOW, attemptIn(bytes))))
             answerFromExit(OffgridMessage.Failed(SESSION, RelayError.REJECTED_BY_NODE, "no", attemptIn(bytes)))
         }
 
@@ -684,6 +684,8 @@ class TransactionViewModelTest {
         val state = viewModel.uiState.value
         assertFalse(state.isRadioResultGood)
         assertEquals("", state.shownRadioCheck)
+        // The log never says it went when the exit's answer says it didn't.
+        assertFalse(radioLog.lines.value.toString(), radioLog.lines.value.any { it.contains("sent it") && it.contains("server") })
     }
 
     // --- helpers / fakes ---
