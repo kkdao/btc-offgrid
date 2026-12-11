@@ -307,10 +307,15 @@ class ExitRelay(
     private suspend fun serverTest(network: OffgridNetwork, rawHex: String): TestAnswer? {
         val server = web ?: return null
         val start = nowMs()
-        while (testTimes.isNotEmpty() && start - testTimes.first().atMs >= WINDOW_MS) testTimes.removeFirst()
-        if (testTimes.sumOf { it.tookMs } >= MAX_TEST_MS_PER_WINDOW) return null
-        val answer = runSuspendCatching { withTimeoutOrNull(TEST_TIMEOUT_MS) { server.test(network, rawHex) } }.getOrNull()
-        testTimes.addLast(TestTime(start, (nowMs() - start).coerceAtLeast(0)))
+        val windowStart = start - WINDOW_MS
+        // A test counts for the part of it inside the last minute, and is dropped once it ended before.
+        while (testTimes.isNotEmpty() && testTimes.first().let { it.atMs + it.tookMs } <= windowStart) testTimes.removeFirst()
+        val used = testTimes.sumOf { (it.atMs + it.tookMs - maxOf(it.atMs, windowStart)).coerceAtLeast(0) }
+        // Never more than what is left of the minute's budget, so the total stays within it.
+        val limit = minOf(TEST_TIMEOUT_MS, MAX_TEST_MS_PER_WINDOW - used)
+        if (limit <= 0) return null
+        val answer = runSuspendCatching { withTimeoutOrNull(limit) { server.test(network, rawHex) } }.getOrNull()
+        testTimes.addLast(TestTime(start, (nowMs() - start).coerceIn(0, limit)))
         return answer
     }
 

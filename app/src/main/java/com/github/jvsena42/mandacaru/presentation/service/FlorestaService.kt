@@ -176,8 +176,11 @@ class FlorestaService : Service() {
      */
     private suspend fun refreshFeeRates() {
         while (true) {
-            val network = florestaDaemon.runningNode()?.let { OffgridNetwork.fromName(it.network) }
-            mempoolCheck.refreshRates(network)
+            // Fee rates are optional: nothing here may stop the exit it runs beside.
+            runSuspendCatching {
+                val network = florestaDaemon.runningNode()?.let { OffgridNetwork.fromName(it.network) }
+                mempoolCheck.refreshRates(network)
+            }
             delay(if (mempoolCheck.lastRates == null) FEE_RATES_RETRY_MS else FEE_RATES_REFRESH_MS)
         }
     }

@@ -438,6 +438,69 @@ class BuiltSendCheckTest {
     }
 
     @Test
+    fun `stop after the exit's sent answer but before the last acknowledgement still records the send`() {
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        val sentHex = viewModel.uiState.value.decodedTx!!.rawHex
+        settings.setExitId(EXIT)
+        val acked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        radio.onSend = { _, bytes ->
+            val part = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(bytes)!!
+            if (!acked.isCompleted) {
+                radio.receive(
+                    EXIT,
+                    com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                        com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Sent(
+                            part.sessionId,
+                            viewModel.uiState.value.decodedTx!!.txid.hexToByteArray(),
+                            part.attempt,
+                        ),
+                    ),
+                )
+            }
+            acked.await()
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+        }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.runCurrent()
+        assertFalse("the sent answer is in", acked.isCompleted)
+        viewModel.onAction(TransactionAction.OnStopRadioSend)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(spendable to sentHex), recorded)
+        assertNull(pending.built.value)
+        assertEquals("The exit says it sent it.", viewModel.uiState.value.radioResult)
+        assertTrue(viewModel.uiState.value.isRadioResultGood)
+        assertFalse(viewModel.uiState.value.isSendingByRadio)
+    }
+
+    @Test
+    fun `right after a refused radio send the sheet is free only once the draft is`() {
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ ->
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(
+                com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_UNKNOWN,
+            )
+        }
+        val freeWhileReserved = mutableListOf<Boolean>()
+        val watch = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            viewModel.uiState.collect { freeWhileReserved += !it.isSendingByRadio && pending.isSending() }
+        }
+
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        watch.cancel()
+
+        assertFalse("never shown free while the draft is still being sent", freeWhileReserved.any { it })
+        assertFalse(pending.isSending())
+    }
+
+    @Test
     fun `a scanned transaction is checked again before a radio send`() {
         val first = build()
         pending.set(first, spendable)

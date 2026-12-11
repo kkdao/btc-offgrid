@@ -139,11 +139,11 @@ class RadioSendTextTest {
     @Test
     fun `a stop by the exit's server says nothing was broadcast, in the exit's fixed words only`() {
         assertEquals(
-            "The exit stopped it: Fee is absurdly high. Nothing was broadcast.",
+            "The exit stopped it: Fee is absurdly high. It did not give this try to its node.",
             radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, ServerCheck.ABSURD_FEE)),
         )
         assertEquals(
-            "The exit stopped it: A signature or script is wrong. Nothing was broadcast.",
+            "The exit stopped it: A signature or script is wrong. It did not give this try to its node.",
             radioReportText(Report.ExitRefused(RelayError.REJECTED_BY_NODE, ServerCheck.BAD_SCRIPT)),
         )
         // Any other text from an exit stays worded as a refusal by its node.

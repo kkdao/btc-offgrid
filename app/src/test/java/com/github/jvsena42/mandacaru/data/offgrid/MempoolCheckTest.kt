@@ -65,6 +65,18 @@ class MempoolCheckTest {
     }
 
     @Test
+    fun `an answer of the wrong shape is no answer, so it never stops a send`() {
+        listOf(
+            """[{"allowed":"unknown","reject-reason":"max-fee-exceeded"}]""",
+            """[{"allowed":"false","reject-reason":"max-fee-exceeded"}]""",
+            """[{"allowed":0,"reject-reason":"max-fee-exceeded"}]""",
+            """[{"allowed":false,"reject-reason":["max-fee-exceeded"]}]""",
+            """[{"allowed":false,"reject-reason":12}]""",
+            """[{"allowed":false}]""",
+        ).forEach { assertNull(it, MempoolCheck.parseTestAnswer(it)) }
+    }
+
+    @Test
     fun `switched off, nothing is called`() = runTest {
         check.setUseServer(false)
 
@@ -132,6 +144,9 @@ class MempoolCheckTest {
             """{"fastestFee":0.05,"halfHourFee":1,"hourFee":1,"minimumFee":1}""",
             """{"fastestFee":"NaN","halfHourFee":1,"hourFee":1,"minimumFee":1}""",
             """{"fastestFee":1e400,"halfHourFee":1,"hourFee":1,"minimumFee":1}""",
+            """{"fastestFee":1e999999999,"halfHourFee":1,"hourFee":1,"minimumFee":1}""",
+            """{"fastestFee":1e-999999999,"halfHourFee":1,"hourFee":1,"minimumFee":1}""",
+            """{"fastestFee":"2","halfHourFee":1,"hourFee":1,"minimumFee":1}""",
             """{"fastestFee":1,"halfHourFee":1,"hourFee":1}""",
             "[]",
         ).forEach { assertNull(it, MempoolCheck.parseRates(it, OffgridNetwork.SIGNET, 0L)) }
@@ -148,4 +163,33 @@ class MempoolCheckTest {
         check.refreshRates(OffgridNetwork.SIGNET)
         assertEquals(20, check.lastRates!!.fastTenths)
     }
+
+    @Test
+    fun `rates fetched while the switch was turned off are not kept`() = runTest {
+        body = """{"fastestFee":2,"halfHourFee":1,"hourFee":1,"minimumFee":1}"""
+        val racing = MempoolCheck(preferences, { 1_000L }) { _, _ ->
+            setUseServerDuringFetch()
+            body
+        }
+        turnOff = { racing.setUseServer(false) }
+
+        racing.refreshRates(OffgridNetwork.SIGNET)
+
+        assertNull(racing.lastRates)
+    }
+
+    @Test
+    fun `a switch that can't be read means no rates and no throw`() = runTest {
+        preferences.failReads = true
+
+        check.refreshRates(OffgridNetwork.SIGNET)
+
+        assertNull(check.lastRates)
+        assertNull(check.test(OffgridNetwork.SIGNET, "00"))
+        assertTrue(calls.isEmpty())
+    }
+
+    private var turnOff: suspend () -> Unit = {}
+
+    private suspend fun setUseServerDuringFetch() = turnOff()
 }

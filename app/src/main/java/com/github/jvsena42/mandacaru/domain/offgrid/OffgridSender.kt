@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -40,9 +42,10 @@ class OffgridSender(
         data object IgnoredUnencrypted : Step
 
         /**
-         * The exit's answer passed every check and is what [send] is about to return: from this
-         * exit, encrypted to this radio, for this press, and for "sent" this phone's own txid.
-         * Reported before [send] returns, so a caller can stop offering to stop.
+         * The exit's answer passed every check and is what [send] returns: from this exit,
+         * encrypted to this radio, for this press, and for "sent" this phone's own txid. Reported
+         * once, the moment it is heard, before [send] returns and even while a part still waits
+         * for its acknowledgement, so a caller can keep it whatever happens next.
          */
         data class ExitAnswered(val report: Report) : Step
     }
@@ -85,6 +88,7 @@ class OffgridSender(
      * @param exit the radio id of the exit.
      * @param txid the 32 byte transaction id this phone computed from [rawTx].
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun send(exit: Long, rawTx: ByteArray, txid: ByteArray, onStep: (Step) -> Unit = {}): Report {
         val attempt = newAttempt()
         val parts = runCatching { TxChunker.split(rawTx, maxMessageBytes, attempt, network.code) }.getOrElse { return Report.TooLarge }
@@ -93,6 +97,8 @@ class OffgridSender(
         return coroutineScope {
             // Listening starts before the first part leaves, so a fast answer is never missed.
             var toldIgnored = false
+            // The answer is checked and reported the moment it is heard, even while the last
+            // part still waits for its acknowledgement, so a caller never loses one it got.
             val answer = async(start = CoroutineStart.UNDISPATCHED) {
                 link.incoming.mapNotNull { message ->
                     if (message.from == exit && !message.encrypted && !toldIgnored) {
@@ -100,10 +106,12 @@ class OffgridSender(
                         onStep(Step.IgnoredUnencrypted)
                     }
                     answerIn(message, exit, sessionId, attempt)
-                }.first()
+                }.first().toReport(txid).also { onStep(Step.ExitAnswered(it)) }
             }
             val failure = deliverAll(exit, parts, onStep)
             val reply = when {
+                // Heard while parts were still going out: taken below, nothing more to wait for.
+                answer.isCompleted -> null
                 failure == null -> awaitAnswer(exit, ask, onStep) { answer.await() }
                 // The exit may have got the last part even though its acknowledgement was lost.
                 failure.isUncertain -> awaitAnswer(exit, ask, onStep) { answer.await() }
@@ -111,13 +119,12 @@ class OffgridSender(
                 // on a part of this one, so an answer that is already in counts.
                 else -> {
                     yield()
-                    if (answer.isCompleted) answer.await() else null
+                    null
                 }
             }
             answer.cancel()
-            val report = reply?.toReport(txid)
-            if (report != null) onStep(Step.ExitAnswered(report))
-            report ?: failure ?: Report.NoAnswer
+            // An answer heard and reported is what this send returns, whichever way it ended.
+            reply ?: answer.takeIf { it.isCompleted && !it.isCancelled }?.getCompleted() ?: failure ?: Report.NoAnswer
         }
     }
 
@@ -158,25 +165,46 @@ class OffgridSender(
             // both are listened for from before the ask leaves, and either may come first.
             val status = CompletableDeferred<OffgridMessage.Status>()
             val rates = CompletableDeferred<OffgridMessage.FeeRates>()
-            val listener = launch(start = CoroutineStart.UNDISPATCHED) {
+            // Closed FEE_RATES_WAIT_MS after the status is heard, or when rates come: counted
+            // from the status itself, not from the ask's acknowledgement.
+            val ratesClosed = CompletableDeferred<Unit>()
+            launch(start = CoroutineStart.UNDISPATCHED) {
                 link.incoming.collect { message ->
                     when (val heard = infoIn(message, exit, attempt)) {
-                        is OffgridMessage.Status -> status.complete(heard)
-                        is OffgridMessage.FeeRates -> if (heard.network == network.code) rates.complete(heard)
+                        is OffgridMessage.Status -> if (status.complete(heard)) {
+                            launch {
+                                delay(FEE_RATES_WAIT_MS)
+                                ratesClosed.complete(Unit)
+                            }
+                        }
+                        is OffgridMessage.FeeRates ->
+                            if (heard.network == network.code && !ratesClosed.isCompleted && rates.complete(heard)) {
+                                ratesClosed.complete(Unit)
+                            }
                         else -> Unit
                     }
                 }
             }
             val sent = link.send(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
-            val result = if (sent is SendResult.Failed) {
-                ExitStatus.NotDelivered(sent)
+            // A status already heard counts even when the ask's acknowledgement was lost.
+            if (sent is SendResult.Failed) yield()
+            val heard = if (sent is SendResult.Failed && !status.isCompleted) {
+                null
             } else {
-                withTimeoutOrNull(resultTimeoutMs) { status.await() }?.let {
-                    val feeRates = if (rates.isCompleted) rates.getCompleted() else withTimeoutOrNull(FEE_RATES_WAIT_MS) { rates.await() }
-                    ExitStatus.Answered(OffgridNetwork.fromCode(it.network), it.network != OffgridMessage.Status.NO_NODE, feeRates)
-                } ?: ExitStatus.NoAnswer
+                withTimeoutOrNull(resultTimeoutMs) { status.await() }
             }
-            listener.cancel()
+            val result = when {
+                heard != null -> {
+                    ratesClosed.await()
+                    val exitNetwork = OffgridNetwork.fromCode(heard.network)
+                    // Rates only from an exit whose node runs this phone's network, as it said.
+                    val feeRates = if (rates.isCompleted && exitNetwork == network) rates.getCompleted() else null
+                    ExitStatus.Answered(exitNetwork, heard.network != OffgridMessage.Status.NO_NODE, feeRates)
+                }
+                sent is SendResult.Failed -> ExitStatus.NotDelivered(sent)
+                else -> ExitStatus.NoAnswer
+            }
+            coroutineContext.cancelChildren()
             result
         }
     }
@@ -253,8 +281,8 @@ class OffgridSender(
         exit: Long,
         ask: OffgridMessage.Ask,
         onStep: (Step) -> Unit,
-        answer: suspend () -> OffgridMessage,
-    ): OffgridMessage? {
+        answer: suspend () -> Report,
+    ): Report? {
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)

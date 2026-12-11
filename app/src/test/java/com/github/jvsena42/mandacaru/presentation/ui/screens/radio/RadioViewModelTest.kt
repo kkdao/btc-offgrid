@@ -109,7 +109,7 @@ class RadioViewModelTest {
 
     @Test
     fun `fee rates sent with the status are kept for the send form, with the exit that sent them`() {
-        val rates = ExitFeeRates { 1_000_000L }
+        val rates = ExitFeeRates(elapsedMs = { 1_000_000L }, wallMs = { 1_000_000L })
         val withRates = RadioViewModel(link, settings, log, exitRates = rates)
         scope.launch { withRates.uiState.collect {} }
         link.state.value = RadioState.Connected
@@ -127,6 +127,28 @@ class RadioViewModelTest {
 
         assertEquals(ExitFeeRates.Heard(EXIT, OffgridNetwork.BITCOIN, 30, 15, 1, 990_000L), rates.last.value)
         assertTrue(withRates.uiState.value.exitCheckText.contains("It sent fee rates"))
+    }
+
+    @Test
+    fun `an exit that later says its node runs another network keeps no earlier fee rates`() {
+        val rates = ExitFeeRates(elapsedMs = { 1_000_000L }, wallMs = { 1_000_000L })
+        rates.put(EXIT, OffgridNetwork.BITCOIN, OffgridMessage.FeeRates(1, OffgridNetwork.BITCOIN.code, 30, 15, 3, 1, 10))
+        val withRates = RadioViewModel(link, settings, log, exitRates = rates)
+        scope.launch { withRates.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        withRates.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        withRates.onAction(RadioAction.OnClickCheckExit)
+        dispatcher.scheduler.runCurrent()
+        val ask = OffgridCodec.decode(link.sent.last().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(ask.attempt, OffgridNetwork.BITCOIN.code, 30, 15, 3, 1, 10)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(ask.attempt, OffgridNetwork.SIGNET.code)))
+        }
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(null, rates.last.value)
     }
 
     @Test

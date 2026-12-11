@@ -10,7 +10,8 @@ import org.junit.Test
 class ExitFeeRatesTest {
 
     private var now = 10_000_000L
-    private val holder = ExitFeeRates { now }
+    private var wall = 1_700_000_000_000L
+    private val holder = ExitFeeRates(elapsedMs = { now }, wallMs = { wall })
 
     private fun heard(fast: Int = 30, halfHour: Int = 15, minimum: Int = 1, fetchedAtMs: Long = now) =
         ExitFeeRates.Heard(EXIT, OffgridNetwork.SIGNET, fast, halfHour, minimum, fetchedAtMs)
@@ -19,7 +20,7 @@ class ExitFeeRatesTest {
     fun `the time the exit fetched them is counted back from the age it sent`() {
         holder.put(EXIT, OffgridNetwork.SIGNET, OffgridMessage.FeeRates(1, OffgridNetwork.SIGNET.code, 30, 15, 5, 1, 120))
 
-        assertEquals(heard(fetchedAtMs = now - 120_000), holder.last.value)
+        assertEquals(heard(fetchedAtMs = now - 120_000).copy(fetchedAtWallMs = wall - 120_000), holder.last.value)
     }
 
     @Test
@@ -49,6 +50,27 @@ class ExitFeeRatesTest {
         assertNull(exitRateOffer(heard(fast = 30, minimum = 31), now)!!.minimumTenths)
         assertNull(exitRateOffer(heard(fast = 3_000, halfHour = 15, minimum = EXIT_RATE_CAP_TENTHS + 1), now)!!.minimumTenths)
         assertNull(exitRateOffer(heard(fast = 3_000, halfHour = 3_000, minimum = 3_000), now))
+    }
+
+    @Test
+    fun `a clock set back does not keep old rates on offer, and the offer is read again at the moment of use`() {
+        holder.put(EXIT, OffgridNetwork.SIGNET, OffgridMessage.FeeRates(1, OffgridNetwork.SIGNET.code, 30, 15, 5, 1, 0))
+        wall -= 3_600_000
+        now += EXIT_RATES_MAX_AGE_MS - 1
+        assertEquals(15, holder.offerNow()!!.halfHourTenths)
+
+        now += 1
+        assertNull(holder.offerNow())
+    }
+
+    @Test
+    fun `clear drops only the rates of that exit`() {
+        holder.put(EXIT, OffgridNetwork.SIGNET, OffgridMessage.FeeRates(1, OffgridNetwork.SIGNET.code, 30, 15, 5, 1, 0))
+        holder.clear(EXIT + 1)
+        assertEquals(EXIT, holder.last.value!!.exitId)
+
+        holder.clear(EXIT)
+        assertNull(holder.last.value)
     }
 
     private companion object {

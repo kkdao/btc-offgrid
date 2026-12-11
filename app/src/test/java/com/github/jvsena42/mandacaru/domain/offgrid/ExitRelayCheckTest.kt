@@ -165,6 +165,23 @@ class ExitRelayCheckTest {
     }
 
     @Test
+    fun `a test never gets more than what is left of the minute's 45 seconds`() = runTest {
+        web.answer = TestAnswer.Allowed
+        web.takesMs = 14_000
+        web.clock = { now += it }
+        for (seed in 1..3) deliver(tx(seed), sender = alice + seed)
+        web.takesMs = 0
+        web.hang = true
+        rpc.sentRawTransactions.clear()
+
+        val started = testScheduler.currentTime
+        val fourth = deliver(tx(9), sender = alice + 9)
+
+        assertEquals(3_000L, testScheduler.currentTime - started)
+        assertSentWithNote(fourth, ServerCheck.NOT_CHECKED)
+    }
+
+    @Test
     fun `a sent transaction is recorded once, a repeat records nothing`() = runTest {
         web.answer = TestAnswer.Allowed
         val sent = tx()

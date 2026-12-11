@@ -5,15 +5,25 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import android.os.SystemClock
 
 /**
  * The fee rates the picked exit last sent with "check this exit", kept in memory for the send
  * form. Written by the Radio tab, read by the Wallet tab. What an exit sends is its claim, and
  * the claim of the server it asked, so the form only offers it and never fills it in alone.
  */
-class ExitFeeRates(private val nowMs: () -> Long = System::currentTimeMillis) {
+class ExitFeeRates(
+    /** Counts on when the phone sleeps and never steps back: what ages the rates. */
+    private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    /** The time of day, only for showing when the exit fetched them. */
+    private val wallMs: () -> Long = System::currentTimeMillis,
+) {
 
-    /** Rates from [exitId] for [network], fetched by the exit at [fetchedAtMs] on this phone's clock. */
+    /**
+     * Rates from [exitId] for [network], fetched by the exit at [fetchedAtMs] on this phone's
+     * [elapsedMs] clock, which is [fetchedAtWallMs] as a time of day.
+     */
     data class Heard(
         val exitId: Long,
         val network: OffgridNetwork,
@@ -21,21 +31,32 @@ class ExitFeeRates(private val nowMs: () -> Long = System::currentTimeMillis) {
         val halfHourTenths: Int,
         val minimumTenths: Int,
         val fetchedAtMs: Long,
+        val fetchedAtWallMs: Long = fetchedAtMs,
     )
 
     private val _last = MutableStateFlow<Heard?>(null)
     val last: StateFlow<Heard?> = _last.asStateFlow()
 
     fun put(exitId: Long, network: OffgridNetwork, rates: OffgridMessage.FeeRates) {
+        val age = rates.ageSeconds * MS_PER_SECOND
         _last.value = Heard(
             exitId = exitId,
             network = network,
             fastTenths = rates.fastTenths,
             halfHourTenths = rates.halfHourTenths,
             minimumTenths = rates.minimumTenths,
-            fetchedAtMs = nowMs() - rates.ageSeconds * MS_PER_SECOND,
+            fetchedAtMs = elapsedMs() - age,
+            fetchedAtWallMs = wallMs() - age,
         )
     }
+
+    /** Drops what [exitId] sent: a later check found it can't send for this phone. */
+    fun clear(exitId: Long) {
+        _last.update { heard -> heard?.takeUnless { it.exitId == exitId } }
+    }
+
+    /** The offer from the last rates at this moment, or null; read again on every use. */
+    fun offerNow(): ExitRateOffer? = exitRateOffer(_last.value, elapsedMs())
 
     private companion object {
         const val MS_PER_SECOND = 1000L
@@ -49,6 +70,8 @@ data class ExitRateOffer(
     /** The exit's minimum in tenths when it can be trusted enough to warn below it, or null. */
     val minimumTenths: Int?,
     val fetchedAtMs: Long,
+    /** When the exit fetched them, as a time of day. */
+    val fetchedAtWallMs: Long,
 )
 
 /** Rates older than this, counted from when the exit fetched them, are not offered. */
@@ -68,7 +91,7 @@ fun exitRateOffer(heard: ExitFeeRates.Heard?, nowMs: Long): ExitRateOffer? {
     // toward a huge fee: ignored either way.
     val minimum = heard.minimumTenths.takeIf { it <= heard.fastTenths && it <= EXIT_RATE_CAP_TENTHS }
     if (halfHour == null && minimum == null) return null
-    return ExitRateOffer(halfHour, minimum, heard.fetchedAtMs)
+    return ExitRateOffer(halfHour, minimum, heard.fetchedAtMs, heard.fetchedAtWallMs)
 }
 
 /** A rate in tenths as the fee field takes it: 15 is "1.5", 20 is "2.0". */

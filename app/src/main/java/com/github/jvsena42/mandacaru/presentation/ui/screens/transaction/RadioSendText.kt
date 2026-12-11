@@ -50,7 +50,7 @@ fun radioReportText(report: Report): String = when (report) {
 private fun refusedText(report: Report.ExitRefused): String {
     // The exit's bitcoin server stopped it before its node got it: one of two fixed phrases.
     if (report.error == RelayError.REJECTED_BY_NODE && report.detail in STOP_PHRASES) {
-        return "The exit stopped it: ${report.detail}. Nothing was broadcast."
+        return "The exit stopped it: ${report.detail}. It did not give this try to its node."
     }
     val why = when (report.error) {
         // Not a refusal: the exit asked its node and does not know what the node did.

@@ -14,19 +14,25 @@ import com.github.jvsena42.mandacaru.domain.settings.torRoute
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.Dispatchers
+import com.google.gson.JsonPrimitive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resumeWithException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,7 +61,11 @@ class MempoolCheck(
     suspend fun useServer(): Boolean =
         (preferences.getString(PreferenceKeys.OFFGRID_USE_SERVER, "") != OFF).also { _isOn.value = it }
 
+    /** Bumped on every switch change, so a refresh that started before it keeps nothing. */
+    private val switchChanges = AtomicInteger()
+
     suspend fun setUseServer(on: Boolean) {
+        switchChanges.incrementAndGet()
         if (!on) lastRates = null
         preferences.setString(PreferenceKeys.OFFGRID_USE_SERVER, if (on) "" else OFF)
         _isOn.value = on
@@ -63,7 +73,7 @@ class MempoolCheck(
 
     override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? {
         val prefix = prefixFor(network) ?: return null
-        if (!useServer()) return null
+        if (!runSuspendCatching { useServer() }.getOrDefault(false)) return null
         val request = Request.Builder()
             .url("$prefix/txs/test?maxfeerate=${ServerCheck.MAX_FEE_RATE_BTC_PER_KVB}")
             .post("[\"$rawHex\"]".toRequestBody(JSON))
@@ -72,16 +82,22 @@ class MempoolCheck(
         return parseTestAnswer(body)
     }
 
-    /** Fetches the rates for [network] and keeps them in [lastRates]; keeps none on any failure. */
+    /**
+     * Fetches the rates for [network] and keeps them in [lastRates]. A failed fetch keeps the
+     * last good set, which ages out on its own; no network, regtest or the switch off (or
+     * unreadable) keeps none. Never throws, so it can't stop the exit it runs beside.
+     */
     suspend fun refreshRates(network: OffgridNetwork?) {
+        val started = switchChanges.get()
         val prefix = network?.let(::prefixFor)
-        if (prefix == null || !useServer()) {
+        if (prefix == null || !runSuspendCatching { useServer() }.getOrDefault(false)) {
             lastRates = null
             return
         }
         val body = call(Request.Builder().url("$prefix/v1/fees/precise").build())
         val rates = body?.let { parseRates(it, network, nowMs()) }
-        if (rates != null) lastRates = rates
+        // The switch changed while this fetch ran: what it got is not kept.
+        if (rates != null && switchChanges.get() == started) lastRates = rates
     }
 
     private suspend fun call(request: Request): String? {
@@ -94,6 +110,9 @@ class MempoolCheck(
         private val JSON = "application/json".toMediaType()
         private const val CALL_TIMEOUT_SECONDS = 20L
         private const val MAX_BODY_BYTES = 64 * 1024L
+        private const val MAX_RATE_CHARS = 32
+        private val MIN_RATE = BigDecimal("0.1")
+        private val MAX_RATE = BigDecimal(OffgridMessage.FeeRates.MAX_RATE_TENTHS).divide(BigDecimal.TEN)
 
         /** mempool.space's API for each network the app runs; none for regtest. */
         fun prefixFor(network: OffgridNetwork): String? = when (network) {
@@ -110,10 +129,12 @@ class MempoolCheck(
         /** `[{"allowed":true,...}]` or `[{"allowed":false,"reject-reason":"..."}]`; null for anything else. */
         fun parseTestAnswer(body: String): TestAnswer? = runCatching {
             val first = (JsonParser.parseString(body) as JsonArray).single() as JsonObject
-            if (first.get("allowed").asBoolean) {
+            // No coercing: "allowed" must be a JSON true or false, and a reason a JSON string.
+            val allowed = (first.get("allowed") as JsonPrimitive).takeIf { it.isBoolean }!!.asBoolean
+            if (allowed) {
                 TestAnswer.Allowed
             } else {
-                TestAnswer.Refused(first.get("reject-reason").asString)
+                TestAnswer.Refused((first.get("reject-reason") as JsonPrimitive).takeIf { it.isString }!!.asString)
             }
         }.getOrNull()
 
@@ -125,11 +146,12 @@ class MempoolCheck(
         fun parseRates(body: String, network: OffgridNetwork, nowMs: Long): FetchedFeeRates? = runCatching {
             val json = JsonParser.parseString(body) as JsonObject
             fun tenths(name: String): Int {
-                val value = BigDecimal(json.get(name).asString)
-                val rounded = value.multiply(BigDecimal.TEN).setScale(0, RoundingMode.CEILING)
-                require(value >= BigDecimal("0.1")) { "too low" }
-                require(rounded <= BigDecimal(OffgridMessage.FeeRates.MAX_RATE_TENTHS)) { "too high" }
-                return rounded.intValueExact()
+                val field = (json.get(name) as JsonPrimitive).takeIf { it.isNumber }!!.asString
+                // Bounded before any arithmetic, so a number like 1e999999999 costs nothing.
+                require(field.length <= MAX_RATE_CHARS) { "too long" }
+                val value = BigDecimal(field)
+                require(value >= MIN_RATE && value <= MAX_RATE) { "out of range" }
+                return value.multiply(BigDecimal.TEN).setScale(0, RoundingMode.CEILING).intValueExact()
             }
             FetchedFeeRates(
                 network = network,
@@ -145,15 +167,32 @@ class MempoolCheck(
             OkHttpClient.Builder()
                 .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(false)
+                // A redirect would hand the signed transaction to another host.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
 
-        private suspend fun okHttpFetch(request: Request, proxy: Proxy?): String? = withContext(Dispatchers.IO) {
-            // The body is read even for an error status: the parser decides, and reads at most
-            // a little, so a server cannot make the exit hold a huge answer.
-            client.newBuilder().proxy(proxy ?: Proxy.NO_PROXY).build().newCall(request).execute().use { response ->
-                response.peekBody(MAX_BODY_BYTES).string()
-            }
+        /**
+         * Cancelling the caller cancels the HTTP call itself, so a time limit around it frees the
+         * exit at once. The body is read even for an error status: the parser decides, and reads
+         * at most a little, so a server cannot make the exit hold a huge answer.
+         */
+        private suspend fun okHttpFetch(request: Request, proxy: Proxy?): String? = suspendCancellableCoroutine { done ->
+            val call = client.newBuilder().proxy(proxy ?: Proxy.NO_PROXY).build().newCall(request)
+            done.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (done.isActive) done.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val body = runCatching { response.use { it.peekBody(MAX_BODY_BYTES).string() } }
+                        if (done.isActive) done.resumeWith(body)
+                    }
+                },
+            )
         }
     }
 }

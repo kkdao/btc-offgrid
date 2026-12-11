@@ -123,6 +123,67 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `the 5 seconds for fee rates count from the status, not from the ask's acknowledgement`() = runTest {
+        val acked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSend = { _, _ ->
+            acked.await()
+            SendResult.Delivered
+        }
+        val asked = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, status())
+        advanceTimeBy(8_000)
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        advanceTimeBy(1_000)
+        acked.complete(Unit)
+
+        assertEquals(null, (asked.await() as OffgridSender.ExitStatus.Answered).feeRates)
+    }
+
+    @Test
+    fun `a status heard counts even when the ask's acknowledgement is lost`() = runTest {
+        link.onSend = { _, _ ->
+            link.receive(exit, status())
+            SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+        }
+
+        assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), sender.askStatus(exit))
+    }
+
+    @Test
+    fun `fee rates for this phone's network are not kept when the exit says its node runs another`() = runTest {
+        val asked = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.SIGNET.code)))
+
+        val answer = asked.await() as OffgridSender.ExitStatus.Answered
+        assertEquals(OffgridNetwork.SIGNET, answer.network)
+        assertEquals(null, answer.feeRates)
+    }
+
+    @Test
+    fun `a sent answer heard while the last part waits for its acknowledgement is reported at once and kept`() = runTest {
+        val acked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSend = { _, bytes ->
+            if (bytes.contentEquals(OffgridCodec.encode(parts.last()))) {
+                if (!acked.isCompleted) link.receive(exit, sent())
+                acked.await()
+                SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+            } else {
+                SendResult.Delivered
+            }
+        }
+        val steps = mutableListOf<Step>()
+        val sending = startSend(steps)
+
+        assertTrue("reported before the acknowledgement", steps.contains(Step.ExitAnswered(Report.ExitSaysSent)))
+        assertFalse(sending.isCompleted)
+        acked.complete(Unit)
+
+        assertEquals("a lost acknowledgement after it changes nothing", Report.ExitSaysSent, sending.await())
+        assertEquals(1, steps.count { it is Step.ExitAnswered })
+    }
+
+    @Test
     fun `an exit with no node, no answer, and an ask that never left are told apart`() = runTest {
         val none = async { sender.askStatus(exit) }.also { runCurrent() }
         link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridMessage.Status.NO_NODE)))

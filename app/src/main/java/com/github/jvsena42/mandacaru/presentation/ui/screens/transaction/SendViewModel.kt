@@ -380,6 +380,8 @@ class SendViewModel(
      * its draft; the draft is cleared once that works.
      */
     private suspend fun retryRecording() {
+        // A send still under way records it itself; trying here too would record it twice.
+        if (pending.isSending()) return
         val draft = pending.current() ?: return
         val sentHex = draft.sentHex ?: return
         val problem = when {

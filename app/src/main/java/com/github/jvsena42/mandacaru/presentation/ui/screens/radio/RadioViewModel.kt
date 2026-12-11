@@ -120,8 +120,14 @@ class RadioViewModel(
             val mine = runSuspendCatching { settings.network() }.getOrNull()
             val asked = mine ?: OffgridNetwork.BITCOIN
             val status = OffgridSender(link, asked).askStatus(exit)
-            val rates = (status as? OffgridSender.ExitStatus.Answered)?.feeRates
-            if (rates != null) exitRates?.put(exit, asked, rates)
+            val answered = status as? OffgridSender.ExitStatus.Answered
+            val rates = answered?.feeRates
+            when {
+                // Only when this phone's network is known and the exit said its node runs it.
+                rates != null && mine != null && answered.network == mine -> exitRates?.put(exit, mine, rates)
+                // An exit that now says it can't send for this phone keeps no earlier offer.
+                answered != null && (answered.network != mine || !answered.hasNode) -> exitRates?.clear(exit)
+            }
             val check = exitCheckOf(exit, status, mine)
             log.add("Sender: exit check, ${check.text}")
             local.update { it.copy(isCheckingExit = false, exitCheck = check) }
@@ -170,7 +176,8 @@ class RadioViewModel(
         val server = server ?: return
         viewModelScope.launch {
             runSuspendCatching { server.setUseServer(on) }
-            log.add(if (on) "Exit: bitcoin server on" else "Exit: bitcoin server off, sends go out unchecked")
+                .onSuccess { log.add(if (on) "Exit: bitcoin server on" else "Exit: bitcoin server off, sends go out unchecked") }
+                .onFailure { log.add("Exit: couldn't save the bitcoin server switch") }
         }
     }
 
@@ -331,7 +338,7 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
                     "It will refuse your sends until both phones use the same network." to true
             else -> {
                 val rates = status.feeRates?.let { "It sent fee rates, shown on the Wallet tab." } ?: "This exit sent no fee rates."
-                "The exit's node runs on ${name(status.network)}, like this phone. It can broadcast your sends. $rates" to false
+                "The exit says its node runs on ${name(status.network)}, like this phone. $rates" to false
             }
         }
         OffgridSender.ExitStatus.NoAnswer ->

@@ -7,6 +7,8 @@ import java.time.Instant
 import androidx.compose.runtime.mutableLongStateOf
 import com.github.jvsena42.mandacaru.data.offgrid.feeRateText
 import com.github.jvsena42.mandacaru.data.offgrid.exitRateOffer
+import com.github.jvsena42.mandacaru.data.offgrid.EXIT_RATES_MAX_AGE_MS
+import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.foundation.Image
@@ -818,16 +820,18 @@ private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
 @Composable
 private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     val heard = uiState.exitRates ?: return
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(heard) {
         while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(EXIT_RATE_TICK)
+            nowMs = SystemClock.elapsedRealtime()
+            // Wakes right at the 30 minute mark too, so an old rate never stays on screen.
+            val untilOld = heard.fetchedAtMs + EXIT_RATES_MAX_AGE_MS - nowMs
+            delay(untilOld.coerceIn(1L, EXIT_RATE_TICK_MS))
         }
     }
     val offer = exitRateOffer(heard, nowMs) ?: return
     offer.halfHourTenths?.let { tenths ->
-        val at = EXIT_RATE_TIME.format(Instant.ofEpochMilli(offer.fetchedAtMs).atZone(ZoneId.systemDefault()))
+        val at = EXIT_RATE_TIME.format(Instant.ofEpochMilli(offer.fetchedAtWallMs).atZone(ZoneId.systemDefault()))
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
                 stringResource(R.string.send_exit_rate, feeRateText(tenths), at),
@@ -837,7 +841,11 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
                     .testTag("send_exit_rate"),
             )
             TextButton(
-                onClick = { onAction(SendAction.OnFeeRateChanged(feeRateText(tenths))) },
+                onClick = {
+                    // Checked again at the tap: a rate that just got too old is not used.
+                    val still = exitRateOffer(heard, SystemClock.elapsedRealtime())?.halfHourTenths
+                    if (still == tenths) onAction(SendAction.OnFeeRateChanged(feeRateText(tenths)))
+                },
                 modifier = Modifier.testTag("send_exit_rate_use"),
             ) { Text(stringResource(R.string.send_exit_rate_use)) }
         }
@@ -854,7 +862,7 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     }
 }
 
-private val EXIT_RATE_TICK = 30.seconds
+private const val EXIT_RATE_TICK_MS = 30_000L
 private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
