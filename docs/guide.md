@@ -185,9 +185,13 @@ signer, the two phones and the two radios.
   device as a QR, signed, scanned back into the P40 and sent by radio to
   the P20. It was confirmed in signet block 334688:
   [2fab10e3…463653ca](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca).
-- **Not tried yet:** speed it up and a fee rate under 1 sat/vB on real
-  phones; distance between the radios; a message passed through other
-  radios on the way to the exit; and any radio other than the T-Echo.
+- **Not tried on real phones and radios yet:** stopping a send halfway, the
+  check of the exit radio's key, the fee rates and answers the exit sends by
+  radio, the server test on the exit, speed it up, and a fee rate under
+  1 sat/vB. Tests on a computer cover these.
+- **Not tried at all yet:** distance between the radios; a message passed
+  through other radios on the way to the exit; and any radio other than the
+  T-Echo.
 
 ## Limits today
 
