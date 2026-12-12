@@ -388,7 +388,7 @@ class TransactionViewModelTest {
         assertTrue("the phone's own node is not used", rpc.sentRawTransactions.isEmpty())
         assertTrue(radioLog.lines.value.any { it.endsWith("Sender: The exit says it sent it.") })
         val txid = viewModel.uiState.value.decodedTx!!.txid
-        assertTrue(radioLog.lines.value.toString(), radioLog.lines.value.any { it.contains("Sender: sending ${txid.take(8)}… (") })
+        assertTrue(radioLog.lines.value.toString(), radioLog.lines.value.any { it.contains("Sender: sending ${txid.take(4)}… (") })
         assertFalse("the full txid stays out of a log users share", radioLog.lines.value.any { it.contains(txid) })
     }
 

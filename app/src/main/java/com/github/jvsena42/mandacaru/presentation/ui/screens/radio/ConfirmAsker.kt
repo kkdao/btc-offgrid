@@ -33,7 +33,7 @@ class ConfirmAsker(
     companion object {
         const val NETWORK_UNKNOWN = "Couldn't read this phone's bitcoin network setting, so the exit wasn't asked."
         private const val TXID_BYTES = 32
-        private const val TXID_EDGE = 8
+        private const val TXID_EDGE = 4
     }
 }
 

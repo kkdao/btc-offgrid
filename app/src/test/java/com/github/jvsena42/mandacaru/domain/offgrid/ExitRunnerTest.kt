@@ -306,7 +306,7 @@ class ExitRunnerTest {
 
         val lines = log.lines.value
         assertTrue(lines.toString(), lines.any { it.contains("part 1 of 3 from !00005e4d") })
-        assertTrue(lines.toString(), lines.any { it.endsWith("sent, txid abababab…") })
+        assertTrue(lines.toString(), lines.any { it.endsWith("sent, txid abab…") })
         assertFalse("the full txid stays out of a log users share", lines.any { it.contains(TXID) })
         assertTrue(lines.toString(), lines.any { it.contains("answer reached !00005e4d") })
     }

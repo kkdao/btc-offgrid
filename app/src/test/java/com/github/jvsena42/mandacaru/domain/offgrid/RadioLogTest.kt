@@ -35,9 +35,9 @@ class RadioLogTest {
 
         assertEquals(
             listOf(
-                "00:00:00 Exit: answer for !0000002a: not sent, REJECTED_BY_NODE ab12ab12… already known",
-                "00:00:00 Sender: sending AB12AB12… (220 bytes) to !a1b2c3d4",
-                "00:00:00 Sender: 02000200…",
+                "00:00:00 Exit: answer for !0000002a: not sent, REJECTED_BY_NODE ab12… already known",
+                "00:00:00 Sender: sending AB12… (220 bytes) to !a1b2c3d4",
+                "00:00:00 Sender: 0200…",
             ),
             log.lines.value,
         )
@@ -49,11 +49,14 @@ class RadioLogTest {
         fun logged(text: String) = log.run { add(text); lines.value.last().removePrefix("00:00:00 ") }
 
         assertEquals("Radio: region JP for !a1b2c3d4 sent", logged("Radio: region JP for !a1b2c3d4 sent"))
-        assertEquals("not sent, abababab…", logged("not sent, " + "ab".repeat(31) + "a"))
-        assertEquals("not sent, abababab…", logged("not sent, " + "ab".repeat(8)))
-        assertEquals("pays tb1qw508… twice", logged("pays tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx twice"))
-        assertEquals("pays BC1QW508…", logged("pays BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"))
-        assertEquals("pays 1A1zP1eP…", logged("pays 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))
+        assertEquals("not sent, abab…", logged("not sent, " + "ab".repeat(31) + "a"))
+        assertEquals("not sent, abab…", logged("not sent, " + "ab".repeat(8)))
+        assertEquals("not sent, abab…", logged("not sent, ababababa"))
+        // As short as an older address gets.
+        assertEquals("pays 1111…", logged("pays 1111111111111111111114oLvT2"))
+        assertEquals("pays tb1q… twice", logged("pays tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx twice"))
+        assertEquals("pays BC1Q…", logged("pays BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"))
+        assertEquals("pays 1A1z…", logged("pays 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))
     }
 
     @Test

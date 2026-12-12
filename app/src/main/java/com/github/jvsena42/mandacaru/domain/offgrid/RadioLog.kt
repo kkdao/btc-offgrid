@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
  *
  * Users copy and share this log, so no line keeps a txid, a transaction or an address: any long
  * run of hex, clipped or whole, and any address, wherever the text came from, is cut to its
- * first characters.
+ * first four characters, too few to look a transaction up by, even with the time beside them.
  */
 class RadioLog(
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -30,13 +30,13 @@ class RadioLog(
 
     companion object {
         const val MAX_LINES = 50
-        private const val SHOWN_CHARS = 8
+        private const val SHOWN_CHARS = 4
 
-        // Hex longer than a radio id's eight characters, then SegWit and older addresses.
+        // SegWit and older addresses first, whole, then hex longer than a radio id's eight characters.
         private val PRIVATE = Regex(
-            "[0-9a-fA-F]{16,}" +
-                "|(?i:\\b(?:bc|tb|bcrt)1[0-9a-z]{8,})" +
-                "|\\b[123mn][1-9A-HJ-NP-Za-km-z]{25,34}\\b",
+            "(?i:\\b(?:bc|tb|bcrt)1[0-9a-z]{8,})" +
+                "|\\b[123mn][1-9A-HJ-NP-Za-km-z]{20,34}\\b" +
+                "|[0-9a-fA-F]{9,}",
         )
         private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss")
     }
