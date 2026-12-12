@@ -47,7 +47,8 @@ Every step and setting in detail. For a short overview, see the
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
    The sender keeps that key: if the exit radio ever shows another one,
-   nothing is sent to it until you tap **trust the new key**.
+   nothing is sent to it, and nothing it answers is believed, until you tap
+   **trust the new key**.
    Then tap **check this exit**: it says which network the exit's node runs,
    or that none runs, and brings the exit's fee rates if it has them.
 6. **Send.** Wallet tab, **Send with no internet**: type, paste or scan
@@ -96,7 +97,7 @@ Only two answers stop a send, a bad signature or other broken script, and a
 fee rate over 10,000 sat/vB. Depending on the server's version, a script
 that breaks only the network's relay rules may be sent on with a warning
 instead. Any other refusal, a low fee for example, is sent on with a
-warning, and its signatures went unchecked, since the server checks scripts
+warning, and its signatures may be unchecked, since the server checks scripts
 last. If the server can't answer in time, for example when it is down or
 slow, or your own server runs another network, the send goes on untested.
 
@@ -207,7 +208,8 @@ signer, the two phones and the two radios.
 - **You pick the fee rate.** The exit can send its server's rates by radio,
   but that is the exit's word and its server's. The app only offers it,
   never fills it in by itself, and hides it once it is half an hour old.
-- **Nothing is retried by itself.** If no exit answers, you can't tell
+- **The app never starts a whole payment again by itself.** A part the exit
+  radio doesn't confirm is tried up to 3 times. If no exit answers, you can't tell
   whether it was sent: the exit may have sent it and lost its answer. A
   transaction built on this phone stays on it: scan the signed one from your
   signer again and send it when an exit can be reached. Sending the same one

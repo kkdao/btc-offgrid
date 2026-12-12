@@ -111,7 +111,7 @@ private const val KEY_ADVICE = "Leave both radios switched on near each other fo
 fun radioCheckText(note: CheckNote): Pair<String, Boolean> = when (note) {
     CheckNote.CHECKED -> "The exit's server tested it first and found nothing wrong." to false
     CheckNote.NOT_CHECKED -> "The exit sent it without a server test." to true
-    CheckNote.MISSING_COINS -> "The exit's server didn't know its coins, so it wasn't fully tested. The exit sent it anyway." to true
+    CheckNote.MISSING_COINS -> "The exit's server didn't know its coins, so it may not have checked the signatures. The exit sent it anyway." to true
     else -> {
         val unsure = if (note.isBeforeSignatures) ", and it may not have checked the signatures" else ""
         "The exit's server warned: ${note.phrase}$unsure. The exit sent it anyway." to true

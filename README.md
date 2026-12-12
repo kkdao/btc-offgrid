@@ -95,8 +95,8 @@ Every step in detail, and a safe first test on signet, are in the
   reach. How far that is has not been tested yet.
 - Your wallet needs internet to see your coins, so read them again right
   before you go offline.
-- Nothing is retried by itself. If no exit answers, send the same signed
-  transaction again later.
+- The app never starts a whole payment again by itself. If no exit answers,
+  send the same signed transaction again later.
 
 ## Build from source
 

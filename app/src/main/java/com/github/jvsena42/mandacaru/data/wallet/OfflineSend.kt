@@ -86,7 +86,7 @@ sealed class SendRefusal(message: String) : Exception(message) {
     )
     class OtherWalletNetwork : SendRefusal("This wallet is for another network than the one asked for.")
     class NothingToBump : SendRefusal(
-        "The wallet has nothing left to pay the higher fee: the send has no change, and no other coin can be spent now.",
+        "The wallet can't pay this higher fee: the send has no change, or too little for it, and no other coin can be spent now.",
     )
 }
 

@@ -58,6 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
@@ -622,7 +623,14 @@ private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
                             modifier = Modifier.testTag("radio_exit_send_stopped"),
                         )
                         sent.note.isNotEmpty() -> Text(
-                            stringResource(R.string.radio_exit_sends_note, sent.note),
+                            stringResource(
+                                if (CheckNote.fromPhrase(sent.note).isBeforeSignatures) {
+                                    R.string.radio_exit_sends_note_unsure
+                                } else {
+                                    R.string.radio_exit_sends_note
+                                },
+                                sent.note,
+                            ),
                             color = TerminalColors.TextDim,
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.testTag("radio_exit_send_note"),
