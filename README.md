@@ -53,7 +53,7 @@ broadcasts the transaction and answers with its id. That phone is the
 ## What you need
 
 - **Two Android phones**, Android 10 or newer, 64 bit. One needs internet.
-- **Two Meshtastic radios.** Tested with the
+- **Two Meshtastic radios**, with firmware 2.5 or newer. Tested with the
   [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic), about US$50.
   The LILYGO T-Beam, T-Deck Plus and T3-S3, and the Seeed SenseCAP T1000-E,
   are on [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/),
@@ -73,7 +73,8 @@ broadcasts the transaction and answers with its id. That phone is the
    yours, and type the pairing code the radio shows.
 3. **Load your wallet on the sender while it is online.** Settings,
    **Public key or descriptor**, scan your signer's public key QR. Then wait
-   on the Wallet tab until your coins are read.
+   on the Wallet tab until your coins are read. Tap **Read the coins again**
+   right before you go offline.
 4. **Pick a role.** On the phone with internet, turn on **This phone is an
    exit** and tap **let it run at night**.
 5. **Pick the exit.** On the sender's Radio tab, choose it under **exit to
@@ -92,7 +93,8 @@ Every step in detail, and a safe first test on signet, are in the
 
 - Someone at the end needs internet, and the exit has to be within radio
   reach. How far that is has not been tested yet.
-- Your wallet needs internet once, before, to see your coins.
+- Your wallet needs internet to see your coins, so read them again right
+  before you go offline.
 - Nothing is retried by itself. If no exit answers, send the same signed
   transaction again later.
 

@@ -12,7 +12,14 @@ Every step and setting in detail. For a short overview, see the
 1. **Install the app on both phones.** Download the APK from
    [Releases](https://github.com/kkdao/btc-offgrid/releases) and open it, or
    [build it from source](../README.md#build-from-source).
-2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
+2. **Connect each phone to its radio.** The radio needs Meshtastic firmware
+   2.5 or newer: older ones have no keys, so neither phone ever shows **key
+   known**. Update an older one from a computer on
+   [flasher.meshtastic.org](https://flasher.meshtastic.org), or a T-Echo from
+   a phone by Bluetooth, as
+   [Meshtastic explains](https://meshtastic.org/docs/getting-started/flashing-firmware/nrf52/).
+   Then Radio tab,
+   **scan for radios**, tap
    yours. When Android asks for a pairing code, type the one on the radio's
    screen, or the one you set for it. A radio with no screen uses `123456`
    unless someone changed it. On Android 10 and 11, Location must be on to
@@ -22,13 +29,17 @@ Every step and setting in detail. For a short overview, see the
    **Public key or descriptor**: **Scan QR** and scan the public key QR your
    signer shows, or paste it and tap **Load**. Let the node sync, then open
    the Wallet tab: the **Send with no internet** card reads your coins
-   from the node, shows how far the read is, and saves them on the phone.
+   from the node and saves them on the phone. On signet it reads them from
+   the network's nodes instead, with no need to sync.
    Wait until it stops saying it is reading the coins, and check that its
-   balance and block height match your wallet before you go offline.
+   balance and block height match your wallet. Coins you get or spend later
+   only show after another read, so tap **Read the coins again** right
+   before you go offline.
 4. **Pick a role for each phone.** On the phone with internet, turn on
    **This phone is an exit**. On the sender, turn on **Sender only** if you
    like, once step 3 is done: no bitcoin node runs on it then, it builds
-   from the coins it saved, and it opens on the Wallet tab. If the
+   from the coins it saved, and it opens on the Wallet tab. Outside signet,
+   turn it off to read the coins again. If the
    Radio tab shows **restart the app now**, tap it. On the exit, tap
    **let it run at night** and allow it, so Android doesn't stop it in the
    background; on a Huawei phone also follow the line under that button.
@@ -95,7 +106,10 @@ The same server gives the fee rates and answers "is it in a block?".
 
 On the exit's Radio tab, **Use a bitcoin server** turns all of this off, and
 new sends then go out with no server test, shown as not checked in the
-exit's list.
+exit's list. A send goes untested the same way when the server can't answer.
+Then a badly signed one, from anyone whose radio reaches the exit, is passed
+on too, and some of the bitcoin nodes your exit talks to may disconnect it
+for that.
 Under it, **Your own server** takes the address of your own mempool app,
 such as one on Umbrel or Start9, ending in `/api`. A `.onion` address needs
 Tor on in Settings. The app asks it for block 0 when you save it, and uses
@@ -179,8 +193,8 @@ signer, the two phones and the two radios.
 - **Someone at the end needs internet.** The bitcoin network runs over the
   internet, so a transaction only counts once it reaches an exit that has
   it. Everyone else can be offline.
-- **Your wallet needs internet once, before.** The sender phone's node has
-  to see your coins while it is online. After that, an outage of any length
+- **Your wallet needs internet before you go offline.** The sender phone
+  has to read your coins while it is online. After that, an outage of any length
   is fine, as long as an exit with internet is within reach. Until your internet is back,
   only the exit can see whether the transaction confirmed. Ask it by radio.
 - **The exit has to be within reach.** How far the radios reach has not been
