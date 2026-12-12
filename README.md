@@ -56,16 +56,17 @@ broadcasts the transaction and answers with its id. That phone is the
 - **Two Meshtastic radios**, with firmware 2.5 or newer, approved for the band
   your country uses:
 
-  | Radio | Price each | Buy | Details | Tested with the app |
-  |---|---|---|---|---|
-  | **LILYGO T-Echo** | about US$50 | [Shop](https://lilygo.cc/products/t-echo-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/techo/) | ✅ Yes |
-  | **LILYGO T-Beam** | about US$35 | [Shop](https://lilygo.cc/products/t-beam-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/) | Not yet |
-  | **LILYGO T-Deck Plus** | about US$80 | [Shop](https://lilygo.cc/products/t-deck-plus-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/) | Not yet |
-  | **LILYGO T3-S3** | about US$20 | [Shop](https://lilygo.cc/en-us/products/t3-s3-meshtastic1) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/lora/) | Not yet |
-  | **Seeed SenseCAP T1000-E** | about US$40 | [Shop](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/seeed-studio/sensecap/card-tracker/) | Not yet |
+  | Radio | Price each | Details | Tested with the app |
+  |---|---|---|---|
+  | **LILYGO T-Echo** | about US$50 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/techo/) | ✅ Yes |
+  | **LILYGO T-Beam** | about US$35 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/) | Not yet |
+  | **LILYGO T-Deck Plus** | about US$80 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/) | Not yet |
+  | **LILYGO T3-S3** | about US$20 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/lora/) | Not yet |
+  | **Seeed SenseCAP T1000-E** | about US$40 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/seeed-studio/sensecap/card-tracker/) | Not yet |
 
-  The ones not tested yet should work. Prices are from the makers' own shops in
-  December 2026, before shipping.
+  The ones not tested yet should work. Search for the name in any shop, and pick
+  the version for your country's band. Prices are from December 2026, before
+  shipping.
 - **A signing device or a phone wallet** that signs by QR.
   The app builds for single key wallets only.
   A transaction signed anywhere else, multisig included, can still go by
