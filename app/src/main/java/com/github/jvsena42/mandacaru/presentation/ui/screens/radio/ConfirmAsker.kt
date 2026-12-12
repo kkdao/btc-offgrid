@@ -3,7 +3,6 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
-import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -23,16 +22,18 @@ class ConfirmAsker(
     @OptIn(ExperimentalStdlibApi::class)
     suspend fun ask(txidHex: String, exit: Long): String? {
         val txid = runCatching { txidHex.hexToByteArray() }.getOrNull()?.takeIf { it.size == TXID_BYTES } ?: return null
-        val network = runSuspendCatching { settings.network() }.getOrNull() ?: OffgridNetwork.BITCOIN
+        // Asked for the wrong network, the exit's "doesn't know it" would say nothing true.
+        val network = runSuspendCatching { settings.network() }.getOrNull() ?: return NETWORK_UNKNOWN
         // Bitcoin shows a txid in reverse byte order; the radio carries it as shown.
         val text = confirmText(OffgridSender(link, network).askConfirmation(exit, txid))
         log.add("Sender: asked the exit about ${txidHex.take(TXID_EDGE)}…, $text")
         return text
     }
 
-    private companion object {
-        const val TXID_BYTES = 32
-        const val TXID_EDGE = 8
+    companion object {
+        const val NETWORK_UNKNOWN = "Couldn't read this phone's bitcoin network setting, so the exit wasn't asked."
+        private const val TXID_BYTES = 32
+        private const val TXID_EDGE = 8
     }
 }
 

@@ -138,6 +138,24 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `with this phone's network unknown the exit is not asked about a send`() = runTest(dispatcher) {
+        val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
+        val prefs = MapPreferences().apply { strings[PreferenceKeys.CURRENT_NETWORK] = "NOWHERE" }
+        val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
+        val asker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker(
+            link,
+            com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(prefs, radioScope),
+            com.github.jvsena42.mandacaru.domain.offgrid.RadioLog(),
+        )
+
+        val text = asker.ask("ab".repeat(32), EXIT_ID)
+
+        assertEquals(com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker.NETWORK_UNKNOWN, text)
+        assertTrue(link.sent.isEmpty())
+        radioScope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+    }
+
+    @Test
     fun `asking the exit about a waiting send shows its answer under that send`() = runTest(dispatcher) {
         val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
         val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
