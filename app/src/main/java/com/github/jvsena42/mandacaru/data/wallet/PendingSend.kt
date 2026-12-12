@@ -63,7 +63,11 @@ class PendingSend(private val file: File? = null) {
 
     init {
         val restored = file?.takeIf { it.exists() }?.let(::restore)
-        if (restored == null) file?.let(::forget) else show(restored)
+        if (restored == null) file?.let(::forget) else show(restored.first)
+        // Version 0.1.0-beta kept no record of a send with no clear answer: its draft may be one.
+        restored?.first?.takeIf { !restored.second && it.sentHex == null }?.let { draft ->
+            tried.assume(draft, Psbt(draft.built.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.computeTxid().toString() } })
+        }
     }
 
     /** The pending draft, or null when nothing is pending. */
@@ -198,7 +202,7 @@ class PendingSend(private val file: File? = null) {
     private fun save(draft: Draft) {
         val f = file ?: return
         val w = draft.wallet
-        saveWhole(f, gson.toJson(Saved(draft.id, draft.built, w.text, w.network.name, w.hasKeyOrigin, draft.sentHex)))
+        saveWhole(f, gson.toJson(Saved(draft.id, draft.built, w.text, w.network.name, w.hasKeyOrigin, draft.sentHex, keepsTried = true)))
     }
 
     // An empty file reads as nothing pending, so a copy that won't delete is emptied instead.
@@ -209,10 +213,11 @@ class PendingSend(private val file: File? = null) {
      * The saved draft, or null when it is unreadable or its parts don't agree: the wallet must
      * be usable, and the PSBT must spend exactly the coins and amounts the saved summary shows
      * and pay exactly its addresses and amounts, with the same fee. Which outputs are the
-     * wallet's own is checked again once the wallet is open ([OfflineSend.describe]).
+     * wallet's own is checked again once the wallet is open ([OfflineSend.describe]). With it,
+     * whether the version that saved it kept a record of its sends in [tried].
      */
     @Suppress("ReturnCount")
-    private fun restore(f: File): Draft? {
+    private fun restore(f: File): Pair<Draft, Boolean>? {
         val saved = runCatching { gson.fromJson(f.readText(), Saved::class.java) }.getOrNull() ?: return null
         val built = saved.built ?: return null
         val network = saved.network?.let(::bdkNetworkNamed) ?: return null
@@ -240,7 +245,7 @@ class PendingSend(private val file: File? = null) {
             sentHex == null -> Hold.UNCHECKED
             else -> null
         }
-        return Draft(saved.id ?: UUID.randomUUID().toString(), built, wallet, sentHex, hold)
+        return Draft(saved.id ?: UUID.randomUUID().toString(), built, wallet, sentHex, hold) to saved.keepsTried
     }
 
     private data class Saved(
@@ -250,6 +255,8 @@ class PendingSend(private val file: File? = null) {
         val network: String?,
         val hasKeyOrigin: Boolean,
         val sentHex: String?,
+        /** False in a file from a version that kept no [tried]. */
+        val keepsTried: Boolean,
     )
 
     private companion object {

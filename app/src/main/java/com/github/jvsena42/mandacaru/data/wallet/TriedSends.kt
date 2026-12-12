@@ -50,6 +50,13 @@ class TriedSends(
         }
     }
 
+    /** Keeps [draft] as one that may have left as [txid] already; in memory at least when it can't be saved. */
+    fun assume(draft: PendingSend.Draft, txid: String): Unit = synchronized(lock) {
+        if (add(draft, txid).isFailure) {
+            _all.value += Tried(draft.id, listOf(txid), draft.built.inputs.map { it.outpoint })
+        }
+    }
+
     /** One send of [draft], null for a transaction not built here, which isn't kept. */
     inner class Attempt(private val draft: PendingSend.Draft?, private val isFirst: Boolean) {
         /** Nothing left this phone this time: forgotten, unless an earlier try may have gone. */

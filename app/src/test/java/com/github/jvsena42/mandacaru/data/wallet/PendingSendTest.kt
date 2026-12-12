@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
+@OptIn(ExperimentalStdlibApi::class)
 class PendingSendTest {
 
     @get:Rule
@@ -29,6 +30,37 @@ class PendingSendTest {
         assertEquals(wallet, again.current()?.wallet)
         // Read back, it waits for a check against its wallet before it is used.
         assertEquals(PendingSend.Hold.UNCHECKED, again.current()?.hold)
+    }
+
+    @Test
+    fun `a draft from a version that kept no send list counts as maybe sent`() {
+        val pending = PendingSend(file)
+        val draft = pending.set(built, WalletFixtures.spendable()).getOrThrow()
+        assertTrue(PendingSend(file).tried.all.value.isEmpty())
+        val old = file.readText().replace(",\"keepsTried\":true", "")
+        assertFalse(old == file.readText())
+        file.writeText(old)
+
+        val again = PendingSend(file)
+        val tried = again.tried.all.value.single()
+        assertEquals(draft.id, tried.id)
+        assertEquals(built.inputs.map { it.outpoint }, tried.coins)
+        // A SegWit transaction keeps its id once signed.
+        val signed = org.bitcoindevkit.Transaction(WalletFixtures.signed(built.psbtBase64).hexToByteArray())
+        assertEquals(listOf(signed.use { it.computeTxid().toString() }), tried.txids)
+        // Start over keeps it, after a restart too.
+        assertTrue(again.clear())
+        assertEquals(draft.id, PendingSend(file).tried.all.value.single().id)
+    }
+
+    @Test
+    fun `an old draft counts as maybe sent even when that can't be saved`() {
+        PendingSend(file).set(built, WalletFixtures.spendable()).getOrThrow()
+        file.writeText(file.readText().replace(",\"keepsTried\":true", ""))
+        // A folder in the way of the list's own file.
+        java.io.File(file.path + ".tried.tmp").mkdirs()
+
+        assertEquals(1, PendingSend(file).tried.all.value.size)
     }
 
     @Test
