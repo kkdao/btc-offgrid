@@ -18,6 +18,7 @@ import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.domain.scan.tooLongToShow
 import com.github.jvsena42.mandacaru.domain.scan.withAddresses
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
@@ -255,6 +256,51 @@ class BuiltSendCheckTest {
         assertEquals("Data, no address: 6a0568656c6c6f", named("SIGNET")[1])
         assertEquals("No address, script 51", named("SIGNET")[2])
         assertTrue(named(null).all { it.startsWith("Address not shown, this phone's network is unknown.") })
+    }
+
+    @Test
+    fun `every output and every script is shown whole, or the scan is refused`() {
+        val long = "6a4d0802" + "ab".repeat(520)
+        fun tx(outputs: List<DecodedOutput>) = DecodedTransaction(
+            "", "", 1, outputs.size, 3, null, null, 1, 4, PayloadType.TRANSACTION, ScanTransport.SINGLE, outputs,
+        )
+        assertEquals("Data, no address: $long", tx(listOf(DecodedOutput(long, 0))).withAddresses("SIGNET").outputs.single().address)
+        val pays = DecodedOutput("0014751e76e8199196d454941c45d1b3a323f1433bd6", 1)
+        assertNull(tx(List(500) { pays }).tooLongToShow())
+        assertNotNull(tx(List(501) { pays }).tooLongToShow())
+        assertNotNull(tx(listOf(DecodedOutput("6a" + "00".repeat(25_000), 0))).tooLongToShow())
+    }
+
+    @Test
+    fun `a scan that can't be shown whole opens no sheet`() {
+        val script = "6a4e30750000" + "00".repeat(30_000)
+        val hex = "02000000" + "0001" + "01" + "66".repeat(32) + "00000000" + "00" + "ffffffff" +
+            "01" + "00".repeat(8) + "fd" + "3675" + script + "0140" + "11".repeat(64) + "00000000"
+        viewModel.onAction(TransactionAction.OnClickScan)
+        viewModel.onAction(TransactionAction.OnScanPasteSubmitted(hex))
+        dispatcher.scheduler.advanceTimeBy(1_000)
+
+        assertNull(viewModel.uiState.value.decodedTx)
+        assertTrue(viewModel.uiState.value.scanError, viewModel.uiState.value.scanError.contains("too long to show"))
+    }
+
+    @Test
+    fun `addresses shown for one network are not sent on another, by radio or this phone's node`() {
+        scan(sign(build().psbtBase64))
+        assertEquals("SIGNET", viewModel.uiState.value.decodedTx!!.network)
+        preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "BITCOIN"
+        settings.setExitId(EXIT)
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(radio.sent.isEmpty())
+        assertTrue(viewModel.uiState.value.radioResult, viewModel.uiState.value.radioResult.contains("shown for signet"))
+
+        node = SIGNET_NODE.copy(network = "BITCOIN")
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        assertTrue(viewModel.uiState.value.sheetSendProblem, viewModel.uiState.value.sheetSendProblem.contains("shown for signet"))
+        assertTrue(pending.tried.all.value.isEmpty())
     }
 
     @Test

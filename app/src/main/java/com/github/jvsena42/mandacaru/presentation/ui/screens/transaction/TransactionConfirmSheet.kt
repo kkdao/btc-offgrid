@@ -41,6 +41,7 @@ import com.github.jvsena42.mandacaru.domain.scan.DecodedOutput
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.domain.scan.tooLongToShow
 import com.github.jvsena42.mandacaru.presentation.ui.components.StatusLed
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButton
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
@@ -271,6 +272,14 @@ private fun SummaryCard(decoded: DecodedTransaction) {
                     modifier = Modifier.padding(top = 8.dp).testTag("confirm_not_built_here"),
                 )
             }
+            if (decoded.isOpenToChange) {
+                Text(
+                    stringResource(R.string.confirm_open_to_change),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TerminalColors.Amber,
+                    modifier = Modifier.padding(top = 8.dp).testTag("confirm_open_to_change"),
+                )
+            }
             Divider()
             DetailRow(
                 label = stringResource(R.string.confirm_tx_id),
@@ -313,11 +322,11 @@ private fun SummaryCard(decoded: DecodedTransaction) {
     }
 }
 
-/** Each address with its amount. A very long list is cut, and says how much is not shown. */
+/** Each address with its amount, every one: the scanner refuses more than fit ([tooLongToShow]). */
 @Composable
 private fun OutputRows(outputs: List<DecodedOutput>) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        outputs.take(MAX_SHOWN_OUTPUTS).forEach { out ->
+        outputs.forEach { out ->
             DetailRow(
                 label = stringResource(
                     if (out.isOwn) R.string.confirm_output_own else R.string.confirm_output_pays,
@@ -326,15 +335,6 @@ private fun OutputRows(outputs: List<DecodedOutput>) {
                 value = out.address,
                 isMonospace = true,
                 modifier = Modifier.testTag("confirm_output"),
-            )
-        }
-        val hidden = outputs.drop(MAX_SHOWN_OUTPUTS)
-        if (hidden.isNotEmpty()) {
-            Text(
-                stringResource(R.string.confirm_outputs_hidden, hidden.size, groupSats(hidden.sumOf { it.sats })),
-                style = MaterialTheme.typography.bodyMedium,
-                color = TerminalColors.Amber,
-                modifier = Modifier.testTag("confirm_outputs_hidden"),
             )
         }
     }
@@ -415,7 +415,6 @@ private fun groupSats(value: Long): String = String.format(Locale.getDefault(), 
 private fun formatFeeRate(rate: Double): String = String.format(Locale.getDefault(), "%.1f", rate)
 
 private const val LABEL_ALPHA = 0.7f
-private const val MAX_SHOWN_OUTPUTS = 50
 private const val VALUE_BG_ALPHA = 0.3f
 private val MAX_CONTENT_WIDTH = 560.dp
 

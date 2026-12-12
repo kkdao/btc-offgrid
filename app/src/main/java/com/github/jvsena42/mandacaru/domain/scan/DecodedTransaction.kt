@@ -22,6 +22,10 @@ data class DecodedTransaction(
     val isBuiltHere: Boolean = false,
     /** The coins it spends, as "txid:output". */
     val coins: List<String> = emptyList(),
+    /** A signature in it lets others change what it pays ([leavesOutputsOpen]). */
+    val isOpenToChange: Boolean = false,
+    /** The network its addresses are written for; null when none is. */
+    val network: String? = null,
 )
 
 /** One output: [address] is empty until [withAddresses] names it for a network. */

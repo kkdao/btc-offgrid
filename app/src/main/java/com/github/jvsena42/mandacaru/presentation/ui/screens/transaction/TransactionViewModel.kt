@@ -27,6 +27,7 @@ import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.ScanState
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.tooLongToShow
 import com.github.jvsena42.mandacaru.domain.scan.withAddresses
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -179,7 +180,7 @@ class TransactionViewModel(
         // The exit's server test comes beside its answer: listened for from before the first part.
         checks.start(viewModelScope, ioDispatcher, press, job) { note ->
             radioLog.add(radioCheckLog(note))
-            _uiState.update { it.withCheck(decoded.rawHex, note) }
+            showCheck(job, decoded.rawHex, note)
         }
         run {
             // The one place a send ends: the draft is released first, then the sheet is free,
@@ -209,6 +210,10 @@ class TransactionViewModel(
         job.start()
     }
 
+    // A late [note] about the send [job] doesn't go under a newer send of the same transaction.
+    private fun showCheck(job: Job, rawHex: String, note: CheckNote) =
+        _uiState.update { if (radioJob === job) it.withCheck(rawHex, note) else it }
+
     private suspend fun radioSend(
         decoded: DecodedTransaction,
         draft: PendingSend.Draft?,
@@ -223,7 +228,7 @@ class TransactionViewModel(
             val refusal = if (network == null) {
                 "Couldn't read this phone's bitcoin network setting."
             } else {
-                otherNetwork(draft, network.name)
+                otherNetwork(draft, network.name) ?: shownForOther(decoded, network.name)
             }
             // Kept before the first part leaves: from then on the exit may have it, whatever comes back.
             val attempt = if (refusal == null) pending.tried.start(draft, decoded) else null
@@ -380,7 +385,7 @@ class TransactionViewModel(
                 .onSuccess { scanned ->
                     if (!_uiState.value.isSameOpening()) return@launch
                     val draft = pending.current()
-                    (onHold(draft) ?: notTheBuiltOne(scanned.rawHex, draft))?.let { problem ->
+                    (onHold(draft) ?: notTheBuiltOne(scanned.rawHex, draft) ?: scanned.tooLongToShow())?.let { problem ->
                         if (problem == ALREADY_SENT && draft != null) {
                             showWaitingInScanner(draft, opening)
                         } else {
@@ -666,6 +671,7 @@ class TransactionViewModel(
             ?: (if (isStaged) changedSinceScan(state, draft) else null)
             ?: notTheBuiltOne(decoded.rawHex, draft)
             ?: otherNetwork(draft, node?.network)
+            ?: shownForOther(decoded, node?.network)
         if (problem != null || node == null) {
             _uiState.update { it.withSendProblem(decoded, problem.orEmpty(), draft) }
             // A draft recorded since it was read leaves no note.
@@ -880,6 +886,17 @@ private fun otherNetwork(draft: PendingSend.Draft?, network: String?): String? {
     val now = network?.lowercase() ?: "no running node"
     return "The transaction built on this phone is for ${builtFor.lowercase()}, but this send goes to $now." +
         " Nothing was sent. Pick ${builtFor.lowercase()} in Settings, or tap Start over on the Send card."
+}
+
+/**
+ * Null when [decoded]'s addresses were shown as [network], where it is about to go, writes them,
+ * or weren't shown: what the person compared with the signer is what is sent.
+ */
+private fun shownForOther(decoded: DecodedTransaction, network: String?): String? {
+    val shown = decoded.network ?: return null
+    if (shown == network) return null
+    return "Its addresses were shown for ${shown.lowercase()}, but this send goes to ${network?.lowercase()}." +
+        " Nothing was sent. Scan it again."
 }
 
 private fun TransactionUiState.radioRefused(why: String, rawHex: String) =

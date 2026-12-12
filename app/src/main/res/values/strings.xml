@@ -244,7 +244,7 @@
     <string name="confirm_fee_unchecked">Fee, as the PSBT says, not checked</string>
     <string name="confirm_output_pays">Pays %1$s sats to</string>
     <string name="confirm_output_own">%1$s sats back to your wallet</string>
-    <string name="confirm_outputs_hidden">And %1$d more outputs, %2$s sats in all, not shown here.</string>
+    <string name="confirm_open_to_change">Not every address and amount here is locked by its signatures, so someone who sees it could change where the money goes. Don\'t send it unless you meant that: sign it again with the signer\'s normal setting (SIGHASH ALL).</string>
     <string name="confirm_not_built_here">Not built on this phone, so its signatures and fee aren\'t checked here. Compare every address and amount with your signer before you send it.</string>
     <string name="confirm_fee_rate">Fee rate</string>
     <string name="confirm_virtual_size">Virtual size</string>
