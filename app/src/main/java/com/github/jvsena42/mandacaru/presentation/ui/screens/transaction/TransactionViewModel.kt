@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
 @Suppress("LongParameterList")
@@ -161,18 +162,19 @@ class TransactionViewModel(
         _uiState.update {
             it.copy(isSendingByRadio = true, canStopRadio = true, radioProgress = "Starting", radioFraction = 0f, radioResult = "", radioCheck = "")
         }
-        // The exit's server test comes beside its answer: listened for from before the first part.
-        checks.start(viewModelScope, ioDispatcher, exit, TxChunker.sessionIdOf(rawTx)) { note ->
-            radioLog.add(radioCheckLog(note))
-            _uiState.update { it.withCheck(decoded.rawHex, note) }
-        }
+        val press = RadioPress(exit, TxChunker.sessionIdOf(rawTx), Random.nextInt(OffgridCodec.ATTEMPTS))
         // Set once this send's outcome was shown: a Stop after that changes nothing.
         val ended = AtomicBoolean(false)
         // Started only once it is the sheet's send and its finalizer is in place.
         val job = viewModelScope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
-            radioSend(decoded, draft, exit, rawTx, txid, ended)
+            radioSend(decoded, draft, press, rawTx, txid, ended)
         }
         radioJob = job
+        // The exit's server test comes beside its answer: listened for from before the first part.
+        checks.start(viewModelScope, ioDispatcher, press, job) { note ->
+            radioLog.add(radioCheckLog(note))
+            _uiState.update { it.withCheck(decoded.rawHex, note) }
+        }
         run {
             // The one place a send ends: the draft is released first, then the sheet is free,
             // so a Send right after finds the draft free, whatever way this one ended.
@@ -204,11 +206,12 @@ class TransactionViewModel(
     private suspend fun radioSend(
         decoded: DecodedTransaction,
         draft: PendingSend.Draft?,
-        exit: Long,
+        press: RadioPress,
         rawTx: ByteArray,
         txid: ByteArray,
         ended: AtomicBoolean,
     ) {
+        val exit = press.exit
         run {
             val network = runSuspendCatching { offgridSettings.network() }.getOrNull()
             val refusal = if (network == null) {
@@ -231,7 +234,7 @@ class TransactionViewModel(
             // The send's scope ends only after its listener has, so the catch reads it whole.
             val answered = AtomicReference<OffgridSender.Report?>(null)
             val report = try {
-                OffgridSender(radioLink, network).send(exit, rawTx, txid) { step ->
+                OffgridSender(radioLink, network, newAttempt = { press.attempt }).send(exit, rawTx, txid) { step ->
                     if (step is OffgridSender.Step.ExitAnswered) answered.compareAndSet(null, step.report)
                     val text = radioStepText(step)
                     radioLog.add("Sender: $text")
