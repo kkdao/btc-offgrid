@@ -54,15 +54,18 @@ broadcasts the transaction and answers with its id. That phone is the
 
 - **Two Android phones**, Android 10 or newer, 64 bit. One needs internet.
 - **Two Meshtastic radios**, with firmware 2.5 or newer, approved for the band
-  your country uses. Tap a name for pictures and details:
-  - [LILYGO T-Echo](https://meshtastic.org/docs/hardware/devices/lilygo/techo/): tested
-  - [LILYGO T-Beam](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/): should work, not tested yet
-  - [LILYGO T-Deck Plus](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/): should work, not tested yet
-  - [LILYGO T3-S3](https://meshtastic.org/docs/hardware/devices/lilygo/lora/): should work, not tested yet
-  - [Seeed SenseCAP T1000-E](https://meshtastic.org/docs/hardware/devices/seeed-studio/sensecap/card-tracker/): should work, not tested yet
+  your country uses:
 
-  The makers' own shops are [lilygo.cc](https://lilygo.cc) and
-  [seeedstudio.com](https://www.seeedstudio.com).
+  | Radio | Price each | Buy | Details | Tested with the app |
+  |---|---|---|---|---|
+  | **LILYGO T-Echo** | about US$50 | [Shop](https://lilygo.cc/products/t-echo-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/techo/) | ✅ Yes |
+  | **LILYGO T-Beam** | about US$35 | [Shop](https://lilygo.cc/products/t-beam-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/) | Not yet |
+  | **LILYGO T-Deck Plus** | about US$80 | [Shop](https://lilygo.cc/products/t-deck-plus-meshtastic) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/) | Not yet |
+  | **LILYGO T3-S3** | about US$20 | [Shop](https://lilygo.cc/en-us/products/t3-s3-meshtastic1) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/lora/) | Not yet |
+  | **Seeed SenseCAP T1000-E** | about US$40 | [Shop](https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html) | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/seeed-studio/sensecap/card-tracker/) | Not yet |
+
+  The ones not tested yet should work. Prices are from the makers' own shops in
+  December 2026, before shipping.
 - **A signing device or a phone wallet** that signs by QR.
   The app builds for single key wallets only.
   A transaction signed anywhere else, multisig included, can still go by
