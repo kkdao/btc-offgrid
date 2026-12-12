@@ -22,6 +22,8 @@ import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
 import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.SendRefusal
 import com.github.jvsena42.mandacaru.data.wallet.scriptHexOf
+import com.github.jvsena42.mandacaru.data.wallet.signedBytesAtMost
+import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
 import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
@@ -141,6 +143,7 @@ class SendViewModel(
                     it.copy(
                         isSentNotRecorded = draft?.sentHex != null,
                         hold = draft?.hold,
+                        isTooBigForRadio = draft != null && (signedBytesAtMost(draft) ?: 0) > TxChunker.MAX_TX_BYTES,
                         // The signer's QR only for a draft still to be signed.
                         isQrVisible = it.isQrVisible && draft?.hold == null && draft?.sentHex == null,
                     )
@@ -821,6 +824,8 @@ data class SendUiState(
     /** Why [built] can't be shown to the signer or sent now, or null. */
     val hold: PendingSend.Hold? = null,
     val isQrVisible: Boolean = false,
+    /** [built] may be too big for the radio once signed: told before it is signed. */
+    val isTooBigForRadio: Boolean = false,
 ) {
     /**
      * Whether the card is worth showing. With no wallet it shows only where the app asks for one

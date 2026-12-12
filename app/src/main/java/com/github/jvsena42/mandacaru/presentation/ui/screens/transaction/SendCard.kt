@@ -182,6 +182,14 @@ internal fun SendCard(
                         )
                     }
                     BuiltSummary(built, isFeeRateHigh = uiState.isFeeRateHigh, feeSharePercent = uiState.feeSharePercent)
+                    if (uiState.isTooBigForRadio) {
+                        Text(
+                            stringResource(R.string.send_too_big_for_radio),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TerminalColors.Amber,
+                            modifier = Modifier.testTag("text_send_too_big_for_radio"),
+                        )
+                    }
                 }
                 SendError(uiState.error)
                 if (uiState.isSentNotRecorded) {
@@ -244,6 +252,7 @@ internal fun SendCard(
     }
     if (isStartOverAsked) {
         StartOverDialog(
+            isSpeedUp = uiState.built?.replacesTxid != null,
             onConfirm = {
                 isStartOverAsked = false
                 onAction(SendAction.OnStartOver)
@@ -271,11 +280,11 @@ internal fun SendCard(
 }
 
 @Composable
-internal fun StartOverDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun StartOverDialog(isSpeedUp: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.send_start_over_title)) },
-        text = { Text(stringResource(R.string.send_start_over_text)) },
+        text = { Text(stringResource(if (isSpeedUp) R.string.send_start_over_speed_up else R.string.send_start_over_text)) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.testTag("button_start_over_confirm")) {
                 Text(stringResource(R.string.send_start_over))

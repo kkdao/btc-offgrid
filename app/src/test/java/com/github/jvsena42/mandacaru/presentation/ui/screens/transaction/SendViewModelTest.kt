@@ -504,6 +504,29 @@ class SendViewModelTest {
         assertNull(vm.uiState.value.built)
     }
 
+    @Test
+    fun `a build of too many coins for the radio says so before it is signed`() = runTest(dispatcher) {
+        store.withWallet(WalletFixtures.spendable()) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+            repeat(28) { WalletFixtures.receive(wallet, WalletFixtures.payment(script, 10_000, prevByte = 0x30 + it)) }
+            wallet.persist(persister)
+        }.getOrThrow()
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        vm.onAction(SendAction.OnAddressChanged(WalletFixtures.FIRST_ADDRESS_84))
+        vm.onAction(SendAction.OnFeeRateChanged("2"))
+        // 28 coins of 149 bytes each are over 4096, two are not.
+        listOf("270000" to true, "15000" to false).forEach { (amount, isTooBig) ->
+            vm.onAction(SendAction.OnAmountChanged(amount))
+            vm.onAction(SendAction.OnBuild)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.error, pending.built.value)
+            assertEquals(isTooBig, vm.uiState.value.isTooBigForRadio)
+            vm.onAction(SendAction.OnStartOver)
+            advanceUntilIdle()
+        }
+    }
+
     // As TransactionViewModel does when the built transaction leaves for the exit.
     private fun tryIt(draft: PendingSend.Draft): String {
         val hex = WalletFixtures.signed(draft.built.psbtBase64)

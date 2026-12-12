@@ -427,9 +427,11 @@
     </plurals>
     <string name="send_not_sent_yet">Not sent yet. Next, tap Show the QR for the signer, sign it on your signer, then tap Scan the signed transaction and send it.</string>
     <string name="send_maybe_sent">This may have been sent: no clear answer came back. To be sure it goes, tap Scan the signed transaction and send the same one again. That can\'t pay twice.</string>
+    <string name="send_too_big_for_radio">This spends so many coins that it may be too big for the radio. To send it by radio, start over and send a smaller amount. A phone with internet can send it as it is.</string>
     <string name="send_replaces_tried">Your last send may have gone out. This one spends a coin of it, so only one of the two can go through. Use a higher fee rate than the last one had.</string>
     <string name="send_start_over_title">This may have been sent</string>
     <string name="send_start_over_text">If you start over, your next send spends a coin of this one, so only one of the two can ever go through. To pay the same person, keep this one and send it again.</string>
+    <string name="send_start_over_speed_up">This replaces your waiting send, and both pay the same person. If you start over, one of the two can still go through, so don\'t pay that person again for the same thing.</string>
     <string name="send_start_over_keep">Keep it</string>
     <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
