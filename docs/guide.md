@@ -54,8 +54,8 @@ Every step and setting in detail. For a short overview, see the
 
 The same card has **Receive**, an address of your wallet to check with your
 signer before you give it out, and **recent transactions**. A send still
-waiting for a block shows **speed it up**, filled in with the lowest rate
-that can replace it: the same send is built again, and it is only sped up
+waiting for a block shows **speed it up**, filled in with a rate just high
+enough to replace it: the same send is built again, and it is only sped up
 once you sign it and send it by radio like any other. It also shows **Ask
 the exit if it is in a block**. The exit looks it up on its server and
 answers by radio.

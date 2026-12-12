@@ -56,7 +56,7 @@ enum class OutputKind {
 sealed class SendRefusal(message: String) : Exception(message) {
     class AddressUnreadable : SendRefusal("This isn't a bitcoin address.")
     class AddressOtherNetwork : SendRefusal("This address is for another network than the one picked in Settings.")
-    class FeeRateOutOfRange : SendRefusal("The fee rate must be at least 0.1 sat/vB.")
+    class FeeRateOutOfRange : SendRefusal("The fee rate must be from 0.1 to 1,000,000 sat/vB.")
     class AmountTooSmall : SendRefusal("The amount is too small to send: the network won't relay an output this small.")
     class NotEnough(val availableSats: Long, withheldSats: Long = 0) :
         SendRefusal("Not enough coins: the wallet has $availableSats sats, less than this amount and its fee." + withheld(withheldSats))
@@ -128,14 +128,16 @@ object OfflineSend {
         val id = checkBumpable(wallet, txid, feeRateTenths)
         val built = runCatching {
             BumpFeeTxBuilder(id, feeRateOf(feeRateTenths)).finish(wallet).use { psbt ->
-                if (spendsHeldCoin(psbt, wallet) || !replacesFaithfully(psbt, wallet, txid)) {
-                    null
-                } else {
-                    describe(psbt, wallet, network).copy(replacesTxid = txid)
+                val refusal = when {
+                    spendsHeldCoin(psbt, wallet) -> SendRefusal.NothingToBump()
+                    !replacesFaithfully(psbt, wallet, txid) -> SendRefusal.Other("it would not match the waiting send")
+                    else -> null
                 }
+                if (refusal != null) throw refusal
+                describe(psbt, wallet, network).copy(replacesTxid = txid)
             }
-        }.getOrElse { e -> throw bumpRefusal(e, lowestBumpTenths(wallet, txid)) }
-        return built ?: throw SendRefusal.NothingToBump()
+        }
+        return built.getOrElse { e -> throw bumpRefusal(e, lowestBumpTenths(wallet, txid)) }
     }
 
     /** The [tried] sends that can still go through: every coin they spend is still unspent in [wallet]. */
@@ -199,7 +201,7 @@ object OfflineSend {
     private fun checkBumpable(wallet: Wallet, txid: String, feeRateTenths: Long): Txid {
         val id = runCatching { Txid.fromString(txid) }.getOrNull()
         val refusal = when {
-            feeRateTenths < 1 -> SendRefusal.FeeRateOutOfRange()
+            feeRateTenths !in 1..MAX_RATE_TENTHS -> SendRefusal.FeeRateOutOfRange()
             id == null || !isReplaceableSend(wallet, txid) -> SendRefusal.NotReplaceable()
             changeOutputs(wallet, txid) > 1 -> SendRefusal.ChangeUnclear()
             else -> null
@@ -235,8 +237,6 @@ object OfflineSend {
             tx.output().count { wallet.derivationOfSpk(it.scriptPubkey)?.keychain == KeychainKind.INTERNAL }
         } ?: 0
 
-
-    // 1.05 sat/vB, in hundredths of a tenth: 10.5 tenths.
 
     private const val RBF_LIMIT = 0xfffffffeu
 
@@ -278,7 +278,7 @@ object OfflineSend {
     private const val COINBASE_MATURITY = 100L
 
     private fun checkNumbers(request: SendRequest) {
-        if (request.feeRateTenths < 1) throw SendRefusal.FeeRateOutOfRange()
+        if (request.feeRateTenths !in 1..MAX_RATE_TENTHS) throw SendRefusal.FeeRateOutOfRange()
         if (request.amountSats != null && request.amountSats <= 0) throw SendRefusal.AmountTooSmall()
     }
 
@@ -413,15 +413,20 @@ private fun sameOutput(a: org.bitcoindevkit.TxOut?, b: org.bitcoindevkit.TxOut?)
 fun lowestBumpTenths(wallet: Wallet, txid: String): Long? = runCatching {
     val id = Txid.fromString(txid)
     val fee = wallet.calculateFee(wallet.getTx(id)!!.transaction).toSat().toLong()
-    val size = wallet.getTx(id)!!.transaction.use { it.vsize().toLong() }
-    lowestBumpTenths(fee, size)
+    val weight = wallet.getTx(id)!!.transaction.use { it.weight().toLong() }
+    lowestBumpTenths(fee, weight)
 }.getOrNull()
 
-/** [lowestBumpTenths] for a send that paid [feeSats] at [vsize] vB. */
-fun lowestBumpTenths(feeSats: Long, vsize: Long): Long =
-    // (fee / size + 1.05) sat/vB, rounded up to a tenth, in whole numbers only: hundredths of a
-    // tenth keep the 0.05 exact.
-    (feeSats * TENTHS * HUNDRED + BUMP_ROOM * vsize + vsize * HUNDRED - 1) / (vsize * HUNDRED)
+/**
+ * [lowestBumpTenths] for a send that paid [feeSats] at [weight] weight units. The exact weight,
+ * not the size in vB, which is rounded up and so makes the old rate look lower than bdk counts it.
+ */
+fun lowestBumpTenths(feeSats: Long, weight: Long): Long {
+    val paidPerKwu = roundedUp(feeSats * WEIGHT_PER_KWU, weight)
+    return roundedUp(paidPerKwu + BUMP_ROOM_PER_KWU, KWU_PER_TENTH)
+}
+
+private fun roundedUp(a: Long, b: Long): Long = (a + b - 1) / b
 
 /** A fee rate of [tenths] tenths of a sat/vB: 1 sat/vB is 250 sat per 1000 weight units. */
 internal fun feeRateOf(tenths: Long): FeeRate = FeeRate.fromSatPerKwu((tenths * KWU_PER_TENTH).toULong())
@@ -432,10 +437,13 @@ fun tenthsText(tenths: Long): String =
 
 /** Tenths in a sat/vB, the unit fee rates are kept in. */
 const val TENTHS = 10L
-private const val HUNDRED = 100L
+
+/** The highest rate taken, 1,000,000 sat/vB: what the form lets a user type, and far from overflowing. */
+const val MAX_RATE_TENTHS = 10_000_000L
+private const val WEIGHT_PER_KWU = 1_000L
 private const val KWU_PER_TENTH = 25L
-// 1.05 sat/vB, the most a replacement must add, in hundredths of a tenth.
-private const val BUMP_ROOM = 1050L
+// 1 sat/vB, what a replacement must add, is 250 sat per 1000 weight units; a little more for rounding.
+private const val BUMP_ROOM_PER_KWU = 260L
 
 // One coin of each send in [open], the largest, or one picked already for another of them.
 private fun sharedCoins(open: List<List<String>>, spendable: List<LocalOutput>): List<org.bitcoindevkit.OutPoint> {

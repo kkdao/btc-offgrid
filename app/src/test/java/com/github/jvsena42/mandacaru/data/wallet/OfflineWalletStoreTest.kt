@@ -199,14 +199,52 @@ class OfflineWalletStoreTest {
     }
 
     @Test
+    fun `the rate offered for a speed up is taken as it is, whatever the send paid`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        listOf(1L, 10L, 200L, 333L, 500L, 1_000L, 2_000L, 5_000L).forEach { paid ->
+            val store = OfflineWalletStore(folder.newFolder())
+            store.withWallet(spendable) { wallet, persister ->
+                val script = wallet.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+                WalletFixtures.receive(wallet, WalletFixtures.payment(script, 1_000_000))
+                wallet.persist(persister)
+            }.getOrThrow()
+            val built = store.build(spendable, SendRequest(PAYEE, 30_000, paid)).getOrThrow()
+            // Signed for real: the signature's size is part of the rate the library works out.
+            store.applySent(spendable, WalletFixtures.signed(built.psbtBase64), nowSeconds = 2).getOrThrow()
+            val line = store.history(spendable).getOrThrow().first()
+            val lowest = line.lowestBumpTenths!!
+
+            val faster = store.bump(spendable, line.txid, lowest)
+            assertEquals("paid $paid, offered $lowest", line.txid, faster.getOrNull()?.replacesTxid)
+            // Just high enough: two tenths less is refused, and the refusal names the same rate.
+            val refusal = store.bump(spendable, line.txid, lowest - 2).exceptionOrNull()
+            assertTrue("$refusal", refusal is SendRefusal.BumpTooLow && refusal.message!!.contains(" ${tenthsText(lowest)} or more"))
+        }
+    }
+
+    @Test
     fun `the lowest speed up rate is the old rate plus a little over 1, rounded up to a tenth`() {
-        // 141 sats over 141 vB is 1 sat/vB: 2.05, rounded up to 2.1.
-        assertEquals(21L, lowestBumpTenths(141, 141))
-        // 423 over 141 is 3: 4.05 rounds up to 4.1.
-        assertEquals(41L, lowestBumpTenths(423, 141))
+        // 141 sats over 564 weight units is 1 sat/vB: 2.05, rounded up to 2.1.
+        assertEquals(21L, lowestBumpTenths(141, 564))
+        // 423 over 564 is 3: 4.05 rounds up to 4.1.
+        assertEquals(41L, lowestBumpTenths(423, 564))
+        // 14,100 over 561 is 100.53, though 100 over its 141 vB rounded up: 101.58, so 101.6.
+        assertEquals(1_016L, lowestBumpTenths(14_100, 561))
         assertEquals("2.1", tenthsText(21))
         assertEquals("2", tenthsText(20))
         assertEquals("0.1", tenthsText(1))
+    }
+
+    @Test
+    fun `a rate too high to be meant is refused before it can wrap around`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val store = OfflineWalletStore(folder.root)
+        val (_, txid) = sentOnce(store)
+        // Times 25 these come out as small numbers once they no longer fit.
+        listOf(MAX_RATE_TENTHS + 1, Long.MAX_VALUE, Long.MAX_VALUE / 25 * 4 + 1_000).forEach { rate ->
+            assertTrue(store.bump(spendable, txid, rate).exceptionOrNull() is SendRefusal.FeeRateOutOfRange)
+            assertTrue(store.build(spendable, SendRequest(PAYEE, 1_000, rate)).exceptionOrNull() is SendRefusal.FeeRateOutOfRange)
+        }
     }
 
     @Test
