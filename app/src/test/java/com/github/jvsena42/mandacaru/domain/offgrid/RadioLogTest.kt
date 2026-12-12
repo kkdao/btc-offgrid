@@ -44,13 +44,16 @@ class RadioLogTest {
     }
 
     @Test
-    fun `hex shorter than a txid stays as it is`() {
+    fun `a clipped txid or an address is cut too, and a radio id stays`() {
         val log = RadioLog(nowMs = { 0L }, zone = ZoneOffset.UTC)
-        val almost = "ab".repeat(31) + "a"
+        fun logged(text: String) = log.run { add(text); lines.value.last().removePrefix("00:00:00 ") }
 
-        log.add("Radio: region JP for !a1b2c3d4 sent, $almost")
-
-        assertEquals("00:00:00 Radio: region JP for !a1b2c3d4 sent, $almost", log.lines.value.single())
+        assertEquals("Radio: region JP for !a1b2c3d4 sent", logged("Radio: region JP for !a1b2c3d4 sent"))
+        assertEquals("not sent, abababab…", logged("not sent, " + "ab".repeat(31) + "a"))
+        assertEquals("not sent, abababab…", logged("not sent, " + "ab".repeat(8)))
+        assertEquals("pays tb1qw508… twice", logged("pays tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx twice"))
+        assertEquals("pays BC1QW508…", logged("pays BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4"))
+        assertEquals("pays 1A1zP1eP…", logged("pays 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"))
     }
 
     @Test
