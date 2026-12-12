@@ -106,7 +106,7 @@ class ExitRunner(
         is OffgridMessage.Sent -> "sent, txid ${decoded.txid.toHexString()}"
         is OffgridMessage.Status -> "node network ${OffgridNetwork.fromCode(decoded.network) ?: "none"}"
         is OffgridMessage.Confirmation -> when (decoded.state) {
-            TxState.CONFIRMED -> "in block ${decoded.height}"
+            TxState.CONFIRMED -> "in a block"
             TxState.WAITING -> "waiting for a block"
             TxState.UNKNOWN -> "its server doesn't know it"
             TxState.NO_SERVER -> "no server to ask"

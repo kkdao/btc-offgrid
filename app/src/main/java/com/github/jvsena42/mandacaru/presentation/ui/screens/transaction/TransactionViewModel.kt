@@ -237,7 +237,7 @@ class TransactionViewModel(
                 return
             }
             val on = network.name.lowercase()
-            radioLog.add("Sender: sending ${decoded.txid} (${rawTx.size} bytes, $on) to ${radioIdText(exit)}")
+            radioLog.add("Sender: sending ${decoded.txid} ($on) to ${radioIdText(exit)}")
             // What the exit says belongs to this transaction: another one on screen by now doesn't show it.
             fun TransactionUiState.isThisOne() = decodedTx?.rawHex == decoded.rawHex
             // Set the moment the exit's checked answer is heard, without suspending, so a Stop

@@ -25,8 +25,11 @@ class ConfirmAsker(
         // Asked for the wrong network, the exit's "doesn't know it" would say nothing true.
         val network = runSuspendCatching { settings.network() }.getOrNull() ?: return NETWORK_UNKNOWN
         // Bitcoin shows a txid in reverse byte order; the radio carries it as shown.
-        val text = confirmText(OffgridSender(link, network).askConfirmation(exit, txid))
-        log.add("Sender: asked the exit about ${txidHex.take(TXID_EDGE)}…, $text")
+        val status = OffgridSender(link, network).askConfirmation(exit, txid)
+        val text = confirmText(status)
+        // The block beside a piece of the txid would name the transaction to whoever gets the log.
+        val isInBlock = (status as? OffgridSender.ConfirmStatus.Answered)?.state == TxState.CONFIRMED
+        log.add("Sender: asked the exit about ${txidHex.take(TXID_EDGE)}…, ${if (isInBlock) "it is in a block" else text}")
         return text
     }
 
