@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.ExitKeys
+import com.github.jvsena42.mandacaru.data.offgrid.KeyCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
@@ -187,11 +188,17 @@ class RadioViewModel(
     }
 
     private fun pickExit(radioId: Long) {
-        settings.setExitId(radioId)
         val node = link.nodes.value.firstOrNull { it.id == radioId }
-        log.add("Sender: exit set to ${node?.name.orEmpty()}")
-        // The key it has when picked is the one to hold it to; one kept earlier stays.
-        if (node?.hasKey == true) viewModelScope.launch { exitKeys?.check(node.id, node.key) }
+        viewModelScope.launch {
+            // The key it has when picked is the one to hold it to; one kept earlier stays. Not
+            // picked when that can't be saved: the next key seen would be taken for it.
+            if (node?.hasKey == true && exitKeys?.check(node.id, node.key) == KeyCheck.UNREADABLE) {
+                log.add("Sender: couldn't save the key of ${node.name}, so it wasn't picked. Try again.")
+                return@launch
+            }
+            settings.setExitId(radioId)
+            log.add("Sender: exit set to ${node?.name.orEmpty()}")
+        }
     }
 
     private fun trustExitKey(radioId: Long, key: String) {

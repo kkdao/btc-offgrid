@@ -24,6 +24,12 @@ interface RadioLink {
     /** Messages addressed to this radio on the btc-offgrid port. Everything in them is untrusted. */
     val incoming: Flow<RadioMessage>
 
+    /**
+     * What a sender hears from its exit: [incoming], without any message encrypted with another
+     * key than the one kept for the radio it names as its own.
+     */
+    val incomingFromExit: Flow<RadioMessage> get() = incoming
+
     /** Direct text messages to this radio, as any Meshtastic app sends them. None by default. */
     val incomingText: Flow<RadioMessage> get() = emptyFlow()
 
@@ -38,8 +44,14 @@ interface RadioLink {
 
     suspend fun disconnect()
 
-    /** Sends one message to one radio and waits for that radio's acknowledgement. */
+    /**
+     * Sends one message to an exit and waits for that radio's acknowledgement. Nothing goes to a
+     * radio whose key is not the one kept for it.
+     */
     suspend fun send(to: Long, bytes: ByteArray): SendResult
+
+    /** Answers a radio that wrote to this phone as its exit, whatever its key: an exit answers whoever wrote. */
+    suspend fun answer(to: Long, bytes: ByteArray): SendResult = send(to, bytes)
 
     /**
      * Asks the radio [radioId] to pair over Bluetooth with [code] from now on. Nothing is sent
@@ -198,8 +210,11 @@ fun List<RadioNode>.recentFirst(nowSeconds: Long, keepId: Long?): List<RadioNode
 /** How long a radio stays in the lists after it was last heard: one day. */
 const val RECENT_SECONDS = 24 * 60 * 60L
 
-/** [encrypted] is true when the radio says the message was encrypted to this radio's own key. */
-class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean)
+/**
+ * [encrypted] is true when the radio says the message was encrypted to this radio's own key, and
+ * [key] is then the sender's public key it used, as hex; "" when the radio doesn't say.
+ */
+class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean, val key: String = "")
 
 sealed interface SendResult {
     data object Delivered : SendResult

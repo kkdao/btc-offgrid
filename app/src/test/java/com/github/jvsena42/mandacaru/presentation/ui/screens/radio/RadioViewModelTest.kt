@@ -285,7 +285,7 @@ class RadioViewModelTest {
 
     @Test
     fun `an exit whose key changed is said so until the user trusts the new key`() {
-        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs, settings)
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
         scope.launch { viewModel.uiState.collect {} }
         fun heard(key: String) { link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = key)) }
@@ -303,6 +303,21 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
         idle()
         assertEquals(null, state.changedExitKey)
+    }
+
+    @Test
+    fun `an exit whose key can't be saved is not picked`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
+        scope.launch { viewModel.uiState.collect {} }
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        assertEquals(null, settings.exitId.value)
+        assertTrue(state.logLines.single(), state.logLines.single().contains("wasn't picked"))
     }
 
     @Test

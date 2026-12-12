@@ -78,7 +78,7 @@ class ExitRunner(
         }
     }
 
-    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) = logResult(link.send(to, bytes), from)
+    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) = logResult(link.answer(to, bytes), from)
 
     private fun logResult(result: SendResult, from: String) {
         when (result) {

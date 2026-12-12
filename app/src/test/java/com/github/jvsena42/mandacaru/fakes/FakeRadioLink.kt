@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.filter
 
 /**
  * Hand-rolled fake of [RadioLink]. Records what was sent, answers every send with [onSend]
@@ -25,6 +26,10 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
 
     private val messages = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
     override val incoming: Flow<RadioMessage> = messages
+
+    /** The key of every radio that counts as its own; null holds nobody to one. */
+    var exitKey: String? = null
+    override val incomingFromExit: Flow<RadioMessage> = messages.filter { exitKey == null || it.key == exitKey }
 
     private val texts = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
     override val incomingText: Flow<RadioMessage> = texts
@@ -49,8 +54,8 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     val regionWrites = mutableListOf<Pair<Long, String>>()
     var onSetRegion: suspend (region: String) -> RadioSettingResult = { RadioSettingResult.SENT }
 
-    suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true) {
-        messages.emit(RadioMessage(from, bytes, encrypted))
+    suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true, key: String = "") {
+        messages.emit(RadioMessage(from, bytes, encrypted, key))
     }
 
     override fun scan(): Flow<FoundRadio> = foundRadios.asFlow()
@@ -67,6 +72,13 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     override suspend fun send(to: Long, bytes: ByteArray): SendResult {
         sent.add(to to bytes)
         return onSend(to, bytes)
+    }
+
+    val answered = mutableListOf<Pair<Long, ByteArray>>()
+
+    override suspend fun answer(to: Long, bytes: ByteArray): SendResult {
+        answered.add(to to bytes)
+        return send(to, bytes)
     }
 
     override suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult {

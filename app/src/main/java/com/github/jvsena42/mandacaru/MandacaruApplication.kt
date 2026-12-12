@@ -264,8 +264,8 @@ val dataModule = module {
     single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR), tried = get<PendingSend>().tried) }
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
     single { OffgridSettings(preferences = get()) }
-    single { ExitKeys(preferences = get(), settings = get()) }
-    single<RadioLink> { MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check) }
+    single { ExitKeys(preferences = get()) }
+    single<RadioLink> { MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check, isOtherKey = get<ExitKeys>()::isOther) }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }
     single { ExitChecker(link = get(), settings = get(), log = get(), exitRates = get()) }

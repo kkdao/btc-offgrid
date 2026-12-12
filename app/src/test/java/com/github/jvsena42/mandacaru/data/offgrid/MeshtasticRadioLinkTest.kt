@@ -77,15 +77,32 @@ class MeshtasticRadioLinkTest {
         }
     }
 
+    @Test
+    fun `a message names the key the radio decrypted it with, and one by another key than the kept one isn't the exit's`() {
+        val key = ByteArray(32) { 7 }.toByteString()
+        val message = MeshtasticRadioLink.toRadioMessage(packet(key = key), own)!!
+        assertEquals("07".repeat(32), message.key)
+
+        val asked = mutableListOf<Pair<Long, String>>()
+        assertFalse(MeshtasticRadioLink.isFromKnownKey(message) { id, hex -> asked += id to hex; true })
+        assertEquals(listOf(exitId to "07".repeat(32)), asked)
+        assertTrue(MeshtasticRadioLink.isFromKnownKey(message) { _, _ -> false })
+        // A radio that doesn't say which key it was: nothing to compare.
+        val unsaid = MeshtasticRadioLink.toRadioMessage(packet(), own)!!
+        assertTrue(MeshtasticRadioLink.isFromKnownKey(unsaid) { _, _ -> true })
+    }
+
     private fun packet(
         from: Int = other,
         to: Int = own,
         port: PortNum = PortNum.PRIVATE_APP,
         pki: Boolean = true,
+        key: okio.ByteString = okio.ByteString.EMPTY,
     ) = MeshPacket.Builder().also { builder ->
         builder.from = from
         builder.to = to
         builder.pki_encrypted = pki
+        builder.public_key = key
         builder.decoded = Data.Builder().also {
             it.portnum = port
             it.payload = payload.toByteString()

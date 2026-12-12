@@ -28,7 +28,7 @@ class RadioCheckListener(private val link: RadioLink) {
         job?.cancel()
         job = scope.launch(dispatcher, start = CoroutineStart.UNDISPATCHED) {
             val listening = launch(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.collect { message ->
+                link.incomingFromExit.collect { message ->
                     if (message.from != press.exit || !message.encrypted) return@collect
                     val checked = OffgridCodec.decode(message.bytes) as? OffgridMessage.Checked ?: return@collect
                     if (checked.sessionId == press.sessionId && checked.attempt == press.attempt) onCheck(checked.note)

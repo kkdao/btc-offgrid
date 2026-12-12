@@ -105,7 +105,7 @@ class OffgridSender(
             // acknowledgement holds it back from the caller, who keeps it at once.
             val heard = CompletableDeferred<Report>()
             val listener = launch(start = CoroutineStart.UNDISPATCHED) {
-                val report = link.incoming.mapNotNull { message ->
+                val report = link.incomingFromExit.mapNotNull { message ->
                     if (message.from == exit && !message.encrypted && !toldIgnored) {
                         toldIgnored = true
                         onStep(Step.IgnoredUnencrypted)
@@ -182,7 +182,7 @@ class OffgridSender(
             // from the status itself, not from the ask's acknowledgement.
             val ratesClosed = CompletableDeferred<Unit>()
             launch(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.collect { message ->
+                link.incomingFromExit.collect { message ->
                     when (val heard = infoIn(message, exit, attempt)) {
                         is OffgridMessage.Status -> if (status.complete(heard)) {
                             launch {
@@ -259,7 +259,7 @@ class OffgridSender(
         return coroutineScope {
             val reply = CompletableDeferred<OffgridMessage.Confirmation>()
             launch(start = CoroutineStart.UNDISPATCHED) {
-                link.incoming.collect { message ->
+                link.incomingFromExit.collect { message ->
                     if (message.from != exit || !message.encrypted) return@collect
                     val heard = OffgridCodec.decode(message.bytes) as? OffgridMessage.Confirmation ?: return@collect
                     if (heard.attempt == attempt && heard.txid.contentEquals(txid)) reply.complete(heard)

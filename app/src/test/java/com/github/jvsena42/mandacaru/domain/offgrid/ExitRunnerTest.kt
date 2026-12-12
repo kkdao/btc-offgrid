@@ -71,6 +71,8 @@ class ExitRunnerTest {
 
         assertEquals(Report.ExitSaysSent, report)
         assertEquals(listOf(rawTx.toHexString()), rpc.sentRawTransactions)
+        // Sent as an answer: an exit holds nobody who wrote to it to a key.
+        assertEquals(exitRadio.sent.size, exitRadio.answered.size)
     }
 
     @Test

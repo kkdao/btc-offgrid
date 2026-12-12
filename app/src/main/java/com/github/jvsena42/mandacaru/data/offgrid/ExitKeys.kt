@@ -18,7 +18,7 @@ enum class KeyCheck { OK, CHANGED, UNREADABLE }
  * another key for it, so a message to the exit goes only to the key it had before, until the
  * user says the new one is right.
  */
-class ExitKeys(private val preferences: PreferencesDataSource, private val settings: OffgridSettings) {
+class ExitKeys(private val preferences: PreferencesDataSource) {
 
     private val lock = Mutex()
     private val _known = MutableStateFlow<Map<Long, String>>(emptyMap())
@@ -27,11 +27,11 @@ class ExitKeys(private val preferences: PreferencesDataSource, private val setti
     val known: StateFlow<Map<Long, String>> = _known.asStateFlow()
 
     /**
-     * Whether [key], as hex, is the one to encrypt to for radio [id]. The first key seen for the
-     * picked exit is kept. Only the exit a sender picked is checked: an exit answers whoever wrote.
+     * Whether [key], as hex, is the one to encrypt to for the exit [id]. The first key seen for it
+     * is kept. Asked for every message a sender sends, whatever exit is picked by then and
+     * whether this phone is an exit too.
      */
     suspend fun check(id: Long, key: String): KeyCheck = lock.withLock {
-        if (settings.exitMode.value || id != settings.exitId.value) return@withLock KeyCheck.OK
         val saved = runSuspendCatching { read() }.getOrElse { return@withLock KeyCheck.UNREADABLE }
         when (saved[id]) {
             key -> KeyCheck.OK
@@ -39,6 +39,9 @@ class ExitKeys(private val preferences: PreferencesDataSource, private val setti
             else -> KeyCheck.CHANGED
         }
     }
+
+    /** Whether [key] is another than the one kept for radio [id]; false when none is kept. */
+    fun isOther(id: Long, key: String): Boolean = _known.value[id].let { it != null && it != key }
 
     /** The user says [key], the one shown to them, is radio [id]'s own. */
     suspend fun trust(id: Long, key: String) = lock.withLock { write(read(), id, key) }
@@ -50,18 +53,14 @@ class ExitKeys(private val preferences: PreferencesDataSource, private val setti
 
     private suspend fun read(): Map<Long, String> =
         preferences.getString(PreferenceKeys.OFFGRID_EXIT_KEYS, "").lines().mapNotNull { line ->
-            val (id, key) = line.split(' ').takeIf { it.size == 2 } ?: return@mapNotNull null
-            id.toLongOrNull()?.let { it to key }
+            // A key that isn't whole stays as it is: no radio's key matches it, so the user is asked.
+            line.substringBefore(' ').toLongOrNull()?.let { it to line.substringAfter(' ', "") }
         }.toMap().also { _known.value = it }
 
-    // The newest last; the oldest goes once there are more than anyone picks.
+    // Every exit ever picked stays: one left out would be taken with any key the next time.
     private suspend fun write(saved: Map<Long, String>, id: Long, key: String) {
-        val all = (saved - id).entries.map { it.key to it.value }.takeLast(MAX_KEPT - 1) + (id to key)
-        preferences.setString(PreferenceKeys.OFFGRID_EXIT_KEYS, all.joinToString("\n") { "${it.first} ${it.second}" })
-        _known.value = all.toMap()
-    }
-
-    private companion object {
-        const val MAX_KEPT = 16
+        val all = saved - id + (id to key)
+        preferences.setString(PreferenceKeys.OFFGRID_EXIT_KEYS, all.entries.joinToString("\n") { "${it.key} ${it.value}" })
+        _known.value = all
     }
 }

@@ -30,10 +30,12 @@ class RadioCheckListenerTest {
         link.receive(EXIT, note(CheckNote.CHECKED, sessionId = SESSION + 1))
         link.receive(EXIT + 1, note(CheckNote.CHECKED))
         link.receive(EXIT, note(CheckNote.CHECKED), encrypted = false)
+        link.exitKey = "07"
+        link.receive(EXIT, note(CheckNote.CHECKED), key = "08")
         runCurrent()
         assertEquals(emptyList<CheckNote>(), heard)
 
-        link.receive(EXIT, note(CheckNote.CONFLICT))
+        link.receive(EXIT, note(CheckNote.CONFLICT), key = "07")
         runCurrent()
         assertEquals(listOf(CheckNote.CONFLICT), heard)
     }

@@ -74,6 +74,25 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `no answer by another key than the one kept for the exit is believed`() = runTest {
+        link.exitKey = "07"
+        val status = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.SIGNET.code)), key = "08")
+        runCurrent()
+        assertFalse(status.isCompleted)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, OffgridNetwork.BITCOIN.code)), key = "07")
+        assertEquals(OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true), status.await())
+
+        val txid = ByteArray(32) { 7 }
+        val asked = async { sender.askConfirmation(exit, txid) }.also { runCurrent() }
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.CONFIRMED, 5)), key = "08")
+        runCurrent()
+        assertFalse(asked.isCompleted)
+        link.receive(exit, OffgridCodec.encode(OffgridMessage.Confirmation(ATTEMPT, txid, TxState.WAITING)), key = "07")
+        assertEquals(OffgridSender.ConfirmStatus.Answered(TxState.WAITING, 0), asked.await())
+    }
+
+    @Test
     fun `an answer heard before the ask's delivery ends is used at once`() = runTest {
         val txid = ByteArray(32) { 7 }
         link.onSend = { _, _ ->

@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -90,8 +91,10 @@ import kotlin.time.Duration.Companion.seconds
 class MeshtasticRadioLink(
     private val log: RadioLog,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    /** Whether a key, as hex, may be used for a radio: asked before every message, on the key it would use. */
+    /** Whether a key, as hex, may be used for an exit: asked before every message to one, on the key it would use. */
     private val checkKey: suspend (Long, String) -> KeyCheck = { _, _ -> KeyCheck.OK },
+    /** Whether a radio's message used another key, as hex, than the one kept for it. */
+    private val isOtherKey: (Long, String) -> Boolean = { _, _ -> false },
 ) : RadioLink {
 
     private val _state = MutableStateFlow<RadioState>(RadioState.Disconnected)
@@ -108,6 +111,7 @@ class MeshtasticRadioLink(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     override val incoming: Flow<RadioMessage> = _incoming.asSharedFlow()
+    override val incomingFromExit: Flow<RadioMessage> = _incoming.filter { isFromKnownKey(it, isOtherKey) }
 
     private val _incomingText = MutableSharedFlow<RadioMessage>(
         extraBufferCapacity = INCOMING_BUFFER,
@@ -163,17 +167,19 @@ class MeshtasticRadioLink(
         log.add("Radio: disconnected")
     }
 
-    override suspend fun send(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP)
+    override suspend fun send(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, checkKey)
+
+    override suspend fun answer(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, ANY_KEY)
 
     override suspend fun sendText(to: Long, text: String): SendResult =
-        sendOn(to, text.toByteArray(Charsets.UTF_8), PortNum.TEXT_MESSAGE_APP)
+        sendOn(to, text.toByteArray(Charsets.UTF_8), PortNum.TEXT_MESSAGE_APP, ANY_KEY)
 
-    private suspend fun sendOn(to: Long, bytes: ByteArray, port: PortNum): SendResult {
+    private suspend fun sendOn(to: Long, bytes: ByteArray, port: PortNum, check: suspend (Long, String) -> KeyCheck): SendResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
             ?: return SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         val target = NodeId(to.toInt())
         val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
-        keyRefusal(to, key, checkKey)?.let { return it }
+        keyRefusal(to, key, check)?.let { return it }
         key ?: return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
         return runSuspendCatching { sendEncrypted(current, target, key, bytes, port) }.getOrElse(::toSendResult)
     }
@@ -383,6 +389,13 @@ class MeshtasticRadioLink(
         private const val INCOMING_BUFFER = 64
         private const val PUBLIC_KEY_BYTES = 32
 
+        // An exit answers whoever wrote to it: the key is that radio's own business.
+        private val ANY_KEY: suspend (Long, String) -> KeyCheck = { _, _ -> KeyCheck.OK }
+
+        /** Whether [message] used the key kept for the radio it names, or none is kept or said. */
+        fun isFromKnownKey(message: RadioMessage, isOtherKey: (Long, String) -> Boolean): Boolean =
+            message.key.isEmpty() || !isOtherKey(message.from, message.key)
+
         /** Why nothing may go to radio [to] with [key], or null when that is the key to use. */
         suspend fun keyRefusal(to: Long, key: ByteString?, check: suspend (Long, String) -> KeyCheck): SendResult.Failed? {
             if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
@@ -554,6 +567,8 @@ class MeshtasticRadioLink(
                 from = unsigned(packet.from),
                 bytes = data.payload.toByteArray(),
                 encrypted = packet.pki_encrypted,
+                // The radio fills this in with the key it decrypted the message with.
+                key = packet.public_key.hex(),
             )
         }
     }
