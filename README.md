@@ -53,12 +53,16 @@ broadcasts the transaction and answers with its id. That phone is the
 ## What you need
 
 - **Two Android phones**, Android 10 or newer, 64 bit. One needs internet.
-- **Two Meshtastic radios**, with firmware 2.5 or newer. Tested with the
-  [LILYGO T-Echo](https://lilygo.cc/products/t-echo-meshtastic), about US$50.
-  The LILYGO T-Beam, T-Deck Plus and T3-S3, and the Seeed SenseCAP T1000-E,
-  are on [Meshtastic's device list](https://meshtastic.org/docs/hardware/devices/),
-  so they should work, but are not tested yet. Buy one approved for the band your
-  country uses.
+- **Two Meshtastic radios**, with firmware 2.5 or newer, approved for the band
+  your country uses. Tap a name for pictures and details:
+  - [LILYGO T-Echo](https://meshtastic.org/docs/hardware/devices/lilygo/techo/): tested
+  - [LILYGO T-Beam](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/): should work, not tested yet
+  - [LILYGO T-Deck Plus](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/): should work, not tested yet
+  - [LILYGO T3-S3](https://meshtastic.org/docs/hardware/devices/lilygo/lora/): should work, not tested yet
+  - [Seeed SenseCAP T1000-E](https://meshtastic.org/docs/hardware/devices/seeed-studio/sensecap/card-tracker/): should work, not tested yet
+
+  The makers' own shops are [lilygo.cc](https://lilygo.cc) and
+  [seeedstudio.com](https://www.seeedstudio.com).
 - **A signing device or a phone wallet** that signs by QR.
   The app builds for single key wallets only.
   A transaction signed anywhere else, multisig included, can still go by
