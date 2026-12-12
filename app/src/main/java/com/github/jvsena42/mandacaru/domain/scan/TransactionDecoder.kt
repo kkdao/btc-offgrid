@@ -104,6 +104,7 @@ class BdkTransactionDecoder : TransactionDecoder {
             weight = tx.weight().toLong(),
             payloadType = type,
             transport = transport,
+            coins = tx.input().map { "${it.previousOutput.txid}:${it.previousOutput.vout}" },
             outputs = outputs.map { DecodedOutput(it.scriptPubkey.toBytes().toHexString(), it.value.toSat().toLong()) },
         )
     }

@@ -35,6 +35,8 @@ import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
 import com.github.jvsena42.mandacaru.data.update.AppUpdateRepositoryImpl
 import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.SavedWallets
+import com.github.jvsena42.mandacaru.data.wallet.ScannedSends
 import com.github.jvsena42.mandacaru.data.wallet.WalletDescriptorRepositoryImpl
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.geoip.PeerCountryLookup
@@ -165,6 +167,9 @@ val presentationModule = module {
                 get<OfflineWalletStore>()
                     .applySent(wallet, signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
                     .map { }
+            },
+            onScannedSent = { signedRawHex ->
+                ScannedSends(get(), SavedWallets(get())).record(signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
             },
             runningNode = daemon::runningNode,
         )

@@ -58,8 +58,13 @@ class TransactionViewModel(
     /** A transaction built on this phone: a signed one must be that one, or nothing is sent. */
     private val pending: PendingSend = PendingSend(),
     /** Marks the coins of a sent transaction built here as spent in the wallet [descriptor]. */
-    private val onBuiltSent: suspend (descriptor: SpendableDescriptor, signedRawHex: String) -> Result<Unit> =
+    onBuiltSent: suspend (descriptor: SpendableDescriptor, signedRawHex: String) -> Result<Unit> =
         { _, _ -> Result.success(Unit) },
+    /**
+     * Marks the coins of a sent transaction not built here as spent in the kept wallet that has
+     * them, if one does; false when that couldn't be found out.
+     */
+    onScannedSent: suspend (signedRawHex: String) -> Boolean = { true },
     /** The node running on this phone; a local broadcast checks its network and posts to it. */
     private val runningNode: () -> RunningNode? = { null },
 ) : ViewModel() {
@@ -73,6 +78,7 @@ class TransactionViewModel(
     @Volatile
     private var radioJob: Job? = null
     private val checks = RadioCheckListener(radioLink)
+    private val recorder = SentRecorder(pending, onBuiltSent, onScannedSent)
 
     // Counts scanner openings: a scan belongs to the opening it was made in.
     private var scannerOpenings = 0
@@ -220,7 +226,7 @@ class TransactionViewModel(
                 otherNetwork(draft, network.name)
             }
             // Kept before the first part leaves: from then on the exit may have it, whatever comes back.
-            val attempt = if (refusal == null) pending.tried.start(draft, decoded.txid) else null
+            val attempt = if (refusal == null) pending.tried.start(draft, decoded) else null
             if (network == null || attempt == null) {
                 if (ended.compareAndSet(false, true)) stopRadioSend(refusal ?: NOT_KEPT, decoded.rawHex)
                 return
@@ -280,7 +286,7 @@ class TransactionViewModel(
                     }
                 }
             }
-            val note = if (sent) recordIfBuilt(decoded.rawHex, draft) else null
+            val note = if (sent) recorder.record(decoded, draft) else null
             _uiState.update {
                 // An answer that it didn't go, or may not have, goes on its card at once, so a
                 // retry can't take it off the screen while it may still matter.
@@ -418,38 +424,6 @@ class TransactionViewModel(
         draft?.sentHex != null -> ALREADY_SENT
         draft?.hold != null -> HELD_DRAFT
         else -> null
-    }
-
-    /**
-     * After [signedRawHex] was sent: if it is the transaction of [draft], its coins are marked
-     * spent in the wallet and the Send card starts over. If the wallet can't record it, the
-     * draft stays and the returned text says so; a send that may not have gone keeps it too.
-     */
-    private suspend fun recordIfBuilt(signedRawHex: String, draft: PendingSend.Draft?): String? {
-        if (draft == null || BuiltMatch.differences(signedRawHex, draft.built, draft.wallet).isNotEmpty()) return null
-        // Kept with the draft first, before the wallet is waited for: if the app stops or the
-        // wallet can't record it, Read the coins again on the Send card records it later.
-        val kept = pending.markSent(draft, signedRawHex)
-        val recorded = runSuspendCatching { onBuiltSent(draft.wallet, signedRawHex).getOrThrow() }
-        recorded.exceptionOrNull()?.let { e ->
-            Log.e(TAG, "recording the sent transaction failed", e)
-            return "It was sent, but the wallet on this phone couldn't mark its coins spent (${e.message})." +
-                if (kept) {
-                    " Tap Read the coins again on the Send card to try again, and build nothing new until it works."
-                } else {
-                    " Tap Read the coins again on the Send card now: this phone couldn't save that it was sent," +
-                        " so after a restart the same coins may be picked again."
-                }
-        }
-        // Recorded but not cleared: it stays as sent, so the Send card offers no new send of it.
-        if (!pending.clear(draft)) {
-            Log.w(TAG, "the sent draft was not cleared")
-            if (!kept) {
-                return "It was sent and its coins are marked spent, but this phone couldn't save that it was sent." +
-                    " Nothing more is sent from it now; after a restart, don't send it again."
-            }
-        }
-        return null
     }
 
     /**
@@ -748,7 +722,7 @@ class TransactionViewModel(
                 return
             }
             // Kept before the node gets it: its answer can be lost after it passed it on.
-            val attempt = pending.tried.start(draft, decoded.txid)
+            val attempt = pending.tried.start(draft, decoded)
             if (attempt == null) {
                 _uiState.update { it.withSendProblem(decoded, NOT_KEPT).copy(isBroadcasting = false) }
                 return
@@ -770,7 +744,7 @@ class TransactionViewModel(
                     }
                     // Sent: older warnings about it go now, not after the wallet is waited for.
                     _uiState.update { it.confirmedSent(decoded) }
-                    val note = recordIfBuilt(hex, draft)
+                    val note = recorder.record(decoded, draft)
                     _uiState.update {
                         // A newer transaction scanned meanwhile stays on screen.
                         val closes = it.decodedTx?.rawHex == hex

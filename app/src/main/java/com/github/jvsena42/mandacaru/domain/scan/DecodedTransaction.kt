@@ -20,6 +20,8 @@ data class DecodedTransaction(
     val outputs: List<DecodedOutput> = emptyList(),
     /** Built on this phone and checked against that build: its fee and signatures too. */
     val isBuiltHere: Boolean = false,
+    /** The coins it spends, as "txid:output". */
+    val coins: List<String> = emptyList(),
 )
 
 /** One output: [address] is empty until [withAddresses] names it for a network. */

@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,12 +41,14 @@ class TriedSends(
      * Keeps [draft], about to leave as [txid]. True when it wasn't here yet. Fails when it can't
      * be saved: the send must not go then, as nothing would remember it after a restart.
      */
-    fun add(draft: PendingSend.Draft, txid: String): Result<Boolean> = synchronized(lock) {
-        val old = _all.value.firstOrNull { it.id == draft.id }
+    fun add(draft: PendingSend.Draft, txid: String): Result<Boolean> = add(draft.id, txid, draft.built.inputs.map { it.outpoint })
+
+    private fun add(id: String, txid: String, coins: List<String>): Result<Boolean> = synchronized(lock) {
+        val old = _all.value.firstOrNull { it.id == id }
         if (old != null && txid in old.txids) return Result.success(false)
-        val now = Tried(draft.id, old?.txids.orEmpty() + txid, draft.built.inputs.map { it.outpoint })
+        val now = Tried(id, old?.txids.orEmpty() + txid, coins)
         runCatching {
-            keep(_all.value.filterNot { it.id == draft.id } + now)
+            keep(_all.value.filterNot { it.id == id } + now)
             old == null
         }
     }
@@ -57,23 +60,36 @@ class TriedSends(
         }
     }
 
-    /** One send of [draft], null for a transaction not built here, which isn't kept. */
-    inner class Attempt(private val draft: PendingSend.Draft?, private val isFirst: Boolean) {
+    /** One send kept as [id]. */
+    inner class Attempt(private val id: String, private val isFirst: Boolean) {
         /** Nothing left this phone this time: forgotten, unless an earlier try may have gone. */
         fun neverLeft() {
-            if (draft != null && isFirst) remove(draft.id)
+            if (isFirst) remove(id)
         }
     }
 
-    /** Keeps [draft] as [add] does, at the start of a send; null when it can't be, and then nothing may be sent. */
-    fun start(draft: PendingSend.Draft?, txid: String): Attempt? =
-        if (draft == null) Attempt(null, false) else add(draft, txid).getOrNull()?.let { Attempt(draft, it) }
+    /**
+     * Keeps [sent] at the start of a send; null when it can't be, and then nothing may be sent.
+     * [draft] is the build it is, or null for one scanned or pasted with no build waiting. That
+     * one may still spend coins of a wallet kept here, such as a build started over before it was
+     * signed, so it is kept too, under its txid. It binds only a wallet that has all its coins.
+     */
+    fun start(draft: PendingSend.Draft?, sent: DecodedTransaction): Attempt? {
+        val id = draft?.id ?: sent.txid
+        val added = if (draft != null) add(draft, sent.txid) else add(id, sent.txid, sent.coins)
+        return added.getOrNull()?.let { Attempt(id, it) }
+    }
 
     /** Forgets [id]: it never left, or the wallet has recorded it as sent. */
-    fun remove(id: String): Unit = synchronized(lock) {
-        if (_all.value.none { it.id == id }) return
+    fun remove(id: String) = forget { it.id == id }
+
+    /** Forgets every send kept as [txid], which went: one scanned again has a record of its own. */
+    fun removeSent(txid: String) = forget { txid in it.txids }
+
+    private fun forget(isGone: (Tried) -> Boolean): Unit = synchronized(lock) {
+        if (_all.value.none(isGone)) return
         // One that can't be taken out of the file only makes a later build spend the same coin.
-        runCatching { keep(_all.value.filterNot { it.id == id }) }
+        runCatching { keep(_all.value.filterNot(isGone)) }
         Unit
     }
 

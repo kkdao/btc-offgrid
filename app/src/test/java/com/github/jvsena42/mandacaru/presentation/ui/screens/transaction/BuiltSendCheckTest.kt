@@ -73,6 +73,8 @@ class BuiltSendCheckTest {
     private lateinit var wallet: Wallet
     private lateinit var viewModel: TransactionViewModel
     private val recorded = mutableListOf<Pair<SpendableDescriptor, String>>()
+    private val scannedSent = mutableListOf<String>()
+    private var scannedIsKnown = true
     private var recordResult: Result<Unit> = Result.success(Unit)
 
     // What was kept with the draft while the wallet recorded it.
@@ -119,6 +121,10 @@ class BuiltSendCheckTest {
                 whileRecording()
                 recorded += wallet to hex
                 recordResult
+            },
+            onScannedSent = { hex ->
+                scannedSent += hex
+                scannedIsKnown
             },
             runningNode = { node },
         )
@@ -1379,6 +1385,66 @@ class BuiltSendCheckTest {
         assertEquals(coins, pending.tried.all.value.single().coins)
     }
 
+    // A build started over before it was signed, then its signed copy scanned and sent by radio.
+    private fun startedOverThenSent(answer: com.github.jvsena42.mandacaru.domain.offgrid.SendResult): BuiltSend {
+        val built = build()
+        pending.set(built, spendable)
+        assertTrue(pending.clear())
+        scan(sign(built.psbtBase64))
+        assertFalse(viewModel.uiState.value.decodedTx!!.isBuiltHere)
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> answer }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        return built
+    }
+
+    @Test
+    fun `a build started over and then sent is kept as maybe sent, with its coins`() {
+        val built = startedOverThenSent(com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered)
+        assertTrue(viewModel.uiState.value.radioResult, viewModel.uiState.value.radioResult.contains("may or may not"))
+        val tried = pending.tried.all.value.single()
+        assertEquals(built.inputs.map { it.outpoint }, tried.coins)
+        assertEquals(listOf(viewModel.uiState.value.decodedTx!!.txid), tried.txids)
+        // The next build can't go through beside it.
+        val coins = pending.tried.all.value.map { it.coins }
+        repeat(10) {
+            val next = OfflineSend.build(wallet, Network.SIGNET, SendRequest(PAYEE, 5_000, 20), coins)
+            assertTrue(next.inputs.any { it.outpoint in tried.coins })
+        }
+    }
+
+    @Test
+    fun `a build started over whose signed copy never left isn't kept as maybe sent`() {
+        startedOverThenSent(
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(
+                com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_UNKNOWN,
+            ),
+        )
+        assertTrue(pending.tried.all.value.isEmpty())
+    }
+
+    @Test
+    fun `a transaction not built here that went is recorded, and stays maybe sent if that fails`() {
+        startedOverThenSent(com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered)
+        exitSaysSent()
+        scannedIsKnown = false
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(viewModel.uiState.value.decodedTx!!.rawHex), scannedSent)
+        assertEquals(1, pending.tried.all.value.size)
+
+        scannedIsKnown = true
+        val hex = viewModel.uiState.value.decodedTx!!.rawHex
+        nodeAnswersWith(viewModel.uiState.value.decodedTx!!.txid)
+        viewModel.onAction(TransactionAction.OnDismissConfirmation)
+        viewModel.onAction(TransactionAction.OnRawTxChanged(hex))
+        viewModel.onAction(TransactionAction.OnClickBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf(hex, hex), scannedSent)
+        assertTrue(pending.tried.all.value.isEmpty())
+    }
+
     @Test
     fun `a radio send is kept as maybe sent before its first part leaves`() {
         var keptAtFirstPart: Boolean? = null
@@ -1467,9 +1533,8 @@ class BuiltSendCheckTest {
         val dir = java.nio.file.Files.createTempDirectory("tried").toFile()
         val file = java.io.File(dir, "pending.json")
         val kept = PendingSend(file)
-        // A folder in the saved copy's place: it can't be written.
-        java.io.File(file.path + ".tried").mkdirs()
-        java.io.File(file.path + ".tried/x").writeText("x")
+        // A folder in the way of the list's file: it can't be written.
+        java.io.File(file.path + ".tried.tmp").mkdirs()
         val vm = TransactionViewModel(
             rpc, DefaultQrTransactionScanner(), BdkTransactionDecoder(), radio, settings, RadioLog(), dispatcher, kept,
             runningNode = { node },

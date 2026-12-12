@@ -231,20 +231,26 @@ class OfflineWalletStore(
      * records nothing, unless every coin it spends is one this wallet has held: recorded in a
      * wallet that never had them, it would mark nothing spent.
      */
-    @OptIn(ExperimentalStdlibApi::class)
     suspend fun applySent(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<WalletSummary> =
         withWallet(spendable) { wallet, persister ->
-            Transaction(signedRawHex.hexToByteArray()).use { tx ->
-                check(tx.input().all { heldCoin(wallet, it.previousOutput) }) {
-                    "this wallet doesn't hold the coins it spends"
-                }
-                // Recorded once: a second Read the coins again after a cut short first leaves it as is.
-                if (tx.computeTxid().use { wallet.getTx(it) } == null) {
-                    wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
-                }
+            check(applyIfHeld(wallet, persister, signedRawHex, nowSeconds)) { "this wallet doesn't hold the coins it spends" }
+            summaryOf(wallet)
+        }
+
+    /** As [applySent], for a transaction that may not be this wallet's: false, and nothing recorded, when it isn't. */
+    suspend fun applyIfHeld(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<Boolean> =
+        withWallet(spendable) { wallet, persister -> applyIfHeld(wallet, persister, signedRawHex, nowSeconds) }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun applyIfHeld(wallet: Wallet, persister: Persister, signedRawHex: String, nowSeconds: Long): Boolean =
+        Transaction(signedRawHex.hexToByteArray()).use { tx ->
+            if (!tx.input().all { heldCoin(wallet, it.previousOutput) }) return@use false
+            // Recorded once: a second Read the coins again after a cut short first leaves it as is.
+            if (tx.computeTxid().use { wallet.getTx(it) } == null) {
+                wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))
             }
             wallet.persist(persister)
-            summaryOf(wallet)
+            true
         }
 
     // A coin this wallet has held, spent or not: its transaction is in the wallet and pays this wallet there.
