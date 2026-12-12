@@ -118,7 +118,9 @@ class MempoolCheck(
     private suspend fun askOldAgain() {
         runSuspendCatching {
             val saved = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
-            if (saved.isNotEmpty() && ' ' !in saved && useServer()) setOwnServer(saved)
+            if (saved.isBlank() || ' ' in saved || !useServer()) return
+            // Another server saved while this one was asked stays.
+            (checkServer(saved) as? SaveResult.Saved)?.let { saveOwn(it.server, ifStill = saved) }
         }
     }
 
@@ -126,7 +128,13 @@ class MempoolCheck(
 
     /** Reads the saved own server for the screen. */
     suspend fun loadOwn() {
-        _own.value = readOwn()
+        _own.value = readShown()
+    }
+
+    // One not yet asked again, or not called any more, still shows: an empty field would say there is none.
+    private suspend fun readShown(): OwnServer? = runSuspendCatching { readOwn() }.getOrElse {
+        val saved = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
+        OwnServer(saved.substringAfter(' '), OffgridNetwork.fromName(saved.substringBefore(' ')) ?: OffgridNetwork.BITCOIN)
     }
 
     /** The own server as last read or saved, for the screen. */
@@ -155,6 +163,10 @@ class MempoolCheck(
             saveOwn(null)
             return SaveResult.Saved(null)
         }
+        return checkServer(text).also { if (it is SaveResult.Saved) saveOwn(it.server) }
+    }
+
+    private suspend fun checkServer(text: String): SaveResult {
         val base = ownServerBase(text) ?: return SaveResult.BadAddress
         // Not known is not off: a direct call would show the server this phone's address.
         val route = runSuspendCatching { preferences.torRoute() }.getOrElse { return SaveResult.TorUnknown }
@@ -163,12 +175,12 @@ class MempoolCheck(
         if (isOnion(base) && proxy == null) return SaveResult.NoAnswer
         val body = call(Request.Builder().url("$base/block-height/0").build(), proxy)
         val network = body?.trim()?.let { GENESIS[it] } ?: return SaveResult.NoAnswer
-        val server = OwnServer(base, network)
-        saveOwn(server)
-        return SaveResult.Saved(server)
+        return SaveResult.Saved(OwnServer(base, network))
     }
 
-    private suspend fun saveOwn(server: OwnServer?) = switchLock.withLock {
+    // With [ifStill], only while that is what is saved.
+    private suspend fun saveOwn(server: OwnServer?, ifStill: String? = null) = switchLock.withLock {
+        if (ifStill != null && preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "") != ifStill) return@withLock
         synchronized(cacheLock) {
             switchChanges.incrementAndGet()
             lastRates = null
@@ -191,7 +203,7 @@ class MempoolCheck(
         val on = runSuspendCatching { useServer() }.getOrDefault(false)
         val route = if (on) runSuspendCatching { preferences.torRoute() } else null
         val own = if (on) runSuspendCatching { readOwn() } else null
-        _own.value = own?.getOrNull()
+        runSuspendCatching { readShown() }.onSuccess { _own.value = it }
         val proxy = route?.getOrNull()?.proxy?.let(::socksProxy)
         // A Tor setting or own server that can't be read means no call; an onion server only
         // through Tor. Nothing goes out directly in their place.

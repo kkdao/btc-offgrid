@@ -22,8 +22,10 @@ class MempoolCheckTest {
     private val genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
     private val calls = mutableListOf<Pair<Request, Proxy?>>()
     private var body: String? = """[{"txid":"aa","allowed":true,"vsize":110}]"""
+    private var onCall: () -> Unit = {}
     private val check = MempoolCheck(preferences, { 1_000L }) { request, proxy ->
         calls += request to proxy
+        onCall()
         body
     }
 
@@ -169,6 +171,21 @@ class MempoolCheckTest {
         assertNull("it runs bitcoin, not the signet saved beside it", check.test(OffgridNetwork.SIGNET, "00"))
         assertEquals("/api/block-height/0", calls.single().first.url.encodedPath)
         assertEquals("BITCOIN https://mempool.example.org/api", preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER])
+    }
+
+    @Test
+    fun `a server saved while the beta's one is asked again stays, and the beta's shows until then`() = runTest {
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "https://old.example.org/api"
+        check.loadOwn()
+        assertEquals("https://old.example.org/api", check.own.value?.base)
+        body = genesis
+        onCall = {
+            onCall = {}
+            preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "BITCOIN https://new.example.org/api"
+        }
+        check.test(OffgridNetwork.BITCOIN, "00")
+        assertEquals("BITCOIN https://new.example.org/api", preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER])
+        assertEquals("new.example.org", calls.last().first.url.host)
     }
 
     @Test
