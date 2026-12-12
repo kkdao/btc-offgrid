@@ -162,4 +162,11 @@ class RadioSendTextTest {
         assertEquals("The exit sent it without a server test.", radioCheckText(CheckNote.NOT_CHECKED).first)
         assertTrue(radioCheckText(CheckNote.MISSING_COINS).first.contains("didn't know its coins"))
     }
+
+    @Test
+    fun `a warning that comes before the signatures are looked at says so`() {
+        val early = listOf(CheckNote.FEE_TOO_LOW, CheckNote.CONFLICT, CheckNote.NON_STANDARD, CheckNote.NOT_FINAL, CheckNote.OTHER)
+        early.forEach { assertTrue("$it", radioCheckText(it).first.contains("may not have checked the signatures")) }
+        listOf(CheckNote.CHECKED, CheckNote.ALREADY_KNOWN).forEach { assertTrue("$it", "signatures" !in radioCheckText(it).first) }
+    }
 }

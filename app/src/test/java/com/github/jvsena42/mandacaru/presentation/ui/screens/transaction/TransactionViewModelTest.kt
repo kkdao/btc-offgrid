@@ -664,7 +664,7 @@ class TransactionViewModelTest {
 
         val state = viewModel.uiState.value
         assertEquals("The exit says it sent it.", state.radioResult)
-        assertEquals("The exit's server warned: fee too low. The exit sent it anyway.", state.radioCheck)
+        assertEquals("The exit's server warned: fee too low, and it may not have checked the signatures. The exit sent it anyway.", state.radioCheck)
         assertTrue(state.isRadioCheckWarning)
         assertEquals(state.radioCheck, state.shownRadioCheck)
     }

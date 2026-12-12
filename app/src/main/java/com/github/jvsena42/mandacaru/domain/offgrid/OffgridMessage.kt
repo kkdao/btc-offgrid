@@ -140,6 +140,10 @@ enum class CheckNote(val code: Int, val phrase: String) {
     OTHER(8, ServerCheck.OTHER),
     ;
 
+    /** A server looks at the signatures last, so one that stopped at any of these may not have got there. */
+    val isBeforeSignatures: Boolean
+        get() = this == FEE_TOO_LOW || this == CONFLICT || this == NON_STANDARD || this == NOT_FINAL || this == OTHER
+
     companion object {
         fun fromCode(code: Int): CheckNote? = entries.firstOrNull { it.code == code }
 
