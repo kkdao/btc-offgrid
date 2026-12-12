@@ -216,6 +216,8 @@ signer, the two phones and the two radios.
   twice can't pay twice. If you tap **Start over** instead, the next
   transaction spends a coin of that one, so only one of the two can go
   through. Give it a higher fee rate, or the network may refuse it.
+  When the two would share no coin, such as from another wallet, and both
+  pay the same address, the app asks before it goes on.
 - **Spent coins are tracked on this phone only.** Coins count as spent when
   this phone sends a transaction it built, once the wallet has recorded it.
   What that send pays back to this wallet, change included, counts only once
