@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.bitcoindevkit.Psbt
 import java.io.File
-import java.io.IOException
 import java.util.UUID
 
 /**
@@ -198,14 +197,8 @@ class PendingSend(private val file: File? = null) {
 
     private fun save(draft: Draft) {
         val f = file ?: return
-        f.parentFile?.mkdirs()
-        val tmp = File(f.path + ".tmp")
         val w = draft.wallet
-        tmp.writeText(gson.toJson(Saved(draft.id, draft.built, w.text, w.network.name, w.hasKeyOrigin, draft.sentHex)))
-        if (!tmp.renameTo(f)) {
-            tmp.delete()
-            throw IOException("couldn't save it in the app's folder")
-        }
+        saveWhole(f, gson.toJson(Saved(draft.id, draft.built, w.text, w.network.name, w.hasKeyOrigin, draft.sentHex)))
     }
 
     // An empty file reads as nothing pending, so a copy that won't delete is emptied instead.

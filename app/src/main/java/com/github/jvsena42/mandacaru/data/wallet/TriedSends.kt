@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
+import kotlin.math.max
 
 /**
  * Sends built here that left this phone, or may have, with no word that they went. Whoever got
@@ -14,14 +15,26 @@ import java.io.IOException
  * takes only one of the two, and nobody is paid twice. Saved in [file] before a send leaves,
  * so it is there if the app stops midway. Null [file] keeps it in memory.
  */
-class TriedSends(private val file: File? = null) {
+class TriedSends(
+    private val file: File? = null,
+    private val nowSeconds: () -> Long = { System.currentTimeMillis() / MILLIS },
+) {
 
     /** The draft [id], the [txids] it went out as (a signer may sign it again) and the [coins] it spends. */
     data class Tried(val id: String, val txids: List<String>, val coins: List<String>)
 
     private val lock = Any()
-    private val _all = MutableStateFlow(file?.takeIf { it.exists() }?.let(::read).orEmpty())
+    // Set when the file here can't be read and can't be moved away: it is never written over.
+    private var isStuck = false
+    private val _all = MutableStateFlow(file?.takeIf { it.exists() }?.let { read(it) ?: setAside(it) }.orEmpty())
     val all: StateFlow<List<Tried>> = _all.asStateFlow()
+
+    /**
+     * When a saved list that can't be read was found, in seconds; null if none ever was. It may
+     * have named a send of any coin there was by then, so a build spends all of those
+     * ([OfflineWalletStore.build]): whatever went before, only one of the two can go through.
+     */
+    val lostAt: Long? = listOfNotNull(asideTimes().maxOrNull(), nowSeconds().takeIf { isStuck }).maxOrNull()
 
     /**
      * Keeps [draft], about to leave as [txid]. True when it wasn't here yet. Fails when it can't
@@ -58,22 +71,31 @@ class TriedSends(private val file: File? = null) {
     }
 
     private fun keep(now: List<Tried>) {
-        if (file != null) {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(gson.toJson(now))
-            if (!tmp.renameTo(file)) {
-                tmp.delete()
-                throw IOException("couldn't save it in the app's folder")
-            }
-        }
+        if (isStuck) throw IOException("the saved list can't be read")
+        file?.let { saveWhole(it, gson.toJson(now)) }
         _all.value = now
     }
 
-    private fun read(f: File): List<Tried> =
-        runCatching { gson.fromJson(f.readText(), Array<Tried>::class.java).toList() }.getOrNull().orEmpty()
+    // Null when it can't be read whole: an empty, cut short or otherwise wrong file isn't "none".
+    @Suppress("SENSELESS_COMPARISON") // Gson leaves a field that isn't in the file null.
+    private fun read(f: File): List<Tried>? = runCatching {
+        gson.fromJson(f.readText(), Array<Tried>::class.java).toList()
+            .onEach { check(it.id != null && it.txids.all { t -> t != null } && it.coins.isNotEmpty() && it.coins.all { c -> c != null }) }
+    }.getOrNull()
+
+    // The unreadable list keeps its own name from now on, with the time it was found.
+    private fun setAside(f: File): List<Tried> {
+        isStuck = !f.renameTo(File(f.path + LOST_MARK + max(nowSeconds(), 1)))
+        return emptyList()
+    }
+
+    private fun asideTimes(): List<Long> =
+        file?.parentFile?.list { _, name -> name.startsWith(file.name + LOST_MARK) }
+            ?.mapNotNull { it.removePrefix(file.name + LOST_MARK).toLongOrNull() }.orEmpty()
 
     private companion object {
         val gson = Gson()
+        const val LOST_MARK = ".lost-"
+        const val MILLIS = 1000L
     }
 }

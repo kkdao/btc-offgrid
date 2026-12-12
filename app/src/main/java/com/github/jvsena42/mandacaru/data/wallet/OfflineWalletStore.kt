@@ -209,13 +209,13 @@ class OfflineWalletStore(
      */
     suspend fun build(spendable: SpendableDescriptor, request: SendRequest): Result<BuiltSend> =
         withWallet(spendable) { wallet, persister ->
-            OfflineSend.build(wallet, spendable.network, request, tried.all.value.map { it.coins })
+            OfflineSend.build(wallet, spendable.network, request, coinsToShare(wallet, tried))
                 .also { wallet.persist(persister) }
         }
 
     /** Whether the next build takes the place of a send that may have gone out ([TriedSends]). */
     suspend fun replacesTried(spendable: SpendableDescriptor): Boolean =
-        withWallet(spendable) { wallet, _ -> OfflineSend.stillOpen(wallet, tried.all.value.map { it.coins }).isNotEmpty() }
+        withWallet(spendable) { wallet, _ -> OfflineSend.stillOpen(wallet, coinsToShare(wallet, tried)).isNotEmpty() }
             .getOrDefault(false)
 
     /** Builds the waiting send [txid] again at [feeRateTenths] tenths of a sat/vB ([OfflineSend.bump]); needs no node. */
