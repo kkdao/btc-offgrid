@@ -102,11 +102,24 @@ class MempoolCheck(
     private suspend fun readOwn(): OwnServer? {
         val saved = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
         if (saved.isEmpty()) return null
-        // "NETWORK address", in one write. Version 0.1.0-beta kept the network in a key of its own.
-        val isOld = ' ' !in saved
-        val name = if (isOld) preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, "") else saved.substringBefore(' ')
-        val network = checkNotNull(OffgridNetwork.fromName(name)) { "the saved server has no network" }
-        return OwnServer(saved.substringAfter(' '), network)
+        // "NETWORK address", in one write; one without a network is asked again first ([askOldAgain]).
+        val network = checkNotNull(OffgridNetwork.fromName(saved.substringBefore(' '))) { "the saved server has no network" }
+        val base = saved.substringAfter(' ')
+        // Held to the rule for a typed address every time: it may be from another version or a copied setting.
+        check(ownServerBase(base) == base) { "the saved server's address is not one this app calls" }
+        return OwnServer(base, network)
+    }
+
+    /**
+     * Version 0.1.0-beta kept the address and its network in two writes, so a stop between them
+     * could leave one server with another's network. Such an address is asked for its block 0
+     * again and saved with what that says; until it answers, nothing is called.
+     */
+    private suspend fun askOldAgain() {
+        runSuspendCatching {
+            val saved = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
+            if (saved.isNotEmpty() && ' ' !in saved && useServer()) setOwnServer(saved)
+        }
     }
 
     private val _own = MutableStateFlow<OwnServer?>(null)
@@ -147,7 +160,7 @@ class MempoolCheck(
         val route = runSuspendCatching { preferences.torRoute() }.getOrElse { return SaveResult.TorUnknown }
         val proxy = route?.proxy?.let(::socksProxy)
         // An onion address only through Tor: nothing goes out directly for it.
-        if (base.contains(".onion") && proxy == null) return SaveResult.NoAnswer
+        if (isOnion(base) && proxy == null) return SaveResult.NoAnswer
         val body = call(Request.Builder().url("$base/block-height/0").build(), proxy)
         val network = body?.trim()?.let { GENESIS[it] } ?: return SaveResult.NoAnswer
         val server = OwnServer(base, network)
@@ -169,7 +182,12 @@ class MempoolCheck(
      * switch-off saved after this returns is the only kind a call can still go out past. The
      * call itself starts with no suspension in between.
      */
-    private suspend fun readSwitch(): Switch = switchLock.withLock {
+    private suspend fun readSwitch(): Switch {
+        askOldAgain()
+        return readSwitchNow()
+    }
+
+    private suspend fun readSwitchNow(): Switch = switchLock.withLock {
         val on = runSuspendCatching { useServer() }.getOrDefault(false)
         val route = if (on) runSuspendCatching { preferences.torRoute() } else null
         val own = if (on) runSuspendCatching { readOwn() } else null
@@ -177,7 +195,7 @@ class MempoolCheck(
         val proxy = route?.getOrNull()?.proxy?.let(::socksProxy)
         // A Tor setting or own server that can't be read means no call; an onion server only
         // through Tor. Nothing goes out directly in their place.
-        val onionWithoutTor = own?.getOrNull()?.base?.contains(".onion") == true && proxy == null
+        val onionWithoutTor = own?.getOrNull()?.base?.let(::isOnion) == true && proxy == null
         Switch(on && route?.isSuccess == true && own?.isSuccess == true && !onionWithoutTor, switchChanges.get(), proxy, own?.getOrNull())
     }
 
@@ -275,6 +293,9 @@ class MempoolCheck(
             return url.toString().trimEnd('/').takeIf { ok && isPlain }
         }
 
+        // Its host, not a path that happens to say so.
+        private fun isOnion(base: String): Boolean = base.toHttpUrlOrNull()?.host?.endsWith(".onion") == true
+
         /** A version 3 onion address: 56 base32 letters. */
         private fun isOnionHost(host: String): Boolean {
             val name = host.removeSuffix(".onion")
@@ -283,14 +304,14 @@ class MempoolCheck(
 
         /** A public name: has a dot, is not a bare IP address, and no home name only the Wi-Fi answers. */
         private fun isNamedHost(host: String): Boolean {
-            val isHomeName = HOME_ENDINGS.any { host.endsWith(it) }
+            val isHomeName = HOME_ENDINGS.any { ".$host".endsWith(it) }
             val isAddress = ':' in host || host.all { it.isDigit() || it == '.' }
             // An end dot names the same host past the checks above, and a broken onion address is
             // never looked up as if it were a public name.
             return '.' in host && !host.endsWith(".") && !host.endsWith(".onion") && !isHomeName && !isAddress
         }
 
-        private val HOME_ENDINGS = listOf(".local", ".lan", ".home.arpa", ".internal")
+        private val HOME_ENDINGS = listOf(".local", ".lan", ".home.arpa", ".internal", ".localhost")
         private const val ONION_V3_CHARS = 56
         private const val MAX_HEIGHT_CHARS = 9
 

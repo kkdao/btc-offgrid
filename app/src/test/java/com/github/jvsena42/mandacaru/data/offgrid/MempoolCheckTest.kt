@@ -108,6 +108,8 @@ class MempoolCheckTest {
             "https://umbrel.local./api",
             "https://mempool.example.org./api",
             "https://server.home.arpa/api",
+            "https://home.arpa/api",
+            "https://server.localhost/api",
             "https://server.internal/api",
             "https://user:pw@mempool.example.org/api",
             "https://mempool.example.org/api?x=1",
@@ -141,19 +143,39 @@ class MempoolCheckTest {
     }
 
     @Test
-    fun `an own server saved only half stops every call instead of asking mempool dot space`() = runTest {
-        // As an older version left it when it stopped between its two writes.
-        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "https://mempool.example.org/api"
-        assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
+    fun `an own server saved without a known network or rule stops every call instead of asking mempool dot space`() = runTest {
         preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "NOWHERE https://mempool.example.org/api"
         assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
         assertTrue(calls.isEmpty())
 
-        // Whole, as that version saved it, it is still used.
+        // As other rules than today's could have saved it: not called either.
+        for (bad in listOf("http://mempool.example.org/api", "https://umbrel.local/api", "https://mempool.example.org/api/")) {
+            preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "BITCOIN $bad"
+            assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
+        }
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun `a server saved by the beta is asked for its block 0 again, whatever network was saved beside it`() = runTest {
         preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "https://mempool.example.org/api"
-        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK] = "BITCOIN"
-        check.test(OffgridNetwork.BITCOIN, "00")
-        assertEquals("mempool.example.org", calls.single().first.url.host)
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK] = "SIGNET"
+        body = "no block hash"
+        assertNull(check.test(OffgridNetwork.SIGNET, "00"))
+        assertEquals("https://mempool.example.org/api/block-height/0", calls.single().first.url.toString())
+
+        calls.clear()
+        body = genesis
+        assertNull("it runs bitcoin, not the signet saved beside it", check.test(OffgridNetwork.SIGNET, "00"))
+        assertEquals("/api/block-height/0", calls.single().first.url.encodedPath)
+        assertEquals("BITCOIN https://mempool.example.org/api", preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER])
+    }
+
+    @Test
+    fun `an address with onion only in its path needs no Tor`() = runTest {
+        body = genesis
+        val saved = check.setOwnServer("https://mempool.example.org/x.onion/api")
+        assertTrue("$saved", saved is MempoolCheck.SaveResult.Saved)
     }
 
     @Test
