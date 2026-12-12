@@ -22,7 +22,7 @@ class TriedSends(
 ) {
 
     /**
-     * The draft [id], the [txids] it went out as (a signer may sign it again; none when not known), the [coins] it
+     * The draft [id], the [txids] it went out as (a signer may sign it again; [UNKNOWN_ID] among them when one isn't known), the [coins] it
      * spends and the scripts it [pays], as hex, its known change left out.
      */
     data class Tried(val id: String, val txids: List<String>, val coins: List<String>, val pays: List<String>)
@@ -59,9 +59,10 @@ class TriedSends(
     /**
      * A send kept here that pays one of [pays] and spends none of [coins]: the network would take
      * it beside a transaction that does, and the same payee would be paid by both. Null for none.
+     * An output that only carries data pays nobody.
      */
     fun payingBeside(pays: Collection<String>, coins: Collection<String>): Tried? =
-        _all.value.lastOrNull { kept -> kept.pays.any { it in pays } && kept.coins.none { it in coins } }
+        _all.value.lastOrNull { kept -> kept.pays.any { it in pays && !it.startsWith(OP_RETURN) } && kept.coins.none { it in coins } }
 
     /**
      * Keeps [draft] as one that may have left as [txid] already, null when its id can't be known
@@ -111,7 +112,7 @@ class TriedSends(
 
     private fun triedOf(draft: PendingSend.Draft, txid: String?) = Tried(
         id = draft.id,
-        txids = listOfNotNull(txid),
+        txids = listOf(txid ?: UNKNOWN_ID),
         coins = draft.built.inputs.map { it.outpoint },
         pays = draft.built.outputs.filter { it.kind == OutputKind.RECIPIENT }.mapNotNull { scriptHexOf(it.address, draft.wallet.network) },
     )
@@ -140,9 +141,12 @@ class TriedSends(
         file?.parentFile?.list { _, name -> name.startsWith(file.name + LOST_MARK) }
             ?.mapNotNull { it.removePrefix(file.name + LOST_MARK).toLongOrNull() }.orEmpty()
 
-    private companion object {
-        val gson = Gson()
-        const val LOST_MARK = ".lost-"
-        const val MILLIS = 1000L
+    companion object {
+        /** Stands for a copy that may have left under an id that can't be worked out here. */
+        const val UNKNOWN_ID = ""
+        private const val OP_RETURN = "6a"
+        private val gson = Gson()
+        private const val LOST_MARK = ".lost-"
+        private const val MILLIS = 1000L
     }
 }

@@ -28,22 +28,21 @@ private fun coinsFromBefore(wallet: Wallet, seconds: Long): List<String> = walle
 
 /** The sends in [tried] that [wallet] has read, or recorded, since: they went out. */
 internal fun sendsThatWent(wallet: Wallet, tried: TriedSends): List<TriedSends.Tried> = tried.all.value.filter { send ->
-    if (send.txids.isEmpty()) {
-        // Its id isn't known: whatever spent its coins and pays the same is it.
-        wallet.transactions().any { seen ->
-            seen.transaction.use { tx -> spends(tx, send) && scriptsOf(tx).containsAll(send.pays) }
-        }
-    } else {
-        send.txids.any { id -> runCatching { Txid.fromString(id) }.getOrNull()?.use { wallet.getTx(it) } != null }
-    }
+    send.txids.any { id -> runCatching { Txid.fromString(id) }.getOrNull()?.use { wallet.getTx(it) } != null }
 }
 
-/** The sends in [tried] that can't go any more: a block has another transaction that spent one of their coins. */
+/**
+ * The sends in [tried] that can't go any more: a block, with enough after it to stay, has another
+ * transaction that spent one of their coins. Never one that may have left under an id not known
+ * here: that other transaction may be it.
+ */
 internal fun sendsOvertaken(wallet: Wallet, tried: TriedSends): List<TriedSends.Tried> {
     val went = sendsThatWent(wallet, tried)
+    val tip = wallet.latestCheckpoint().height.toLong()
     return (tried.all.value - went.toSet()).filter { send ->
-        wallet.transactions().any { seen ->
-            seen.chainPosition is ChainPosition.Confirmed && seen.transaction.use { spends(it, send) }
+        TriedSends.UNKNOWN_ID !in send.txids && wallet.transactions().any { seen ->
+            val block = (seen.chainPosition as? ChainPosition.Confirmed)?.confirmationBlockTime?.blockId?.height?.toLong()
+            block != null && tip - block + 1 >= SETTLED_BLOCKS && seen.transaction.use { spends(it, send) }
         }
     }
 }
@@ -51,7 +50,8 @@ internal fun sendsOvertaken(wallet: Wallet, tried: TriedSends): List<TriedSends.
 private fun spends(tx: Transaction, send: TriedSends.Tried): Boolean =
     tx.input().any { "${it.previousOutput.txid}:${it.previousOutput.vout}" in send.coins }
 
-private fun scriptsOf(tx: Transaction): List<String> = tx.output().map { it.scriptPubkey.toBytes().toHexString() }
+// The usual count after which a block is taken to stay.
+private const val SETTLED_BLOCKS = 6
 
 /** Refuses a build when an earlier send went out after all and nobody was told yet. */
 internal fun checkNoneWent(wallet: Wallet, tried: TriedSends) {

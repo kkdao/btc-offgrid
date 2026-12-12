@@ -780,6 +780,35 @@ class SendViewModelTest {
         advanceUntilIdle()
     }
 
+    @Test
+    fun `a build that may pay twice is made only once the person says so`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        // The same payment, left from other coins.
+        val built = pending.built.value!!
+        val other = built.copy(inputs = built.inputs.map { it.copy(outpoint = "ab".repeat(32) + ":0") })
+        pending.clear()
+        advanceUntilIdle()
+        pending.tried.assume(PendingSend().set(other, WalletFixtures.spendable()).getOrThrow(), "cd".repeat(32))
+
+        buildOne(vm)
+        assertEquals("cd".repeat(32), vm.uiState.value.payAgain?.earlierTxid)
+        assertNull(pending.built.value)
+        vm.onAction(SendAction.OnPayAgain(yes = false))
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.payAgain)
+        assertNull(pending.built.value)
+        assertEquals("what was typed stays", OTHER, vm.uiState.value.address)
+
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+        vm.onAction(SendAction.OnPayAgain(yes = true))
+        advanceUntilIdle()
+        assertNotNull(pending.built.value)
+    }
+
     @OptIn(ExperimentalStdlibApi::class)
     @Test
     fun `a send whose coins couldn't be marked spent is recorded on Read the coins again`() = runTest(dispatcher) {

@@ -1,5 +1,9 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import com.github.jvsena42.mandacaru.domain.scan.DecodedOutput
+import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
+import com.github.jvsena42.mandacaru.domain.scan.PayloadType
+import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import kotlinx.coroutines.test.runTest
 import org.bitcoindevkit.KeychainKind
 import org.bitcoindevkit.UnconfirmedTx
@@ -132,19 +136,35 @@ class TriedSendsTest {
     }
 
     @Test
-    fun `a send whose id isn't known went once its coins paid the same address`() = runTest {
+    fun `a smaller payment to the same address isn't taken for an earlier send whose id isn't known`() = runTest {
         val tried = TriedSends()
         val store = OfflineWalletStore(folder.newFolder(), tried = tried)
         threeCoins(store)
-        val first = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         tried.assume(PendingSend().set(first, spendable).getOrThrow(), null)
-        assertTrue(store.wentOut(spendable).isEmpty())
-        store.applySent(spendable, WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
+        val smaller = store.build(spendable, SendRequest(PAYEE, 3_000, 20)).getOrThrow()
+        store.applySent(spendable, WalletFixtures.signed(smaller.psbtBase64), 2).getOrThrow()
 
-        assertEquals(1, store.wentOut(spendable).size)
-        val again = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).exceptionOrNull()
-        assertTrue("$again", again is SendRefusal.LastWent)
+        assertTrue(store.wentOut(spendable).isEmpty())
+        val again = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).exceptionOrNull()
+        assertTrue("$again", again is SendRefusal.MayPayTwice)
     }
+
+    @Test
+    fun `the same data output in two sends isn't the same payee`() {
+        val tried = TriedSends()
+        val data = "6a0461626364"
+        tried.start(null, scanned(listOf("0014aa", data))).also { assertTrue(it != null) }
+        assertEquals(null, tried.payingBeside(listOf("0014bb", data), listOf("cc:0")))
+        assertTrue(tried.payingBeside(listOf("0014aa", data), listOf("cc:0")) != null)
+    }
+
+    private fun scanned(scripts: List<String>) = DecodedTransaction(
+        rawHex = "00", txid = "aa".repeat(32), inputCount = 1, outputCount = scripts.size, totalOutSats = 0,
+        feeSats = null, feeRateSatVb = null, vsize = 1, weight = 4,
+        payloadType = PayloadType.TRANSACTION, transport = ScanTransport.SINGLE,
+        outputs = scripts.map { DecodedOutput(it, 0) }, coins = listOf("bb:0"),
+    )
 
     private companion object {
         const val OTHER = "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c"

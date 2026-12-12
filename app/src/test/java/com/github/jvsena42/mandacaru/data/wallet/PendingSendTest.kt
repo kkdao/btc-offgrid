@@ -60,7 +60,7 @@ class PendingSendTest {
         file.writeText(file.readText().replace(",\"keepsTried\":true", ""))
 
         val tried = PendingSend(file).tried.all.value.single()
-        assertEquals(emptyList<String>(), tried.txids)
+        assertEquals(listOf(TriedSends.UNKNOWN_ID), tried.txids)
         assertEquals(built.inputs.map { it.outpoint }, tried.coins)
     }
 

@@ -26,13 +26,14 @@ class OvertakenSendTest {
     private val signed = WalletFixtures.signed(built.psbtBase64)
 
     // A wallet that has [signed], in a block or still waiting.
-    private fun wallet(isInBlock: Boolean): Wallet {
+    private fun wallet(isInBlock: Boolean, tip: UInt = 6u): Wallet {
         val both = Descriptor(WalletFixtures.WPKH, Network.SIGNET.kind()).use { it.toSingleDescriptors() }
         val tx = Transaction(signed.hexToByteArray())
         val txid = tx.computeTxid()
         val blocks = listOf(
             ChainChange(0u, BlockHash.fromString("00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6")),
             ChainChange(1u, BlockHash.fromString("11".repeat(32))),
+            ChainChange(tip, BlockHash.fromString("66".repeat(32))),
         )
         val anchor = Anchor(ConfirmationBlockTime(BlockId(1u, BlockHash.fromString("11".repeat(32))), 1uL), txid)
         val saved = ChangeSet.fromMerge(
@@ -58,18 +59,28 @@ class OvertakenSendTest {
         TriedSends().also { it.assume(PendingSend().set(built, WalletFixtures.spendable()).getOrThrow(), txid) }
 
     @Test
-    fun `an earlier send is let go of only when a block has the one in its place`() {
+    fun `an earlier send is let go of only when a block that stays has the one in its place`() {
         val earlier = tried("aa".repeat(32))
         assertEquals(1, sendsOvertaken(wallet(isInBlock = true), earlier).size)
+        assertEquals("that block can still be replaced", 0, sendsOvertaken(wallet(isInBlock = true, tip = 5u), earlier).size)
         assertEquals("a waiting one can still lose to it", 0, sendsOvertaken(wallet(isInBlock = false), earlier).size)
     }
 
     @Test
     fun `one that went itself isn't taken for overtaken`() {
         val own = Transaction(signed.hexToByteArray()).use { it.computeTxid().toString() }
-        for (tried in listOf(tried(own), tried(null))) {
-            assertEquals(0, sendsOvertaken(wallet(isInBlock = true), tried).size)
-            assertEquals(1, sendsThatWent(wallet(isInBlock = true), tried).size)
-        }
+        val tried = tried(own)
+        assertEquals(0, sendsOvertaken(wallet(isInBlock = true), tried).size)
+        assertEquals(1, sendsThatWent(wallet(isInBlock = true), tried).size)
+    }
+
+    @Test
+    fun `one that may have left under an unknown id is never let go of, signed again or not`() {
+        val draft = PendingSend().set(built, WalletFixtures.spendable()).getOrThrow()
+        val tried = TriedSends().also { it.assume(draft, null) }
+        assertEquals(0, sendsOvertaken(wallet(isInBlock = true), tried).size)
+        tried.add(draft, "aa".repeat(32)).getOrThrow()
+        assertEquals(0, sendsOvertaken(wallet(isInBlock = true), tried).size)
+        assertEquals(0, sendsThatWent(wallet(isInBlock = true), tried).size)
     }
 }
