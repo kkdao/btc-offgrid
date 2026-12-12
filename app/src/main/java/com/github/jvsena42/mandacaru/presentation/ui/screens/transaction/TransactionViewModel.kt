@@ -27,6 +27,7 @@ import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.ScanState
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.withAddresses
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
@@ -379,9 +380,8 @@ class TransactionViewModel(
                         return@launch
                     }
                     // The fee of a transaction built here comes from its own coins, not the QR.
-                    val decoded = draft?.let { d ->
-                        scanned.copy(feeSats = d.built.feeSats, feeRateSatVb = d.built.feeSats.toDouble() / scanned.vsize)
-                    } ?: scanned
+                    val network = runSuspendCatching { offgridSettings.network() }.getOrNull()
+                    val decoded = scanned.withAddresses(network?.name).builtAs(draft?.built)
                     _uiState.update {
                         // Only into the scanner it was scanned in, if that is still open; what a
                         // radio send said belongs to the transaction it was about.

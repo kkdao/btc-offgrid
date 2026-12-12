@@ -61,7 +61,9 @@ the exit if it is in a block**. The exit looks it up on its server and
 answers by radio.
 
 A transaction built and signed somewhere else can still go by radio too:
-**Scan to broadcast**, scan it, **send by radio**. While one built on this
+**Scan to broadcast**, scan it, **send by radio**. The phone shows every
+address and amount it pays, but can't check its signatures or fee, so compare
+them with your signer first. While one built on this
 phone waits for its signature, only that one is accepted, its signatures
 checked against the coins it spends, and it is checked again, with the
 network it was built for, at the moment you send it; **Start over** clears

@@ -13,7 +13,12 @@ import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.SendRawTransactionResponse
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
+import com.github.jvsena42.mandacaru.domain.scan.DecodedOutput
+import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
+import com.github.jvsena42.mandacaru.domain.scan.PayloadType
+import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
+import com.github.jvsena42.mandacaru.domain.scan.withAddresses
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
@@ -201,6 +206,49 @@ class BuiltSendCheckTest {
 
         assertNotNull(viewModel.uiState.value.decodedTx)
         assertEquals("", viewModel.uiState.value.scanError)
+    }
+
+    @Test
+    fun `the built transaction shows what it pays, what comes back and its checked fee`() {
+        val built = build()
+        pending.set(built, spendable)
+
+        scan(sign(built.psbtBase64))
+
+        val decoded = viewModel.uiState.value.decodedTx!!
+        assertEquals(built.outputs.map { it.address to it.sats }, decoded.outputs.map { it.address to it.sats })
+        assertEquals(PAYEE, decoded.outputs.single { !it.isOwn }.address)
+        assertEquals(built.feeSats, decoded.feeSats)
+        assertTrue(decoded.isBuiltHere)
+    }
+
+    @Test
+    fun `a transaction built elsewhere shows every address and amount and counts as unchecked`() {
+        val other = build(address = THIEF)
+
+        scan(sign(other.psbtBase64))
+
+        val decoded = viewModel.uiState.value.decodedTx!!
+        assertEquals(other.outputs.map { it.address to it.sats }, decoded.outputs.map { it.address to it.sats })
+        assertTrue(decoded.outputs.any { it.address == THIEF && it.sats == 30_000L })
+        // Nothing here vouches for its fee, or for which output is change.
+        assertFalse(decoded.isBuiltHere)
+        assertTrue(decoded.outputs.none { it.isOwn })
+    }
+
+    @Test
+    fun `addresses are written for this phone's network, and a script with none says so`() {
+        val script = "0014751e76e8199196d454941c45d1b3a323f1433bd6"
+        val outputs = listOf(script, "6a0568656c6c6f", "51").map { DecodedOutput(it, 1) }
+        fun named(network: String?) = DecodedTransaction(
+            "", "", 1, 3, 3, null, null, 1, 4, PayloadType.TRANSACTION, ScanTransport.SINGLE, outputs,
+        ).withAddresses(network).outputs.map { it.address }
+
+        assertEquals(PAYEE, named("SIGNET").first())
+        assertEquals("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", named("BITCOIN").first())
+        assertEquals("Data, no address: 6a0568656c6c6f", named("SIGNET")[1])
+        assertEquals("No address, script 51", named("SIGNET")[2])
+        assertTrue(named(null).all { it.startsWith("Address not shown, this phone's network is unknown.") })
     }
 
     @Test

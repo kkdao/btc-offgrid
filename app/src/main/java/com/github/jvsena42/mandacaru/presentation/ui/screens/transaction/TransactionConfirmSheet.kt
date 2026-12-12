@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.domain.scan.DecodedOutput
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
@@ -260,6 +261,17 @@ private fun SummaryCard(decoded: DecodedTransaction) {
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            // What it pays comes first: the one thing to compare with the signer before sending.
+            OutputRows(decoded.outputs)
+            if (!decoded.isBuiltHere) {
+                Text(
+                    stringResource(R.string.confirm_not_built_here),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TerminalColors.Amber,
+                    modifier = Modifier.padding(top = 8.dp).testTag("confirm_not_built_here"),
+                )
+            }
+            Divider()
             DetailRow(
                 label = stringResource(R.string.confirm_tx_id),
                 value = decoded.txid,
@@ -301,12 +313,40 @@ private fun SummaryCard(decoded: DecodedTransaction) {
     }
 }
 
+/** Each address with its amount. A very long list is cut, and says how much is not shown. */
+@Composable
+private fun OutputRows(outputs: List<DecodedOutput>) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        outputs.take(MAX_SHOWN_OUTPUTS).forEach { out ->
+            DetailRow(
+                label = stringResource(
+                    if (out.isOwn) R.string.confirm_output_own else R.string.confirm_output_pays,
+                    groupSats(out.sats),
+                ),
+                value = out.address,
+                isMonospace = true,
+                modifier = Modifier.testTag("confirm_output"),
+            )
+        }
+        val hidden = outputs.drop(MAX_SHOWN_OUTPUTS)
+        if (hidden.isNotEmpty()) {
+            Text(
+                stringResource(R.string.confirm_outputs_hidden, hidden.size, groupSats(hidden.sumOf { it.sats })),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TerminalColors.Amber,
+                modifier = Modifier.testTag("confirm_outputs_hidden"),
+            )
+        }
+    }
+}
+
 @Composable
 private fun FeeRow(decoded: DecodedTransaction) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (decoded.feeSats != null) {
             DetailRow(
-                label = stringResource(R.string.confirm_fee),
+                // A fee worked out from amounts in the file itself is only what the file says.
+                label = stringResource(if (decoded.isBuiltHere) R.string.confirm_fee else R.string.confirm_fee_unchecked),
                 value = stringResource(R.string.value_sats, groupSats(decoded.feeSats)),
             )
         } else {
@@ -375,6 +415,7 @@ private fun groupSats(value: Long): String = String.format(Locale.getDefault(), 
 private fun formatFeeRate(rate: Double): String = String.format(Locale.getDefault(), "%.1f", rate)
 
 private const val LABEL_ALPHA = 0.7f
+private const val MAX_SHOWN_OUTPUTS = 50
 private const val VALUE_BG_ALPHA = 0.3f
 private val MAX_CONTENT_WIDTH = 560.dp
 
