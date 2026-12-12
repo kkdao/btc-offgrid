@@ -38,7 +38,7 @@ class AppUpdateRepositoryImpl(
         emitCachedStatus()
         if (!force && !isCheckDue()) return@withContext
         _updateStatus.update { it.copy(isChecking = true, checkFailed = false) }
-        runSuspendCatching { fetchLatestRelease() }
+        runSuspendCatching { fetchNewestRelease() }
             .onSuccess { release -> applyRelease(release) }
             .onFailure { error ->
                 Log.w(TAG, "refresh: failed to check for updates", error)
@@ -99,15 +99,14 @@ class AppUpdateRepositoryImpl(
         }
     }
 
-    private fun fetchLatestRelease(): GithubRelease {
+    private fun fetchNewestRelease(): GithubRelease {
         val request = Request.Builder()
-            .url(LATEST_RELEASE_URL)
+            .url(NEWEST_RELEASE_URL)
             .header("Accept", "application/vnd.github+json")
             .build()
         client.newCall(request).execute().use { response ->
             require(response.isSuccessful) { "Unexpected response ${response.code}" }
-            val body = response.body.string()
-            return gson.fromJson(body, GithubRelease::class.java)
+            return newestRelease(gson, response.body.string())
         }
     }
 
@@ -125,7 +124,12 @@ class AppUpdateRepositoryImpl(
         private const val READ_TIMEOUT_SECONDS = 30L
         private const val CHECK_INTERVAL_HOURS = 24L
         private val CHECK_INTERVAL_MS = TimeUnit.HOURS.toMillis(CHECK_INTERVAL_HOURS)
-        private const val LATEST_RELEASE_URL =
-            "https://api.github.com/repos/kkdao/btc-offgrid/releases/latest"
+        // Not releases/latest: GitHub leaves pre-releases out of it, and every beta is one.
+        private const val NEWEST_RELEASE_URL =
+            "https://api.github.com/repos/kkdao/btc-offgrid/releases?per_page=1"
     }
 }
+
+/** The newest release in [body], GitHub's list of releases with the newest first; fails when there is none. */
+internal fun newestRelease(gson: Gson, body: String): GithubRelease =
+    gson.fromJson(body, Array<GithubRelease>::class.java).first()
