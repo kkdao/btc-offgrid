@@ -5,6 +5,7 @@ package com.github.jvsena42.mandacaru.data.wallet
 import org.bitcoindevkit.Address
 import org.bitcoindevkit.ChainPosition
 import org.bitcoindevkit.Network
+import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.Txid
 import org.bitcoindevkit.Wallet
 
@@ -27,31 +28,46 @@ private fun coinsFromBefore(wallet: Wallet, seconds: Long): List<String> = walle
 
 /** The sends in [tried] that [wallet] has read, or recorded, since: they went out. */
 internal fun sendsThatWent(wallet: Wallet, tried: TriedSends): List<TriedSends.Tried> = tried.all.value.filter { send ->
-    send.txids.any { id -> runCatching { Txid.fromString(id) }.getOrNull()?.use { wallet.getTx(it) } != null }
+    if (send.txids.isEmpty()) {
+        // Its id isn't known: whatever spent its coins and pays the same is it.
+        wallet.transactions().any { seen ->
+            seen.transaction.use { tx -> spends(tx, send) && scriptsOf(tx).containsAll(send.pays) }
+        }
+    } else {
+        send.txids.any { id -> runCatching { Txid.fromString(id) }.getOrNull()?.use { wallet.getTx(it) } != null }
+    }
+}
+
+/** The sends in [tried] that can't go any more: a block has another transaction that spent one of their coins. */
+internal fun sendsOvertaken(wallet: Wallet, tried: TriedSends): List<TriedSends.Tried> {
+    val went = sendsThatWent(wallet, tried)
+    return (tried.all.value - went.toSet()).filter { send ->
+        wallet.transactions().any { seen ->
+            seen.chainPosition is ChainPosition.Confirmed && seen.transaction.use { spends(it, send) }
+        }
+    }
+}
+
+private fun spends(tx: Transaction, send: TriedSends.Tried): Boolean =
+    tx.input().any { "${it.previousOutput.txid}:${it.previousOutput.vout}" in send.coins }
+
+private fun scriptsOf(tx: Transaction): List<String> = tx.output().map { it.scriptPubkey.toBytes().toHexString() }
+
+/** Refuses a build when an earlier send went out after all and nobody was told yet. */
+internal fun checkNoneWent(wallet: Wallet, tried: TriedSends) {
+    if (sendsThatWent(wallet, tried).isNotEmpty()) throw SendRefusal.LastWent()
 }
 
 /**
- * Refuses a build paying [address] that could pay it a second time where spending a shared coin
- * can't prevent it: an earlier send went after all and nobody was told yet, or one to the same
- * address can still win over the waiting send that took its coins and pays someone else.
+ * Refuses [built], which pays [address], when an earlier send that pays it too may still go
+ * through and shares no coin with it: both could, whatever wallet or amount either has. The
+ * person may know better, so a request can say to go on ([SendRequest.payAgain]).
  */
-internal fun checkNotPaidAlready(wallet: Wallet, tried: TriedSends, address: String) {
-    if (sendsThatWent(wallet, tried).isNotEmpty()) throw SendRefusal.LastWent()
-    val payee = scriptHexOf(address, wallet.network()) ?: return
-    val sends = tried.all.value.filter { payee in it.pays }
-    if (sends.isEmpty()) return
-    // Each waiting transaction's coins, and whether it pays the same address.
-    val waiting = wallet.transactions().filter { it.chainPosition is ChainPosition.Unconfirmed }.map { seen ->
-        seen.transaction.use { tx ->
-            val coins = tx.input().map { "${it.previousOutput.txid}:${it.previousOutput.vout}" }
-            coins to tx.output().any { it.scriptPubkey.toBytes().toHexString() == payee }
-        }
+internal fun checkNotPaidBeside(built: BuiltSend, tried: TriedSends, address: String, network: Network) {
+    val payee = scriptHexOf(address, network) ?: return
+    tried.payingBeside(listOf(payee), built.inputs.map { it.outpoint })?.let {
+        throw SendRefusal.MayPayTwice(it.txids.lastOrNull().orEmpty())
     }
-    val canStillWin = sends.any { send ->
-        val inItsPlace = waiting.filter { (coins, _) -> coins.any { it in send.coins } }
-        inItsPlace.isNotEmpty() && inItsPlace.none { (_, paysSame) -> paysSame }
-    }
-    if (canStillWin) throw SendRefusal.LastMayStillGo()
 }
 
 /** The script [address] pays on [network], as hex; null when it isn't an address there. */

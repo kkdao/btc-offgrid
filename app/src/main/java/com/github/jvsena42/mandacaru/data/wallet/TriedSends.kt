@@ -22,7 +22,7 @@ class TriedSends(
 ) {
 
     /**
-     * The draft [id], the [txids] it went out as (a signer may sign it again), the [coins] it
+     * The draft [id], the [txids] it went out as (a signer may sign it again; none when not known), the [coins] it
      * spends and the scripts it [pays], as hex, its known change left out.
      */
     data class Tried(val id: String, val txids: List<String>, val coins: List<String>, val pays: List<String>)
@@ -56,9 +56,19 @@ class TriedSends(
         }
     }
 
-    /** Keeps [draft] as one that may have left as [txid] already; in memory at least when it can't be saved. */
-    fun assume(draft: PendingSend.Draft, txid: String): Unit = synchronized(lock) {
-        if (add(draft, txid).isFailure) {
+    /**
+     * A send kept here that pays one of [pays] and spends none of [coins]: the network would take
+     * it beside a transaction that does, and the same payee would be paid by both. Null for none.
+     */
+    fun payingBeside(pays: Collection<String>, coins: Collection<String>): Tried? =
+        _all.value.lastOrNull { kept -> kept.pays.any { it in pays } && kept.coins.none { it in coins } }
+
+    /**
+     * Keeps [draft] as one that may have left as [txid] already, null when its id can't be known
+     * before it is signed; in memory at least when it can't be saved.
+     */
+    fun assume(draft: PendingSend.Draft, txid: String?): Unit = synchronized(lock) {
+        if (add(triedOf(draft, txid)).isFailure) {
             _all.value += triedOf(draft, txid)
         }
     }
@@ -99,9 +109,9 @@ class TriedSends(
         Unit
     }
 
-    private fun triedOf(draft: PendingSend.Draft, txid: String) = Tried(
+    private fun triedOf(draft: PendingSend.Draft, txid: String?) = Tried(
         id = draft.id,
-        txids = listOf(txid),
+        txids = listOfNotNull(txid),
         coins = draft.built.inputs.map { it.outpoint },
         pays = draft.built.outputs.filter { it.kind == OutputKind.RECIPIENT }.mapNotNull { scriptHexOf(it.address, draft.wallet.network) },
     )

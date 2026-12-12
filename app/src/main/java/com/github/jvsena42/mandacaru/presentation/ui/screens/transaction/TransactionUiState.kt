@@ -34,6 +34,8 @@ data class TransactionUiState(
     val scanError: String = "",
     val isDecoding: Boolean = false,
     val decodedTx: DecodedTransaction? = null,
+    /** The send would pay an address an earlier one may still pay too: asked before it goes. */
+    val payAgain: PayAgain? = null,
     val isSendingByRadio: Boolean = false,
     /** A radio send can still be stopped: no answer from the exit has come yet. */
     val canStopRadio: Boolean = false,
@@ -53,6 +55,13 @@ data class TransactionUiState(
 ) {
     /** [radioCheck] only once the exit said it sent the transaction: the line speaks of a send. */
     val shownRadioCheck: String get() = if (isRadioResultGood) radioCheck else ""
+
+    /** Something is being sent now, or the exit said it sent this one. */
+    val isBusyOrSent: Boolean get() = isSendingByRadio || isBroadcasting || isRadioResultGood
+
+    fun withoutMessage(shown: String) = if (errorMessage == shown) copy(errorMessage = "") else this
+
+    fun withoutResult(shown: String) = if (broadcastResult == shown) copy(broadcastResult = "") else this
 }
 
 /** Where a send by radio stands, for the confirm sheet. */

@@ -159,6 +159,10 @@ class SendViewModel(
             pending.tried.all.drop(1).collect { if (pending.current() == null) showSaved() }
         }
         viewModelScope.launch {
+            // Sent: the form no longer offers to pay the same again.
+            pending.paid.collect { scripts -> _uiState.update { it.withoutPayee(scripts, spendable?.network) } }
+        }
+        viewModelScope.launch {
             // Cleared once the transaction is sent: the card starts over and shows the coins left.
             pending.built.collect { built ->
                 if (built == null && _uiState.value.built != null) {
@@ -210,13 +214,11 @@ class SendViewModel(
             is SendAction.OnFeeRateChanged -> _uiState.update { it.copy(feeRate = action.text, error = "") }
             is SendAction.ExitAskAction -> askExit(action)
             SendAction.OnBuild -> build()
-            SendAction.OnShowQr -> _uiState.update {
-                if (it.isDraftOtherNetwork) {
-                    it.copy(isQrVisible = false, error = DRAFT_OTHER_NETWORK)
-                } else {
-                    it.copy(isQrVisible = it.built != null && it.hold == null && !it.isSentNotRecorded)
-                }
+            is SendAction.OnPayAgain -> {
+                _uiState.update { it.copy(payAgain = null) }
+                if (action.yes) build(payAgain = true)
             }
+            SendAction.OnShowQr -> _uiState.update { it.withQr(DRAFT_OTHER_NETWORK) }
             SendAction.OnDismissQr -> _uiState.update { it.copy(isQrVisible = false) }
             SendAction.OnStartOver -> startOver()
         }
@@ -532,12 +534,12 @@ class SendViewModel(
      * Told once; until then no build runs ([SendRefusal.LastWent]).
      */
     private suspend fun tellWent(picked: SpendableDescriptor) {
+        // One that can't go any more holds no later payment up.
+        store.overtaken(picked).filter { it.id != pending.current()?.id }.forEach { pending.tried.remove(it.id) }
         val went = store.wentOut(picked).filter { it.id != pending.current()?.id }
         if (went.isEmpty() || spendable != picked) return
         _uiState.update {
-            val isPayee = scriptHexOf(it.address, picked.network) in went.flatMap { send -> send.pays }
-            val now = it.copy(error = SendRefusal.LastWent().message.orEmpty())
-            if (isPayee) now.copy(address = "", amount = "", isSendAll = false) else now
+            it.withoutPayee(went.flatMap { send -> send.pays }, picked.network).copy(error = SendRefusal.LastWent().message.orEmpty())
         }
         went.forEach { pending.tried.remove(it.id) }
     }
@@ -654,7 +656,7 @@ class SendViewModel(
         return SendWallet.Unusable(reason)
     }
 
-    private fun build() {
+    private fun build(payAgain: Boolean = false) {
         val state = _uiState.value
         val picked = spendable ?: return
         if (state.isBuilding) return
@@ -673,7 +675,7 @@ class SendViewModel(
         }
         _uiState.update { it.copy(isBuilding = true, error = "", bumpError = "") }
         building = picked
-        viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate))) }
+        viewModelScope.launch { keepBuilt(picked, store.build(picked, SendRequest(state.address, amount, feeRate, payAgain))) }
     }
 
     // A draft still to be sent or recorded is never replaced by a new build: its receipt is
@@ -696,6 +698,11 @@ class SendViewModel(
             }
             .onFailure { e ->
                 if (e is SendRefusal.LastWent) tellWent(picked)
+                if (e is SendRefusal.MayPayTwice) {
+                    // Asked in a dialog of its own: the form keeps what was typed.
+                    _uiState.update { it.copy(isBuilding = false, payAgain = PayAgain(e.earlierTxid)) }
+                    return@onFailure
+                }
                 val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
                 // A speed up's refusal shows by its own button, not under the send form.
                 _uiState.update { if (isBump) it.copy(isBuilding = false, bumpError = text) else it.copy(isBuilding = false, error = text) }
@@ -810,6 +817,8 @@ data class SendUiState(
     /** What the exit said about each send asked about, by txid. */
     val confirmTexts: Map<String, String> = emptyMap(),
     val isBuilding: Boolean = false,
+    /** The build would pay an address an earlier send may still pay too: asked before it is made. */
+    val payAgain: PayAgain? = null,
     val error: String = "",
     /** Why the last speed up of [bumpTxid] built nothing; shown by its button. */
     val bumpError: String = "",
@@ -832,6 +841,14 @@ data class SendUiState(
      * ([needsDescriptor]): an exit phone never has a wallet and needs no card.
      */
     fun isShown(needsDescriptor: Boolean): Boolean = built != null || wallet != SendWallet.NoWallet || needsDescriptor
+
+    /** With the signer's QR on show, when [built] may be signed now; else [otherNetwork] says why not. */
+    fun withQr(otherNetwork: String): SendUiState =
+        if (isDraftOtherNetwork) {
+            copy(isQrVisible = false, error = otherNetwork)
+        } else {
+            copy(isQrVisible = built != null && hold == null && !isSentNotRecorded)
+        }
 
     /** The rate is above [HIGH_FEE_RATE]: most likely a typo, worth a warning. */
     val isFeeRateHigh: Boolean
@@ -910,6 +927,9 @@ sealed interface SendAction {
     /** Ask the picked exit by radio whether [txid] is in a block yet. */
     data class OnAskConfirmed(val txid: String) : ExitAskAction
     data object OnBuild : SendAction
+
+    /** The answer to [SendUiState.payAgain]: [yes] builds it all the same. */
+    data class OnPayAgain(val yes: Boolean) : SendAction
     data object OnShowQr : SendAction
     data object OnDismissQr : SendAction
     data object OnStartOver : SendAction

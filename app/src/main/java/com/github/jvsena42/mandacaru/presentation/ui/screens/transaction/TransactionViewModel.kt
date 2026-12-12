@@ -106,12 +106,8 @@ class TransactionViewModel(
                 debouncedSearch()
             }
             // Only the text that was shown: a newer one waiting behind it stays.
-            is TransactionAction.ClearSnackBarMessage -> _uiState.update {
-                if (it.errorMessage == action.shown) it.copy(errorMessage = "") else it
-            }
-            is TransactionAction.ClearBroadcastResult -> _uiState.update {
-                if (it.broadcastResult == action.shown) it.copy(broadcastResult = "") else it
-            }
+            is TransactionAction.ClearSnackBarMessage -> _uiState.update { it.withoutMessage(action.shown) }
+            is TransactionAction.ClearBroadcastResult -> _uiState.update { it.withoutResult(action.shown) }
             is TransactionAction.OnDismissSendNotice -> _uiState.update {
                 it.copy(sendNotices = it.sendNotices.filterNot { notice -> notice.id == action.id })
             }
@@ -131,6 +127,7 @@ class TransactionViewModel(
                 broadcastChecked(decoded, submitted = null, isStaged = true)
             }
             TransactionAction.OnSendByRadio -> sendByRadio()
+            is TransactionAction.OnPayAgain -> onPayAgain(action.yes)
             TransactionAction.OnStopRadioSend -> radioJob?.cancel()
             TransactionAction.OnDismissConfirmation -> closeConfirmation()
         }
@@ -140,16 +137,18 @@ class TransactionViewModel(
      * Sends the scanned transaction to the chosen exit by radio. The transaction id the exit
      * answers with is compared with the one this phone computed from the scanned transaction.
      */
-    private fun sendByRadio() {
+    private fun sendByRadio(allowed: String? = null) {
         val state = _uiState.value
         val decoded = state.decodedTx ?: return
         // The exit said it sent this one: the sheet sends it no more, and its answer stays.
-        if (state.isSendingByRadio || state.isBroadcasting || state.isRadioResultGood) return
+        if (state.isBusyOrSent) return
         val exit = offgridSettings.exitId.value
         val payload = radioPayload(decoded)
         // Read once here: what is checked is what gets recorded once the exit says it sent it.
         val draft = pending.current()
         val problem = radioProblem(state, decoded, draft, hasExit = exit != null, hasPayload = payload != null)
+        val ask = if (problem == null) pending.askBefore(decoded, draft, allowed, SendWay.RADIO) else null
+        if (ask != null) return _uiState.update { it.copy(payAgain = ask) }
         // What was checked is what goes: nothing removes or holds the draft until this send ends.
         val reserved = problem == null && (draft == null || pending.reserve(draft))
         if (!reserved || exit == null || payload == null) {
@@ -208,6 +207,18 @@ class TransactionViewModel(
             }
         }
         job.start()
+    }
+
+    private fun onPayAgain(yes: Boolean) {
+        val ask = _uiState.value.payAgain ?: return
+        _uiState.update { it.copy(payAgain = null) }
+        val decoded = _uiState.value.takeUnless { it.isRadioResultGood }?.decodedTx
+        when {
+            !yes -> Unit
+            ask.way == SendWay.RADIO -> sendByRadio(ask.rawHex)
+            ask.isPasted -> broadcastPasted(_uiState.value.rawTxHex, ask.rawHex)
+            decoded != null -> broadcastChecked(decoded, submitted = null, isStaged = true, allowed = ask.rawHex)
+        }
     }
 
     // A late [note] about the send [job] doesn't go under a newer send of the same transaction.
@@ -635,7 +646,7 @@ class TransactionViewModel(
     // The node accepts unsigned transactions (it has no UTXO set to check them against), so a
     // pasted one goes through the same signed-ness check as a scanned one.
     @OptIn(ExperimentalStdlibApi::class)
-    private fun broadcastPasted(rawHex: String) {
+    private fun broadcastPasted(rawHex: String, allowed: String? = null) {
         // Hex copied from a terminal or a chat often arrives wrapped across lines
         val hex = rawHex.filterNot { it.isWhitespace() }
         if (hex.isEmpty()) return
@@ -644,7 +655,7 @@ class TransactionViewModel(
             return
         }
         transactionDecoder.decode(hex.hexToByteArray(), ScanTransport.SINGLE)
-            .onSuccess { decoded -> broadcastChecked(decoded, submitted = rawHex, isStaged = false) }
+            .onSuccess { decoded -> broadcastChecked(decoded, submitted = rawHex, isStaged = false, allowed = allowed) }
             .onFailure { error ->
                 _uiState.update {
                     it.copy(errorMessage = error.message ?: "Couldn't read this transaction.")
@@ -657,7 +668,7 @@ class TransactionViewModel(
      * pending now and the network the node runs. A transaction on the sheet ([isStaged]) must
      * also have been checked against that same draft when it was scanned.
      */
-    private fun broadcastChecked(decoded: DecodedTransaction, submitted: String?, isStaged: Boolean) {
+    private fun broadcastChecked(decoded: DecodedTransaction, submitted: String?, isStaged: Boolean, allowed: String? = null) {
         val state = _uiState.value
         // A second tap while the node call runs would send it again; a radio send may be under way.
         if (state.isBroadcasting || state.isSendingByRadio) return
@@ -677,6 +688,9 @@ class TransactionViewModel(
             // A draft recorded since it was read leaves no note.
             dropStaleRecordNote()
             return
+        }
+        pending.askBefore(decoded, draft, allowed, SendWay.NODE, isPasted = !isStaged)?.let { ask ->
+            return _uiState.update { it.copy(payAgain = ask) }
         }
         broadcastTransaction(decoded, draft, node, submitted)
     }

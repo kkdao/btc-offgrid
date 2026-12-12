@@ -22,10 +22,10 @@ class TriedSendsTest {
 
     private fun draft() = PendingSend().set(WalletFixtures.built(), spendable).getOrThrow()
 
-    private suspend fun threeCoins(store: OfflineWalletStore, seenAt: Long = 1) = store.withWallet(spendable) { wallet, persister ->
+    private suspend fun threeCoins(store: OfflineWalletStore, seenAt: Long = 1, firstByte: Int = 0x11) = store.withWallet(spendable) { wallet, persister ->
         listOf(50_000L, 40_000L, 60_000L).forEachIndexed { i, sats ->
             val script = wallet.peekAddress(KeychainKind.EXTERNAL, i.toUInt()).address.scriptPubkey().toBytes()
-            val coin = WalletFixtures.payment(script, sats, prevByte = 0x11 + i)
+            val coin = WalletFixtures.payment(script, sats, prevByte = firstByte + i)
             wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(coin, seenAt.toULong())))
         }
         wallet.persist(persister)
@@ -91,13 +91,14 @@ class TriedSendsTest {
         store.applySent(spendable, WalletFixtures.signed(other.psbtBase64), 2).getOrThrow()
 
         val again = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).exceptionOrNull()
-        assertTrue("$again", again is SendRefusal.LastMayStillGo)
+        assertEquals("aa".repeat(32), (again as SendRefusal.MayPayTwice).earlierTxid)
+        store.build(spendable, SendRequest(PAYEE, 10_000, 20, payAgain = true)).getOrThrow()
         // Anyone else can be paid.
         store.build(spendable, SendRequest(OTHER, 10_000, 20)).getOrThrow()
     }
 
     @Test
-    fun `once a send to the same payee took its coins, paying them once more is allowed`() = runTest {
+    fun `once another send took its coins, the same payee is asked about until a block has that one`() = runTest {
         val tried = TriedSends()
         val store = OfflineWalletStore(folder.newFolder(), tried = tried)
         threeCoins(store)
@@ -106,7 +107,43 @@ class TriedSendsTest {
         val again = store.build(spendable, SendRequest(PAYEE, 10_000, 30)).getOrThrow()
         store.applySent(spendable, WalletFixtures.signed(again.psbtBase64), 2).getOrThrow()
 
-        store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        // Whatever the amounts: the first, or the one in its place, goes through beside the next.
+        val next = store.build(spendable, SendRequest(PAYEE, 5_000, 20)).exceptionOrNull()
+        assertTrue("$next", next is SendRefusal.MayPayTwice)
+        assertTrue("only waiting yet", store.overtaken(spendable).isEmpty())
+        assertTrue("the other one went, not this", store.wentOut(spendable).isEmpty())
+    }
+
+    @Test
+    fun `an earlier send to the same address is asked about whatever wallet pays it now`() = runTest {
+        val tried = TriedSends()
+        val store = OfflineWalletStore(folder.newFolder(), tried = tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        tried.add(PendingSend().set(first, spendable).getOrThrow(), "aa".repeat(32)).getOrThrow()
+
+        // A wallet with other coins, as a phone that switched to it has.
+        val otherWallet = OfflineWalletStore(folder.newFolder(), tried = tried)
+        threeCoins(otherWallet, firstByte = 0x31)
+        val again = otherWallet.build(spendable, SendRequest(PAYEE.uppercase(), 9_000, 20)).exceptionOrNull()
+        assertTrue("$again", again is SendRefusal.MayPayTwice)
+        otherWallet.build(spendable, SendRequest(OTHER, 9_000, 20)).getOrThrow()
+        otherWallet.build(spendable, SendRequest(PAYEE, 9_000, 20, payAgain = true)).getOrThrow()
+    }
+
+    @Test
+    fun `a send whose id isn't known went once its coins paid the same address`() = runTest {
+        val tried = TriedSends()
+        val store = OfflineWalletStore(folder.newFolder(), tried = tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        tried.assume(PendingSend().set(first, spendable).getOrThrow(), null)
+        assertTrue(store.wentOut(spendable).isEmpty())
+        store.applySent(spendable, WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
+
+        assertEquals(1, store.wentOut(spendable).size)
+        val again = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).exceptionOrNull()
+        assertTrue("$again", again is SendRefusal.LastWent)
     }
 
     private companion object {

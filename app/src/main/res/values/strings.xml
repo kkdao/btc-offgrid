@@ -433,6 +433,11 @@
     <string name="send_start_over_title">This may have been sent</string>
     <string name="send_start_over_text">If you start over, your next send spends a coin of this one, so only one of the two can ever go through. To pay the same person, keep this one and send it again.</string>
     <string name="send_start_over_speed_up">This replaces your waiting send, and both pay the same person. If you start over, one of the two can still go through, so don\'t pay that person again for the same thing.</string>
+    <string name="pay_again_title">This may pay twice</string>
+    <string name="pay_again_text">An earlier send to the same address got no clear answer, so it may still go through. This is another payment, and both can go through. Look the earlier one up first, or ask the person you pay.</string>
+    <string name="pay_again_txid">Earlier send: %1$s</string>
+    <string name="pay_again_yes">Pay anyway</string>
+    <string name="pay_again_no">Don\'t pay</string>
     <string name="send_start_over_keep">Keep it</string>
     <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>

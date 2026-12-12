@@ -1,8 +1,11 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
 import com.google.gson.Gson
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.bitcoindevkit.Psbt
 import java.io.File
@@ -53,6 +56,11 @@ class PendingSend(private val file: File? = null) {
     private val _built = MutableStateFlow<BuiltSend?>(null)
     val built: StateFlow<BuiltSend?> = _built.asStateFlow()
 
+    private val _paid = MutableSharedFlow<List<String>>(extraBufferCapacity = PAID_BUFFER)
+
+    /** The outputs, as script hex, of each transaction just sent ([tellPaid]). */
+    val paid: SharedFlow<List<String>> = _paid.asSharedFlow()
+
     private val lock = Any()
 
     // The id of the draft being sent now: while set, nothing removes or holds that draft.
@@ -66,7 +74,7 @@ class PendingSend(private val file: File? = null) {
         if (restored == null) file?.let(::forget) else show(restored.first)
         // Version 0.1.0-beta kept no record of a send with no clear answer: its draft may be one.
         restored?.first?.takeIf { !restored.second && it.sentHex == null }?.let { draft ->
-            tried.assume(draft, Psbt(draft.built.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.computeTxid().toString() } })
+            tried.assume(draft, unsignedTxid(draft))
         }
     }
 
@@ -187,6 +195,19 @@ class PendingSend(private val file: File? = null) {
         forgetNow().also { if (it) tried.remove(draft.id) }
     }
 
+    /** Says that a transaction with [scripts], as hex, as its outputs was sent: what a form still holds was paid. */
+    fun tellPaid(scripts: List<String>) {
+        _paid.tryEmit(scripts)
+    }
+
+    // The id a signed [draft] has too; null for a wallet whose signatures change it.
+    private fun unsignedTxid(draft: Draft): String? =
+        if (NATIVE_SEGWIT.none { draft.wallet.text.startsWith(it) }) {
+            null
+        } else {
+            Psbt(draft.built.psbtBase64).use { psbt -> psbt.extractTxUncheckedFeeRate().use { it.computeTxid().toString() } }
+        }
+
     private fun forgetNow(): Boolean {
         if (file != null && !forget(file)) return false
         show(null)
@@ -261,5 +282,9 @@ class PendingSend(private val file: File? = null) {
 
     private companion object {
         val gson = Gson()
+        const val PAID_BUFFER = 8
+
+        // Their signatures stay out of the transaction id.
+        val NATIVE_SEGWIT = listOf("wpkh(", "tr(")
     }
 }

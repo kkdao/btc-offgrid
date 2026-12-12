@@ -20,8 +20,9 @@ import org.bitcoindevkit.Wallet
 /**
  * What to send: [amountSats] null sends every coin, less the fee. [feeRateTenths] is the fee
  * rate in tenths of a sat/vB, so 1 is 0.1 sat/vB, the lowest rate the network relays.
+ * [payAgain]: the person was told an earlier send to [address] may still go through, and goes on.
  */
-data class SendRequest(val address: String, val amountSats: Long?, val feeRateTenths: Long)
+data class SendRequest(val address: String, val amountSats: Long?, val feeRateTenths: Long, val payAgain: Boolean = false)
 
 /**
  * A transaction built for the signer, and what it does, for the screen to show before signing.
@@ -80,6 +81,11 @@ sealed class SendRefusal(message: String) : Exception(message) {
     class LastMayStillGo : SendRefusal(
         "Your last send may still go through, and its coins can't be spent now, so a new one could pay twice." +
             " Read the coins again while online first.",
+    )
+
+    /** The earlier send [earlierTxid] to the same address, "" when its id isn't known, may still go through beside this one. */
+    class MayPayTwice(val earlierTxid: String) : SendRefusal(
+        "An earlier send to the same address may still go through, and this one would pay it again.",
     )
     class LastWent : SendRefusal(
         "An earlier send went out after all: it is in the recent transactions now. Look there before you pay the same person again.",

@@ -487,6 +487,33 @@ class BuiltSendCheckTest {
     }
 
     @Test
+    fun `this phone's node gets nothing that pays beside an earlier send before the person says so`() {
+        val built = build()
+        val hex = signedHex(built.psbtBase64)
+        // An earlier send to the same payee, from other coins.
+        val other = built.copy(inputs = built.inputs.map { it.copy(outpoint = "ab".repeat(32) + ":0") })
+        pending.tried.assume(PendingSend().set(other, spendable).getOrThrow(), "cd".repeat(32))
+
+        for (isPasted in listOf(true, false)) {
+            if (isPasted) viewModel.onAction(TransactionAction.OnRawTxChanged(hex)) else scan(hex)
+            val send = if (isPasted) TransactionAction.OnClickBroadcast else TransactionAction.OnConfirmBroadcast
+            viewModel.onAction(send)
+            dispatcher.scheduler.advanceUntilIdle()
+            assertEquals("cd".repeat(32), viewModel.uiState.value.payAgain?.earlierTxid)
+            viewModel.onAction(TransactionAction.OnPayAgain(yes = false))
+            dispatcher.scheduler.advanceUntilIdle()
+            assertTrue(rpc.sentRawTransactions.isEmpty())
+
+            viewModel.onAction(send)
+            viewModel.onAction(TransactionAction.OnPayAgain(yes = true))
+            dispatcher.scheduler.advanceUntilIdle()
+            assertEquals(listOf(hex), rpc.sentRawTransactions.toList())
+            rpc.sentRawTransactions.clear()
+            pending.tried.all.value.filter { it.txids != listOf("cd".repeat(32)) }.forEach { pending.tried.remove(it.id) }
+        }
+    }
+
+    @Test
     fun `text pasted while a broadcast runs is not cleared when it ends`() {
         val hex = signedHex(build().psbtBase64)
         nodeAnswersWith(org.bitcoindevkit.Transaction(hex.hexToByteArray()).use { it.computeTxid().toString() })

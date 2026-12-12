@@ -294,6 +294,8 @@ fun ScreenTransactionContent(
             }
         }
 
+        uiState.payAgain?.let { ask -> PayAgainDialog(ask) { yes -> onAction(TransactionAction.OnPayAgain(yes)) } }
+
         uiState.decodedTx?.let { decoded ->
             TransactionConfirmSheet(
                 decoded = decoded,

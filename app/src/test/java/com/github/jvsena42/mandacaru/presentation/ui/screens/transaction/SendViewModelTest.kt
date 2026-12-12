@@ -161,10 +161,11 @@ class SendViewModelTest {
         val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
         val settings = com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(MapPreferences(), radioScope)
         settings.setExitId(EXIT_ID)
+        val log = com.github.jvsena42.mandacaru.domain.offgrid.RadioLog()
         val asker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker(
             link,
             settings,
-            com.github.jvsena42.mandacaru.domain.offgrid.RadioLog(),
+            log,
         )
         val vm = SendViewModel(
             status, preferences, { node }, { senderOnly }, store, pending,
@@ -189,6 +190,7 @@ class SendViewModelTest {
         runCurrent()
         assertEquals(null, vm.uiState.value.askingConfirmTxid)
         assertEquals("The exit's server says it is in block 12.", vm.uiState.value.confirmTexts[txid])
+        assertTrue("the log names no block", log.lines.value.last().endsWith("it is in a block"))
         settings.setExitId(EXIT_ID + 1)
         runCurrent()
         assertTrue(vm.uiState.value.confirmTexts.isEmpty())

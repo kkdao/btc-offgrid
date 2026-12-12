@@ -24,5 +24,7 @@ sealed interface TransactionAction {
 
     /** Stop a radio send before the exit answers. */
     data object OnStopRadioSend : TransactionAction
+    /** The answer to [TransactionUiState.payAgain]: [yes] sends it all the same. */
+    data class OnPayAgain(val yes: Boolean) : TransactionAction
     data object OnDismissConfirmation : TransactionAction
 }

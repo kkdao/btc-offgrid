@@ -250,6 +250,7 @@ internal fun SendCard(
             }
         }
     }
+    uiState.payAgain?.let { ask -> PayAgainDialog(ask) { yes -> onAction(SendAction.OnPayAgain(yes)) } }
     if (isStartOverAsked) {
         StartOverDialog(
             isSpeedUp = uiState.built?.replacesTxid != null,

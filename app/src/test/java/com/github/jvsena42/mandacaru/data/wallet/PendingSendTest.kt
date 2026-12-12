@@ -54,6 +54,17 @@ class PendingSendTest {
     }
 
     @Test
+    fun `an old draft whose signatures change its id is kept with no id`() {
+        val nested = WalletFixtures.spendable("sh(" + WalletFixtures.WPKH + ")")
+        PendingSend(file).set(built, nested).getOrThrow()
+        file.writeText(file.readText().replace(",\"keepsTried\":true", ""))
+
+        val tried = PendingSend(file).tried.all.value.single()
+        assertEquals(emptyList<String>(), tried.txids)
+        assertEquals(built.inputs.map { it.outpoint }, tried.coins)
+    }
+
+    @Test
     fun `an old draft counts as maybe sent even when that can't be saved`() {
         PendingSend(file).set(built, WalletFixtures.spendable()).getOrThrow()
         file.writeText(file.readText().replace(",\"keepsTried\":true", ""))

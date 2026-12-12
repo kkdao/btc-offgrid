@@ -15,6 +15,7 @@ class SentRecorder(
 ) {
     /** After [decoded] was sent: its coins are marked spent in the wallet that has them, if one here does. */
     suspend fun record(decoded: DecodedTransaction, draft: PendingSend.Draft?): String? {
+        pending.tellPaid(decoded.outputs.map { it.scriptHex })
         if (draft != null) return recordIfBuilt(decoded.rawHex.trim(), draft)
         // Not found out: it stays as maybe sent, so a later build still can't pay beside it.
         if (runSuspendCatching { onScannedSent(decoded.rawHex.trim()) }.getOrDefault(false)) pending.tried.removeSent(decoded.txid)

@@ -175,11 +175,13 @@ class WholePaymentTest {
         sendByRadio()
     }
 
+    private fun inputsOf(hex: String): Set<String> = Transaction(hex.hexToByteArray()).use { tx ->
+        tx.input().map { "${it.previousOutput.txid}:${it.previousOutput.vout}" }.toSet()
+    }
+
     private fun assertOnlyOneCanGoThrough(sent: Int) {
         assertEquals(sent, network.distinct().size)
-        val coins = network.distinct().map { hex ->
-            Transaction(hex.hexToByteArray()).use { tx -> tx.input().map { "${it.previousOutput.txid}:${it.previousOutput.vout}" }.toSet() }
-        }
+        val coins = network.distinct().map(::inputsOf)
         coins.forEachIndexed { i, a -> coins.drop(i + 1).forEach { b -> assertTrue("$a and $b share no coin", a.any { it in b }) } }
     }
 
@@ -191,6 +193,11 @@ class WholePaymentTest {
         assertNull(phone.pending.current())
         assertTrue(phone.pending.tried.all.value.isEmpty())
         assertEquals(1, network.size)
+        assertEquals("the form no longer offers to pay it again", "", phone.send.uiState.value.address)
+        assertEquals("", phone.send.uiState.value.amount)
+        pay()
+        assertNull(phone.send.uiState.value.payAgain)
+        assertEquals(2, network.distinct().size)
     }
 
     @Test
@@ -250,11 +257,58 @@ class WholePaymentTest {
     @Test
     fun `the network is changed between the scan and the send`() = runTest(dispatcher) {
         start()
-        scan(WalletFixtures.signed(build()!!))
+        val signed = WalletFixtures.signed(build()!!)
+        // With no draft left, only the addresses shown say which network it was checked for.
+        startOver()
+        scan(signed)
         preferences.strings[PreferenceKeys.CURRENT_NETWORK] = "BITCOIN"
         sendByRadio()
         assertTrue(network.isEmpty())
         assertTrue(radio.sent.isEmpty())
+    }
+
+    @Test
+    fun `a signed copy kept from before is asked about once another payment may have gone`() = runTest(dispatcher) {
+        start()
+        answer = { null }
+        val kept = WalletFixtures.signed(build()!!)
+        startOver()
+        // Never sent, so nothing ties the next build to its coin: the wallet picks at random, here the other.
+        var next = build()!!
+        while (inputsOf(WalletFixtures.signed(next)) == inputsOf(kept)) {
+            startOver()
+            next = build()!!
+        }
+        scan(WalletFixtures.signed(next))
+        sendByRadio()
+        startOver()
+        assertEquals(1, network.distinct().size)
+
+        scan(kept)
+        sendByRadio()
+        assertEquals("nothing leaves before the person says so", 1, network.distinct().size)
+        assertEquals(SendWay.RADIO, phone.confirm.uiState.value.payAgain?.way)
+        phone.confirm.onAction(TransactionAction.OnPayAgain(yes = false))
+        advanceUntilIdle()
+        assertOnlyOneCanGoThrough(sent = 1)
+
+        sendByRadio()
+        phone.confirm.onAction(TransactionAction.OnPayAgain(yes = true))
+        advanceUntilIdle()
+        assertEquals("they said to", 2, network.distinct().size)
+    }
+
+    @Test
+    fun `a scanned send that went takes its payee off the form`() = runTest(dispatcher) {
+        start()
+        val signed = WalletFixtures.signed(build()!!)
+        startOver()
+        assertEquals(PAYEE, phone.send.uiState.value.address)
+        scan(signed)
+        sendByRadio()
+        assertTrue(phone.confirm.uiState.value.isRadioResultGood)
+        assertEquals("", phone.send.uiState.value.address)
+        assertEquals("", phone.send.uiState.value.amount)
     }
 
     @Test

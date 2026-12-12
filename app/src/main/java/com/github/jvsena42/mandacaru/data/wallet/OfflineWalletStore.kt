@@ -209,9 +209,11 @@ class OfflineWalletStore(
      */
     suspend fun build(spendable: SpendableDescriptor, request: SendRequest): Result<BuiltSend> =
         withWallet(spendable) { wallet, persister ->
-            checkNotPaidAlready(wallet, tried, request.address)
-            OfflineSend.build(wallet, spendable.network, request, coinsToShare(wallet, tried))
-                .also { wallet.persist(persister) }
+            checkNoneWent(wallet, tried)
+            OfflineSend.build(wallet, spendable.network, request, coinsToShare(wallet, tried)).also {
+                if (!request.payAgain) checkNotPaidBeside(it, tried, request.address, spendable.network)
+                wallet.persist(persister)
+            }
         }
 
     /** Whether the next build takes the place of a send that may have gone out ([TriedSends]). */
@@ -222,6 +224,10 @@ class OfflineWalletStore(
     /** The sends that may have gone out and, as [spendable]'s wallet now shows, did. */
     suspend fun wentOut(spendable: SpendableDescriptor): List<TriedSends.Tried> =
         withWallet(spendable) { wallet, _ -> sendsThatWent(wallet, tried) }.getOrDefault(emptyList())
+
+    /** The sends that, as [spendable]'s wallet now shows, can't go through any more. */
+    suspend fun overtaken(spendable: SpendableDescriptor): List<TriedSends.Tried> =
+        withWallet(spendable) { wallet, _ -> sendsOvertaken(wallet, tried) }.getOrDefault(emptyList())
 
     /** Builds the waiting send [txid] again at [feeRateTenths] tenths of a sat/vB ([OfflineSend.bump]); needs no node. */
     suspend fun bump(spendable: SpendableDescriptor, txid: String, feeRateTenths: Long): Result<BuiltSend> =

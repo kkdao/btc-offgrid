@@ -461,7 +461,7 @@ class OfflineWalletStoreTest {
         store.applySent(spendable, WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
 
         assertFalse(store.replacesTried(spendable))
-        val next = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        val next = store.build(spendable, SendRequest(PAYEE, 10_000, 20, payAgain = true)).getOrThrow()
         assertTrue(coins(next).intersect(coins(first)).isEmpty())
     }
 
