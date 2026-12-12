@@ -95,10 +95,18 @@ class MempoolCheck(
     /** A server address the user gave, and the network its block 0 showed when it was saved. */
     data class OwnServer(val base: String, val network: OffgridNetwork)
 
+    /**
+     * The saved own server, null for none. Throws when one is saved but can't be read whole, so
+     * nothing is called then: mempool.space never gets what was meant for the user's own server.
+     */
     private suspend fun readOwn(): OwnServer? {
-        val base = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
-        val network = OffgridNetwork.fromName(preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, ""))
-        return if (base.isEmpty() || network == null) null else OwnServer(base, network)
+        val saved = preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER, "")
+        if (saved.isEmpty()) return null
+        // "NETWORK address", in one write. Version 0.1.0-beta kept the network in a key of its own.
+        val isOld = ' ' !in saved
+        val name = if (isOld) preferences.getString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, "") else saved.substringBefore(' ')
+        val network = checkNotNull(OffgridNetwork.fromName(name)) { "the saved server has no network" }
+        return OwnServer(saved.substringAfter(' '), network)
     }
 
     private val _own = MutableStateFlow<OwnServer?>(null)
@@ -120,6 +128,9 @@ class MempoolCheck(
 
         /** Nothing readable came back from its block 0: wrong address, server down, or Tor off. */
         data object NoAnswer : SaveResult
+
+        /** Whether Tor is on couldn't be read, so the server was not asked. */
+        data object TorUnknown : SaveResult
     }
 
     /**
@@ -132,7 +143,9 @@ class MempoolCheck(
             return SaveResult.Saved(null)
         }
         val base = ownServerBase(text) ?: return SaveResult.BadAddress
-        val proxy = runSuspendCatching { preferences.torRoute() }.getOrNull()?.proxy?.let(::socksProxy)
+        // Not known is not off: a direct call would show the server this phone's address.
+        val route = runSuspendCatching { preferences.torRoute() }.getOrElse { return SaveResult.TorUnknown }
+        val proxy = route?.proxy?.let(::socksProxy)
         // An onion address only through Tor: nothing goes out directly for it.
         if (base.contains(".onion") && proxy == null) return SaveResult.NoAnswer
         val body = call(Request.Builder().url("$base/block-height/0").build(), proxy)
@@ -147,8 +160,7 @@ class MempoolCheck(
             switchChanges.incrementAndGet()
             lastRates = null
         }
-        preferences.setString(PreferenceKeys.OFFGRID_OWN_SERVER, server?.base.orEmpty())
-        preferences.setString(PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK, server?.network?.name.orEmpty())
+        preferences.setString(PreferenceKeys.OFFGRID_OWN_SERVER, server?.let { "${it.network.name} ${it.base}" }.orEmpty())
         _own.value = server
     }
 
@@ -271,11 +283,14 @@ class MempoolCheck(
 
         /** A public name: has a dot, is not a bare IP address, and no home name only the Wi-Fi answers. */
         private fun isNamedHost(host: String): Boolean {
-            val isHomeName = host.endsWith(".local") || host.endsWith(".lan")
+            val isHomeName = HOME_ENDINGS.any { host.endsWith(it) }
             val isAddress = ':' in host || host.all { it.isDigit() || it == '.' }
-            return '.' in host && !isHomeName && !isAddress
+            // An end dot names the same host past the checks above, and a broken onion address is
+            // never looked up as if it were a public name.
+            return '.' in host && !host.endsWith(".") && !host.endsWith(".onion") && !isHomeName && !isAddress
         }
 
+        private val HOME_ENDINGS = listOf(".local", ".lan", ".home.arpa", ".internal")
         private const val ONION_V3_CHARS = 56
         private const val MAX_HEIGHT_CHARS = 9
 

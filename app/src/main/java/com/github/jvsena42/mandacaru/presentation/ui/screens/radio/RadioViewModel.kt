@@ -408,5 +408,7 @@ internal fun ownServerText(result: MempoolCheck.SaveResult?): String = when (res
         "This app calls only https addresses, or http to a .onion address. Home names like umbrel.local are refused."
     MempoolCheck.SaveResult.NoAnswer ->
         "Your server didn't answer. Check the address ends in /api, and for a .onion address turn Tor on in Settings. Nothing was changed."
+    MempoolCheck.SaveResult.TorUnknown ->
+        "Couldn't read whether Tor is on, so your server wasn't asked. Nothing was changed. Try again."
     null -> "Couldn't save the address. Nothing was changed."
 }

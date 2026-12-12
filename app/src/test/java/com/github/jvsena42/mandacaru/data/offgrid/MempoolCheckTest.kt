@@ -19,6 +19,7 @@ import java.net.Proxy
 class MempoolCheckTest {
 
     private val preferences = MapPreferences()
+    private val genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
     private val calls = mutableListOf<Pair<Request, Proxy?>>()
     private var body: String? = """[{"txid":"aa","allowed":true,"vsize":110}]"""
     private val check = MempoolCheck(preferences, { 1_000L }) { request, proxy ->
@@ -103,6 +104,11 @@ class MempoolCheckTest {
             "https://192.168.1.5/api",
             "https://[::1]/api",
             "http://short.onion/api",
+            "https://short.onion/api",
+            "https://umbrel.local./api",
+            "https://mempool.example.org./api",
+            "https://server.home.arpa/api",
+            "https://server.internal/api",
             "https://user:pw@mempool.example.org/api",
             "https://mempool.example.org/api?x=1",
             "ftp://mempool.example.org",
@@ -132,6 +138,41 @@ class MempoolCheckTest {
         assertEquals(MempoolCheck.SaveResult.Saved(null), check.setOwnServer(""))
         check.test(OffgridNetwork.BITCOIN, "00")
         assertEquals("https://mempool.space/api/txs/test?maxfeerate=0.10", calls.single().first.url.toString())
+    }
+
+    @Test
+    fun `an own server saved only half stops every call instead of asking mempool dot space`() = runTest {
+        // As an older version left it when it stopped between its two writes.
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "https://mempool.example.org/api"
+        assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "NOWHERE https://mempool.example.org/api"
+        assertNull(check.test(OffgridNetwork.BITCOIN, "00"))
+        assertTrue(calls.isEmpty())
+
+        // Whole, as that version saved it, it is still used.
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER] = "https://mempool.example.org/api"
+        preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK] = "BITCOIN"
+        check.test(OffgridNetwork.BITCOIN, "00")
+        assertEquals("mempool.example.org", calls.single().first.url.host)
+    }
+
+    @Test
+    fun `an own server and its network are kept in one write`() = runTest {
+        body = genesis
+        check.setOwnServer("https://mempool.example.org/api")
+
+        assertEquals("BITCOIN https://mempool.example.org/api", preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER])
+        assertNull(preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER_NETWORK])
+    }
+
+    @Test
+    fun `a Tor setting that can't be read means the server isn't asked when saving`() = runTest {
+        body = genesis
+        preferences.failReads = true
+
+        assertEquals(MempoolCheck.SaveResult.TorUnknown, check.setOwnServer("https://mempool.example.org/api"))
+        assertTrue(calls.isEmpty())
+        assertNull(preferences.strings[PreferenceKeys.OFFGRID_OWN_SERVER])
     }
 
     @Test

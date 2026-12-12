@@ -31,6 +31,8 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     OFFGRID_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RADIO_ADDRESS")),
     OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
     OFFGRID_OWN_SERVER(stringPreferencesKey("OFFGRID_OWN_SERVER")),
+
+    /** Only read, for a server saved by 0.1.0-beta: the network is kept with the address now. */
     OFFGRID_OWN_SERVER_NETWORK(stringPreferencesKey("OFFGRID_OWN_SERVER_NETWORK")),
 
     /**
