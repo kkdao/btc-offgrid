@@ -34,7 +34,7 @@ class TriedSendsTest {
     @Test
     fun `a saved list that can't be read is never taken for an empty one, nor written over`() {
         val whole = TriedSends(file).let { it.add(draft(), "aa").getOrThrow(); file.readText() }
-        listOf("", "null", "[null]", whole.dropLast(5), "[{}]", """[{"id":"a","txids":["aa"],"coins":[]}]""").forEach { text ->
+        listOf("", "null", "[null]", whole.dropLast(5), "[{}]", """[{"id":"a","txids":["aa"],"coins":[],"pays":[]}]""", """[{"id":"a","txids":["aa"],"coins":["b:0"]}]""").forEach { text ->
             folder.root.listFiles()!!.forEach { it.delete() }
             file.writeText(text)
             val tried = TriedSends(file, nowSeconds = { 1_000L })
@@ -80,7 +80,37 @@ class TriedSendsTest {
         assertEquals(1, built.inputs.size)
     }
 
+    @Test
+    fun `an earlier send can still win over the one that took its coins, so its payee isn't paid again yet`() = runTest {
+        val tried = TriedSends()
+        val store = OfflineWalletStore(folder.newFolder(), tried = tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        tried.add(PendingSend().set(first, spendable).getOrThrow(), "aa".repeat(32)).getOrThrow()
+        val other = store.build(spendable, SendRequest(OTHER, 10_000, 20)).getOrThrow()
+        store.applySent(spendable, WalletFixtures.signed(other.psbtBase64), 2).getOrThrow()
+
+        val again = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).exceptionOrNull()
+        assertTrue("$again", again is SendRefusal.LastMayStillGo)
+        // Anyone else can be paid.
+        store.build(spendable, SendRequest(OTHER, 10_000, 20)).getOrThrow()
+    }
+
+    @Test
+    fun `once a send to the same payee took its coins, paying them once more is allowed`() = runTest {
+        val tried = TriedSends()
+        val store = OfflineWalletStore(folder.newFolder(), tried = tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        tried.add(PendingSend().set(first, spendable).getOrThrow(), "aa".repeat(32)).getOrThrow()
+        val again = store.build(spendable, SendRequest(PAYEE, 10_000, 30)).getOrThrow()
+        store.applySent(spendable, WalletFixtures.signed(again.psbtBase64), 2).getOrThrow()
+
+        store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+    }
+
     private companion object {
+        const val OTHER = "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c"
         const val PAYEE = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
     }
 }

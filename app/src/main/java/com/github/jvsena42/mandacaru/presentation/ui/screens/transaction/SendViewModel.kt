@@ -21,6 +21,7 @@ import com.github.jvsena42.mandacaru.data.wallet.PendingSend
 import com.github.jvsena42.mandacaru.data.wallet.ReadProgress
 import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.SendRefusal
+import com.github.jvsena42.mandacaru.data.wallet.scriptHexOf
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
 import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
@@ -149,6 +150,10 @@ class SendViewModel(
         viewModelScope.launch {
             combine(pending.draft, pending.tried.all) { draft, tried -> tried.any { it.id == draft?.id } }
                 .collect { maybe -> _uiState.update { it.copy(isMaybeSent = maybe) } }
+        }
+        viewModelScope.launch {
+            // A scanned send was kept, forgotten or recorded: the coins and what the next build does may differ.
+            pending.tried.all.drop(1).collect { if (pending.current() == null) showSaved() }
         }
         viewModelScope.launch {
             // Cleared once the transaction is sent: the card starts over and shows the coins left.
@@ -484,12 +489,14 @@ class SendViewModel(
         val again = described.getOrNull()
         // Worked out before it is cleared: clearing loads the card again, which ends this.
         val why = goneText(draft)
+        val isTold = why == DRAFT_WENT
         when {
             described.isFailure -> pending.hold(draft, PendingSend.Hold.UNCHECKED)
             again != null && again == draft.built.copy(feeRateSatPerVb = again.feeRateSatPerVb) -> {
                 if (pending.hold(draft, null)) showFeeRate(draft, again)
             }
             pending.clearUnsent(draft) -> {
+                if (isTold) pending.tried.remove(draft.id)
                 _uiState.update {
                     val now = it.copy(built = null, isQrVisible = false, error = why)
                     // It may have paid them already: the form doesn't offer the same payment again.
@@ -517,6 +524,35 @@ class SendViewModel(
     }
 
     /**
+     * Says when a send that may have gone did go, as [picked]'s wallet now shows, and takes its
+     * payee and amount off the form: what was left there after Start over would pay it again.
+     * Told once; until then no build runs ([SendRefusal.LastWent]).
+     */
+    private suspend fun tellWent(picked: SpendableDescriptor) {
+        val went = store.wentOut(picked).filter { it.id != pending.current()?.id }
+        if (went.isEmpty() || spendable != picked) return
+        _uiState.update {
+            val isPayee = scriptHexOf(it.address, picked.network) in went.flatMap { send -> send.pays }
+            val now = it.copy(error = SendRefusal.LastWent().message.orEmpty())
+            if (isPayee) now.copy(address = "", amount = "", isSendAll = false) else now
+        }
+        went.forEach { pending.tried.remove(it.id) }
+    }
+
+    // What the wallet in use holds now, read from its file.
+    private suspend fun showSaved() {
+        val picked = spendable ?: return
+        val replaces = store.replacesTried(picked)
+        val summary = store.summary(picked).getOrNull() ?: return
+        val history = store.history(picked).getOrNull() ?: return
+        if (spendable != picked) return
+        _uiState.update {
+            val ready = it.wallet as? SendWallet.Ready ?: return@update it
+            it.copy(isReplacingTried = replaces, history = history, wallet = ready.copy(summary = summary))
+        }
+    }
+
+    /**
      * Shows the coins [picked] saved, then reads them again: on signet with [readFromPeers] from
      * ordinary nodes, as this phone's node can't count on signet's few proof servers to sync;
      * on other networks from
@@ -535,6 +571,7 @@ class SendViewModel(
         // With nothing read yet, the card already says to read the coins: no "saved before".
         val offNote = notReadingNote(senderOnly, picked.network, node).takeUnless { saved == null && it == NOTE_TAP_TO_READ }.orEmpty()
         val savedHistory = store.history(picked).getOrNull().orEmpty()
+        tellWent(picked)
         val replaces = store.replacesTried(picked)
         _uiState.update {
             it.copy(
@@ -549,7 +586,10 @@ class SendViewModel(
         if (!reading) return
         val synced = readNow(picked, peers, node)
         val now = nowSeconds()
-        if (synced.isSuccess) wallets.markRead(picked.fileKey, now)
+        if (synced.isSuccess) {
+            wallets.markRead(picked.fileKey, now)
+            tellWent(picked)
+        }
         val fresh = synced.getOrNull()
         val freshHistory = if (fresh != null) store.history(picked).getOrNull().orEmpty() else savedHistory
         val stillReplaces = store.replacesTried(picked)
@@ -652,6 +692,7 @@ class SendViewModel(
                     }
             }
             .onFailure { e ->
+                if (e is SendRefusal.LastWent) tellWent(picked)
                 val text = if (e is SendRefusal) e.message.orEmpty() else "Couldn't build the transaction: ${e.message}"
                 // A speed up's refusal shows by its own button, not under the send form.
                 _uiState.update { if (isBump) it.copy(isBuilding = false, bumpError = text) else it.copy(isBuilding = false, error = text) }
@@ -677,19 +718,7 @@ class SendViewModel(
         return !isSame && (text.isEmpty() || isAddress(old) || (!text.startsWith(old) && !old.startsWith(text)))
     }
 
-    // The output script [text] pays, on the first network it reads as an address on; null if none.
-    private fun scriptOf(text: String): ByteArray? = Network.entries.firstNotNullOfOrNull { n ->
-        runCatching { Address(text.trim(), n).use { it.scriptPubkey().toBytes() } }.getOrNull()
-    }
-
-    private fun isAddress(text: String): Boolean =
-        text.isNotBlank() && Network.entries.any { n -> runCatching { Address(text.trim(), n).close() }.isSuccess }
-
-    // Digits only, as typed: "1.5" or "-1000" is not read as 15 or 1000.
-    private fun wholeNumber(text: String): Long? = text.trim().takeIf { WHOLE.matches(it) }?.toLongOrNull()
-
     private companion object {
-        val WHOLE = Regex("[0-9]{1,15}")
         const val FEE_RATE_FORMAT = "Type the fee rate in sat/vB with at most one decimal, like 1, 2.5 or 0.1."
         const val BITCOIN = "BITCOIN"
         const val NOTE_NODE_OTHER_NETWORK =
@@ -893,3 +922,16 @@ internal fun feeRateTenths(text: String): Long? {
 }
 
 private val FEE_RATE = Regex("([0-9]{1,6})(?:[.,]([0-9]))?")
+
+private val WHOLE = Regex("[0-9]{1,15}")
+
+// Digits only, as typed: "1.5" or "-1000" is not read as 15 or 1000.
+private fun wholeNumber(text: String): Long? = text.trim().takeIf { WHOLE.matches(it) }?.toLongOrNull()
+
+// The output script [text] pays, on the first network it reads as an address on; null if none.
+private fun scriptOf(text: String): ByteArray? = Network.entries.firstNotNullOfOrNull { n ->
+    runCatching { Address(text.trim(), n).use { it.scriptPubkey().toBytes() } }.getOrNull()
+}
+
+private fun isAddress(text: String): Boolean =
+    text.isNotBlank() && Network.entries.any { n -> runCatching { Address(text.trim(), n).close() }.isSuccess }

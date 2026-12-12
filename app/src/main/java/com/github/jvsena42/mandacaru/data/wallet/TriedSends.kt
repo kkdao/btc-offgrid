@@ -21,8 +21,11 @@ class TriedSends(
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / MILLIS },
 ) {
 
-    /** The draft [id], the [txids] it went out as (a signer may sign it again) and the [coins] it spends. */
-    data class Tried(val id: String, val txids: List<String>, val coins: List<String>)
+    /**
+     * The draft [id], the [txids] it went out as (a signer may sign it again), the [coins] it
+     * spends and the scripts it [pays], as hex, its known change left out.
+     */
+    data class Tried(val id: String, val txids: List<String>, val coins: List<String>, val pays: List<String>)
 
     private val lock = Any()
     // Set when the file here can't be read and can't be moved away: it is never written over.
@@ -41,14 +44,14 @@ class TriedSends(
      * Keeps [draft], about to leave as [txid]. True when it wasn't here yet. Fails when it can't
      * be saved: the send must not go then, as nothing would remember it after a restart.
      */
-    fun add(draft: PendingSend.Draft, txid: String): Result<Boolean> = add(draft.id, txid, draft.built.inputs.map { it.outpoint })
+    fun add(draft: PendingSend.Draft, txid: String): Result<Boolean> = add(triedOf(draft, txid))
 
-    private fun add(id: String, txid: String, coins: List<String>): Result<Boolean> = synchronized(lock) {
-        val old = _all.value.firstOrNull { it.id == id }
-        if (old != null && txid in old.txids) return Result.success(false)
-        val now = Tried(id, old?.txids.orEmpty() + txid, coins)
+    private fun add(one: Tried): Result<Boolean> = synchronized(lock) {
+        val old = _all.value.firstOrNull { it.id == one.id }
+        if (old != null && old.txids.containsAll(one.txids)) return Result.success(false)
+        val now = one.copy(txids = old?.txids.orEmpty() + one.txids)
         runCatching {
-            keep(_all.value.filterNot { it.id == id } + now)
+            keep(_all.value.filterNot { it.id == now.id } + now)
             old == null
         }
     }
@@ -56,7 +59,7 @@ class TriedSends(
     /** Keeps [draft] as one that may have left as [txid] already; in memory at least when it can't be saved. */
     fun assume(draft: PendingSend.Draft, txid: String): Unit = synchronized(lock) {
         if (add(draft, txid).isFailure) {
-            _all.value += Tried(draft.id, listOf(txid), draft.built.inputs.map { it.outpoint })
+            _all.value += triedOf(draft, txid)
         }
     }
 
@@ -75,9 +78,12 @@ class TriedSends(
      * signed, so it is kept too, under its txid. It binds only a wallet that has all its coins.
      */
     fun start(draft: PendingSend.Draft?, sent: DecodedTransaction): Attempt? {
-        val id = draft?.id ?: sent.txid
-        val added = if (draft != null) add(draft, sent.txid) else add(id, sent.txid, sent.coins)
-        return added.getOrNull()?.let { Attempt(id, it) }
+        val one = if (draft != null) {
+            triedOf(draft, sent.txid)
+        } else {
+            Tried(sent.txid, listOf(sent.txid), sent.coins, sent.outputs.map { it.scriptHex })
+        }
+        return add(one).getOrNull()?.let { Attempt(one.id, it) }
     }
 
     /** Forgets [id]: it never left, or the wallet has recorded it as sent. */
@@ -93,6 +99,13 @@ class TriedSends(
         Unit
     }
 
+    private fun triedOf(draft: PendingSend.Draft, txid: String) = Tried(
+        id = draft.id,
+        txids = listOf(txid),
+        coins = draft.built.inputs.map { it.outpoint },
+        pays = draft.built.outputs.filter { it.kind == OutputKind.RECIPIENT }.mapNotNull { scriptHexOf(it.address, draft.wallet.network) },
+    )
+
     private fun keep(now: List<Tried>) {
         if (isStuck) throw IOException("the saved list can't be read")
         file?.let { saveWhole(it, gson.toJson(now)) }
@@ -102,8 +115,9 @@ class TriedSends(
     // Null when it can't be read whole: an empty, cut short or otherwise wrong file isn't "none".
     @Suppress("SENSELESS_COMPARISON") // Gson leaves a field that isn't in the file null.
     private fun read(f: File): List<Tried>? = runCatching {
-        gson.fromJson(f.readText(), Array<Tried>::class.java).toList()
-            .onEach { check(it.id != null && it.txids.all { t -> t != null } && it.coins.isNotEmpty() && it.coins.all { c -> c != null }) }
+        gson.fromJson(f.readText(), Array<Tried>::class.java).toList().onEach {
+            check(it.id != null && it.coins.isNotEmpty() && (it.txids + it.coins + it.pays).all { text -> text != null })
+        }
     }.getOrNull()
 
     // The unreadable list keeps its own name from now on, with the time it was found.

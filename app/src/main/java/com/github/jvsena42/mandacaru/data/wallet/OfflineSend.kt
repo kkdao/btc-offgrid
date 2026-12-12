@@ -81,6 +81,9 @@ sealed class SendRefusal(message: String) : Exception(message) {
         "Your last send may still go through, and its coins can't be spent now, so a new one could pay twice." +
             " Read the coins again while online first.",
     )
+    class LastWent : SendRefusal(
+        "An earlier send went out after all: it is in the recent transactions now. Look there before you pay the same person again.",
+    )
     class OtherWalletNetwork : SendRefusal("This wallet is for another network than the one asked for.")
     class NothingToBump : SendRefusal(
         "The wallet has nothing left to pay the higher fee: the send has no change, and no other coin can be spent now.",

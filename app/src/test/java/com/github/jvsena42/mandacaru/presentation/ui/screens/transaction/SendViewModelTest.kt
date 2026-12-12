@@ -535,6 +535,76 @@ class SendViewModelTest {
             assertTrue(viewModel().uiState.value.isReplacingTried)
         }
 
+    // A send with no clear answer, started over, then found by the next read of the coins.
+    private suspend fun TestScope.startedOverAndWent(vm: SendViewModel) {
+        buildOne(vm)
+        val hex = tryIt(pending.current()!!)
+        vm.onAction(SendAction.OnStartOver)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isReplacingTried)
+        assertTrue(vm.uiState.value.address.isNotEmpty())
+        store.applySent(WalletFixtures.spendable(), hex, 2).getOrThrow()
+        // Other coins enough to build the same payment again.
+        store.withWallet(WalletFixtures.spendable()) { wallet, persister ->
+            val script = wallet.peekAddress(KeychainKind.EXTERNAL, 1u).address.scriptPubkey().toBytes()
+            WalletFixtures.receive(wallet, WalletFixtures.payment(script, 70_000, prevByte = 0x44))
+            wallet.persist(persister)
+        }.getOrThrow()
+        peerAnswer = store.summary(WalletFixtures.spendable())
+    }
+
+    @Test
+    fun `a send started over that went after all is told, and its payee leaves the form`() = runTest(dispatcher) {
+        peersOn = true
+        fund(50_000)
+        peerAnswer = store.summary(WalletFixtures.spendable())
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        startedOverAndWent(vm)
+
+        vm.onAction(SendAction.OnRefresh)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("went out after all"))
+        assertEquals("", vm.uiState.value.address)
+        assertEquals("", vm.uiState.value.amount)
+        assertFalse(vm.uiState.value.isSendAll)
+        assertFalse(vm.uiState.value.isReplacingTried)
+        assertTrue(pending.tried.all.value.isEmpty())
+        // Told once: a payment typed afterwards is built.
+        buildOne(vm)
+        assertNotNull(pending.built.value)
+    }
+
+    @Test
+    fun `a send started over that went after all stops the next build until it is told`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        startedOverAndWent(vm)
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("went out after all"))
+        assertEquals("", vm.uiState.value.address)
+    }
+
+    @Test
+    fun `a payee typed since stays when an earlier send to someone else is told as gone`() = runTest(dispatcher) {
+        fund(50_000)
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        startedOverAndWent(vm)
+        vm.onAction(SendAction.OnAddressChanged(WalletFixtures.FIRST_ADDRESS_84))
+        vm.onAction(SendAction.OnAmountChanged("5000"))
+        vm.onAction(SendAction.OnBuild)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("went out after all"))
+        assertEquals(WalletFixtures.FIRST_ADDRESS_84, vm.uiState.value.address)
+        assertEquals("5000", vm.uiState.value.amount)
+    }
+
     @Test
     fun `a build the wallet reads as sent is never told to be built again`() = runTest(dispatcher) {
         peersOn = true
