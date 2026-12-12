@@ -86,7 +86,7 @@ broadcasts the transaction and answers with its id. That phone is the
 6. **Send.** Wallet tab, **Send with no internet**. Build it, sign it on your
    signing device, scan it back, and tap **send by radio**.
 
-Every step in detail, and a safe first test on signet, are in the
+More detail, and a safe first test on signet, are in the
 [full guide](docs/guide.md).
 
 > [!NOTE]
