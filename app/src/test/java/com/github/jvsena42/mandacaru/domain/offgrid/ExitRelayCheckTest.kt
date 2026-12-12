@@ -279,12 +279,53 @@ class ExitRelayCheckTest {
         assertTrue(stopped.text, stopped.text.startsWith("Not sent: "))
         assertEquals(1, rpc.sentRawTransactions.size)
 
+        // A warning from before the signatures are looked at says so, in one text message.
+        web.answer = refused("min relay fee not met")
+        val warned = relay.answerText(alice + 9, "signet " + tx(9).toHexString())!!
+        assertEquals("Sent to the network. txid $TXID. Its server warned: fee too low, and may not have checked the signatures.", warned.text)
+        assertTrue(warned.text.length <= ExitRunner.MAX_TEXT_CHARS)
+        rpc.sentRawTransactions.removeAt(1)
+
         // A node answer the exit can't read may still mean it went: never "Not sent".
         web.answer = null
         rpc.sendRawTransactionResult = nodeAnswers("ee".repeat(32))
         val unknown = relay.answerText(alice + 3, "signet " + tx(4).toHexString())!!
         assertEquals(2, rpc.sentRawTransactions.size)
         assertTrue(unknown.text, unknown.text.startsWith("Maybe sent: "))
+    }
+
+    @Test
+    fun `one sender's texts can't use up the exit's text answers`() = runTest {
+        repeat(3) { assertNotNull(relay.answerText(alice, "hello")) }
+        repeat(20) { assertNull(relay.answerText(alice, "hello")) }
+
+        assertNotNull(relay.answerText(alice + 1, "hello"))
+        now += ExitRelay.WINDOW_MS
+        assertNotNull(relay.answerText(alice, "hello"))
+    }
+
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `an exit never answers another exit's text`() = runTest {
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+        val said = mutableListOf<String>()
+        var from = 0x3000L
+        suspend fun say(text: String) = said.add(relay.answerText(from++, text)!!.text)
+        say("hello")
+        say("signet zz")
+        say("signet " + "ab".repeat(TextJoiner.MAX_HEX_CHARS))
+        say("signet 0")
+        say("signet " + tx(1).toHexString())
+        say("bitcoin " + tx(2).toHexString())
+        rpc.sendRawTransactionResult = nodeAnswers("ee".repeat(32))
+        say("signet " + tx(3).toHexString())
+        val again = from
+        relay.answerText(again, "signet " + tx(4).toHexString())
+        said.add(relay.answerText(again, "signet " + tx(5).toHexString())!!.text)
+        assertEquals("$said", 8, said.map { it.take(12) }.distinct().size)
+
+        now += ExitRelay.WINDOW_MS
+        said.forEachIndexed { i, text -> assertNull(text, relay.answerText(0x4000L + i, text.take(ExitRunner.MAX_TEXT_CHARS))) }
     }
 
     @OptIn(ExperimentalStdlibApi::class)

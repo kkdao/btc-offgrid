@@ -86,18 +86,20 @@ class ExitRelay(
      */
     @OptIn(ExperimentalStdlibApi::class)
     suspend fun answerText(sender: Long, text: String): TextAnswer? {
+        // Another exit's words: answering them would have two exits answer each other without end.
+        if (EXIT_WORDS.any { text.startsWith(it) }) return null
         val joined = textJoiner.accept(sender, text)
         if (joined !is TextJoiner.Outcome.Complete) {
             val reply = when (joined) {
-                is TextJoiner.Outcome.Started -> "Got the start of a ${joined.network.name.lowercase()} transaction. Send the rest of its hex."
+                is TextJoiner.Outcome.Started -> "$GOT_START ${joined.network.name.lowercase()} transaction. Send the rest of its hex."
                 is TextJoiner.Outcome.Refused -> joined.why
                 else -> return null
             }
-            return if (withinExtraAnswers()) TextAnswer(reply, false) else null
+            return if (withinRepeats(stateFor(sender))) TextAnswer(reply, false) else null
         }
         val state = stateFor(sender)
         if (!withinLimits(sender)) {
-            return busyAnswer(state, 0, 0)?.let { TextAnswer("Too many sends right now. Try again in a minute.", false) }
+            return busyAnswer(state, 0, 0)?.let { TextAnswer("$TOO_MANY Try again in a minute.", false) }
         }
         noteAttempt(sender, state, nowMs())
         val complete = TxReassembler.Outcome.Complete(TxChunker.sessionIdOf(joined.rawTx), joined.rawTx, 0, joined.network.code)
@@ -109,13 +111,14 @@ class ExitRelay(
     private fun textOf(outcome: Outcome): String = when (val message = outcome.message) {
         is OffgridMessage.Sent -> {
             val note = outcome.record?.note.orEmpty()
-            val warned = if (note.isEmpty()) "" else " Its server warned: $note."
-            "Sent to the network. txid ${message.txid.toHexString()}.$warned"
+            val unsure = if (CheckNote.fromPhrase(note).isBeforeSignatures) ", and may not have checked the signatures" else ""
+            val warned = if (note.isEmpty()) "" else " Its server warned: $note$unsure."
+            "$SENT txid ${message.txid.toHexString()}.$warned"
         }
         is OffgridMessage.Failed -> if (message.error == RelayError.OUTCOME_UNKNOWN) {
-            "Maybe sent: the exit couldn't tell whether its node took it. Check the txid later."
+            "$MAYBE_SENT the exit couldn't tell whether its node took it. Check the txid later."
         } else {
-            "Not sent: " + when (message.error) {
+            "$NOT_SENT " + when (message.error) {
             RelayError.WRONG_NETWORK -> "this exit's node runs ${message.detail}."
             RelayError.NODE_NOT_READY -> "this exit's node isn't ready yet."
             else -> message.detail.ifEmpty { "refused." }
@@ -303,11 +306,16 @@ class ExitRelay(
      * cannot be made to transmit without end.
      */
     private fun repeatedAnswer(state: SenderState, answer: OffgridMessage): ByteArray? {
+        return if (withinRepeats(state)) OffgridCodec.encode(answer) else null
+    }
+
+    /** Takes one of the sender's own few answers and one shared one, or neither when either is spent. */
+    private fun withinRepeats(state: SenderState): Boolean {
         val now = nowMs()
         pruneRepeats(state, now)
-        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return null
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return false
         state.repeatsMs.addLast(now)
-        return OffgridCodec.encode(answer)
+        return true
     }
 
     private fun pruneRepeats(state: SenderState, now: Long) {
@@ -473,6 +481,15 @@ class ExitRelay(
     companion object {
         /** A sender gets one transaction per window. */
         const val WINDOW_MS = 60 * 1000L
+
+        // How each text answer starts, so an exit knows another exit's answer when it gets one.
+        private const val GOT_START = "Got the start of a"
+        private const val TOO_MANY = "Too many sends right now."
+        private const val SENT = "Sent to the network."
+        private const val MAYBE_SENT = "Maybe sent:"
+        private const val NOT_SENT = "Not sent:"
+        private val EXIT_WORDS =
+            listOf(GOT_START, TOO_MANY, SENT, MAYBE_SENT, NOT_SENT, TextJoiner.START_WITH_NETWORK, TextJoiner.ONLY_HEX, TextJoiner.TOO_LONG)
 
         /** All senders together get this many per window. */
         const val MAX_ATTEMPTS_PER_WINDOW = 10
