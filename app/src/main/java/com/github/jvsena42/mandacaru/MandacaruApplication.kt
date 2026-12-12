@@ -254,7 +254,7 @@ val dataModule = module {
     single<TransactionDecoder> { BdkTransactionDecoder() }
     single { RadioLog() }
     single { ExitSends() }
-    single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR)) }
+    single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR), tried = get<PendingSend>().tried) }
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
     single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }

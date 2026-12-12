@@ -1308,6 +1308,141 @@ class BuiltSendCheckTest {
         assertTrue(pending.clear())
     }
 
+    // Scans the built transaction and sends it by radio, with [answer] to every radio message.
+    private fun radioTry(answer: com.github.jvsena42.mandacaru.domain.offgrid.SendResult) {
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ -> answer }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
+    private fun isTried() = pending.tried.all.value.any { it.id == pending.current()?.id }
+
+    @Test
+    fun `a radio send whose answer never comes is kept as maybe sent, and Start over doesn't forget it`() {
+        radioTry(com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered)
+        assertTrue(viewModel.uiState.value.radioResult, viewModel.uiState.value.radioResult.contains("may or may not"))
+        assertTrue(isTried())
+        val coins = pending.current()!!.built.inputs.map { it.outpoint }
+        assertTrue(pending.clear())
+        assertEquals(coins, pending.tried.all.value.single().coins)
+    }
+
+    @Test
+    fun `a radio send is kept as maybe sent before its first part leaves`() {
+        var keptAtFirstPart: Boolean? = null
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        settings.setExitId(EXIT)
+        radio.onSend = { _, _ ->
+            if (keptAtFirstPart == null) keptAtFirstPart = isTried()
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+        }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(true, keptAtFirstPart)
+    }
+
+    @Test
+    fun `a radio send that never left is not kept as maybe sent, unless an earlier try was`() {
+        val never = com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(
+            com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_UNKNOWN,
+        )
+        radioTry(never)
+        assertFalse(isTried())
+        radio.onSend = { _, _ -> com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(isTried())
+        radio.onSend = { _, _ -> never }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(isTried())
+    }
+
+    @Test
+    fun `a refusal from the exit still counts as maybe sent, as the exit has the signed transaction`() {
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        settings.setExitId(EXIT)
+        radio.onSend = { _, bytes ->
+            val part = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(bytes)
+                as? com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.TxPart
+            if (part != null && part.index == part.count - 1) {
+                radio.receive(
+                    EXIT,
+                    com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                        com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Failed(
+                            part.sessionId,
+                            com.github.jvsena42.mandacaru.domain.offgrid.RelayError.NODE_NOT_READY,
+                            "",
+                            part.attempt,
+                        ),
+                    ),
+                )
+            }
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+        }
+        viewModel.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.radioResult, viewModel.uiState.value.radioResult.contains("not ready"))
+        assertTrue(isTried())
+    }
+
+    @Test
+    fun `this phone's node with no clear answer leaves it maybe sent, its refusal doesn't, and a send that went clears it`() {
+        val built = build()
+        pending.set(built, spendable)
+        scan(sign(built.psbtBase64))
+        val txid = viewModel.uiState.value.decodedTx!!.txid
+        rpc.sendRawTransactionResult = Result.failure(com.github.jvsena42.mandacaru.data.NodeRejectedException("bad-txns"))
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(isTried())
+        rpc.sendRawTransactionResult = Result.failure(java.io.IOException("timeout"))
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(isTried())
+        nodeAnswersWith(txid)
+        viewModel.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(pending.tried.all.value.isEmpty())
+    }
+
+    @Test
+    fun `nothing is sent when this phone can't save that it is being sent`() {
+        val dir = java.nio.file.Files.createTempDirectory("tried").toFile()
+        val file = java.io.File(dir, "pending.json")
+        val kept = PendingSend(file)
+        // A folder in the saved copy's place: it can't be written.
+        java.io.File(file.path + ".tried").mkdirs()
+        java.io.File(file.path + ".tried/x").writeText("x")
+        val vm = TransactionViewModel(
+            rpc, DefaultQrTransactionScanner(), BdkTransactionDecoder(), radio, settings, RadioLog(), dispatcher, kept,
+            runningNode = { node },
+        )
+        val built = build()
+        kept.set(built, spendable)
+        settings.setExitId(EXIT)
+        vm.onAction(TransactionAction.OnClickScan)
+        vm.onAction(TransactionAction.OnScanPasteSubmitted(sign(built.psbtBase64)))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertNotNull(vm.uiState.value.decodedTx)
+        vm.onAction(TransactionAction.OnSendByRadio)
+        dispatcher.scheduler.advanceUntilIdle()
+        vm.onAction(TransactionAction.OnConfirmBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(radio.sent.isEmpty())
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        assertTrue(vm.uiState.value.sheetSendProblem, vm.uiState.value.sheetSendProblem.contains("nothing was sent"))
+        dir.deleteRecursively()
+    }
+
     @Test
     fun `a build held as not matching its wallet is not sent`() {
         val built = build()

@@ -45,6 +45,9 @@ class PendingSend(private val file: File? = null) {
         RECEIPT_UNREADABLE,
     }
 
+    /** The sends that left this phone, or may have, with no word that they went. */
+    val tried = TriedSends(file?.let { File(it.path + ".tried") })
+
     private val _draft = MutableStateFlow<Draft?>(null)
     val draft: StateFlow<Draft?> = _draft.asStateFlow()
 
@@ -166,8 +169,8 @@ class PendingSend(private val file: File? = null) {
     }
 
     /**
-     * Forgets what is pending (Start over). False, and nothing forgotten, while it is being sent,
-     * or when its saved copy can't be removed: it would come back after a restart, so it stays
+     * Forgets what is pending (Start over); one that may have left stays in [tried]. False, and
+     * nothing forgotten, while it is being sent, or when its saved copy can't be removed: it would come back after a restart, so it stays
      * until it can.
      */
     fun clear(): Boolean = synchronized(lock) {
@@ -178,7 +181,7 @@ class PendingSend(private val file: File? = null) {
     /** Forgets [draft], once sent and recorded, if it is still the pending one; false if not, or on a file error. */
     fun clear(draft: Draft): Boolean = synchronized(lock) {
         if (_draft.value?.id != draft.id) return false
-        forgetNow()
+        forgetNow().also { if (it) tried.remove(draft.id) }
     }
 
     private fun forgetNow(): Boolean {

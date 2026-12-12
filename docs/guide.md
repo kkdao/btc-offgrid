@@ -41,8 +41,9 @@ Every step and setting in detail. For a short overview, see the
    the address, type the amount in sats (or tick **Send every coin**) and a
    fee rate in sat/vB (one decimal, as low as 0.1; the card shows what it
    costs in sats). **Ask the exit for fee rates** fetches the exit's rate for
-   about half an hour, with a **use it** button. Then **Build the transaction**. It says **Not sent yet**
-   until the exit sends it. Check the addresses and amounts,
+   about half an hour, with a **use it** button. Then **Build the transaction**. It says **Not sent yet**,
+   or **This may have been sent** once it left this phone and no clear
+   answer came back. Check the addresses and amounts,
    tap **Show the QR for the signer**, and sign on your signing device. Tap
    **Scan the signed transaction**, scan the signer's QR, tap
    **send by radio**, and wait for **The exit says it sent it.** Under it, a
@@ -191,7 +192,10 @@ signer, the two phones and the two radios.
 - **Nothing is retried by itself.** If no exit answers, you can't tell
   whether it was sent: the exit may have sent it and lost its answer. A
   transaction built on this phone stays on it: scan the signed one from your
-  signer again and send it when an exit can be reached.
+  signer again and send it when an exit can be reached. Sending the same one
+  twice can't pay twice. If you tap **Start over** instead, the next
+  transaction spends a coin of that one, so only one of the two can go
+  through. Give it a higher fee rate, or the network may refuse it.
 - **Spent coins are tracked on this phone only.** Coins count as spent when
   this phone sends a transaction it built, once the wallet has recorded it.
   What that send pays back to this wallet, change included, counts only once

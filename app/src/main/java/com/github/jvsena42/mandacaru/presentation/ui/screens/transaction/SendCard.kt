@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Wallet
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -82,6 +83,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.github.jvsena42.mandacaru.domain.wallet.PsbtQr
 import com.github.jvsena42.mandacaru.presentation.ui.components.QrCameraPreview
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.utils.RequestCameraPermission
 import com.github.jvsena42.mandacaru.presentation.utils.encodeQr
 import kotlinx.coroutines.delay
@@ -98,6 +100,7 @@ internal fun SendCard(
     onAddDescriptor: () -> Unit = {},
 ) {
     var isPayeeScannerVisible by remember { mutableStateOf(false) }
+    var isStartOverAsked by rememberSaveable { mutableStateOf(false) }
     VibrateOnNew(uiState.built?.psbtBase64)
     // The address to pay read from a QR.
     var payeeScans by remember { mutableStateOf(0) }
@@ -153,6 +156,8 @@ internal fun SendCard(
                 }
             }
             HistoryList(uiState, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
+            // One that may have gone out is started over only once the person knows what that does.
+            val startOver = { if (uiState.isMaybeSent) isStartOverAsked = true else onAction(SendAction.OnStartOver) }
             // A built transaction keeps its buttons even when the wallet can't be read now.
             val built = uiState.built
             if (built == null) {
@@ -169,10 +174,10 @@ internal fun SendCard(
                 ) {
                     if (!uiState.isSentNotRecorded) {
                         Text(
-                            stringResource(R.string.send_not_sent_yet),
+                            stringResource(if (uiState.isMaybeSent) R.string.send_maybe_sent else R.string.send_not_sent_yet),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (uiState.isMaybeSent) TerminalColors.Amber else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("text_send_not_sent"),
                         )
                     }
@@ -205,7 +210,7 @@ internal fun SendCard(
                         ) { Text(stringResource(R.string.send_wallet_refresh)) }
                     }
                     TextButton(
-                        onClick = { onAction(SendAction.OnStartOver) },
+                        onClick = startOver,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("button_send_start_over"),
@@ -227,7 +232,7 @@ internal fun SendCard(
                     shape = RoundedCornerShape(12.dp),
                 ) { Text(stringResource(R.string.send_scan_signed)) }
                 TextButton(
-                    onClick = { onAction(SendAction.OnStartOver) },
+                    onClick = startOver,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("button_send_start_over"),
@@ -236,6 +241,15 @@ internal fun SendCard(
                 }
             }
         }
+    }
+    if (isStartOverAsked) {
+        StartOverDialog(
+            onConfirm = {
+                isStartOverAsked = false
+                onAction(SendAction.OnStartOver)
+            },
+            onDismiss = { isStartOverAsked = false },
+        )
     }
     if (isPayeeScannerVisible) {
         PayeeScanSheet(
@@ -254,6 +268,25 @@ internal fun SendCard(
     if (uiState.isQrVisible && built != null) {
         PsbtQrSheet(psbtBase64 = built.psbtBase64, onDismiss = { onAction(SendAction.OnDismissQr) })
     }
+}
+
+@Composable
+internal fun StartOverDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.send_start_over_title)) },
+        text = { Text(stringResource(R.string.send_start_over_text)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.testTag("button_start_over_confirm")) {
+                Text(stringResource(R.string.send_start_over))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("button_start_over_keep")) {
+                Text(stringResource(R.string.send_start_over_keep))
+            }
+        },
+    )
 }
 
 private fun holdText(hold: PendingSend.Hold): Int = when (hold) {
@@ -536,6 +569,14 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
 
 @Composable
 private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onScanPayee: () -> Unit) {
+    if (uiState.isReplacingTried) {
+        Text(
+            stringResource(R.string.send_replaces_tried),
+            style = MaterialTheme.typography.bodyMedium,
+            color = TerminalColors.Amber,
+            modifier = Modifier.testTag("text_send_replaces_tried"),
+        )
+    }
     OutlinedTextField(
         value = uiState.address,
         onValueChange = { onAction(SendAction.OnAddressChanged(it)) },

@@ -93,7 +93,8 @@ Every step in detail, and a safe first test on signet, are in the
 - Someone at the end needs internet, and the exit has to be within radio
   reach. How far that is has not been tested yet.
 - Your wallet needs internet once, before, to see your coins.
-- Nothing is retried by itself. If no exit answers, send it again later.
+- Nothing is retried by itself. If no exit answers, send the same signed
+  transaction again later.
 
 ## Build from source
 

@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.wallet
 import kotlinx.coroutines.test.runTest
 import org.bitcoindevkit.KeychainKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -332,6 +333,98 @@ class OfflineWalletStoreTest {
 
         assertTrue(store.applySent(spendable, hex, 2).isSuccess)
         assertTrue(store.applySent(spendable, hex, 3).isSuccess)
+    }
+
+    // Three coins, so a build that is free to choose can leave out the ones of an earlier send.
+    private suspend fun threeCoins(store: OfflineWalletStore) {
+        store.withWallet(WalletFixtures.spendable()) { wallet, persister ->
+            listOf(50_000L, 60_000L, 100_000L).forEachIndexed { i, sats ->
+                val script = wallet.peekAddress(KeychainKind.EXTERNAL, i.toUInt()).address.scriptPubkey().toBytes()
+                WalletFixtures.receive(wallet, WalletFixtures.payment(script, sats, prevByte = 0x11 + i))
+            }
+            wallet.persist(persister)
+        }.getOrThrow()
+    }
+
+    private fun coins(built: BuiltSend) = built.inputs.map { it.outpoint }.toSet()
+
+    @Test
+    fun `a build after a send that may have gone out always spends one of its coins, restart included`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val file = java.io.File(folder.root, "pending.json")
+        val pending = PendingSend(file)
+        val store = OfflineWalletStore(folder.root, tried = pending.tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
+        val draft = pending.set(first, spendable).getOrThrow()
+        assertTrue(pending.tried.add(draft, "ab".repeat(32)).getOrThrow())
+        assertTrue(pending.clear())
+
+        // As after the app was closed: only the files are left.
+        val later = OfflineWalletStore(folder.root, tried = PendingSend(file).tried)
+        assertTrue(later.replacesTried(spendable))
+        // bdk may pick coins at random: many builds, every one has to share a coin.
+        listOf(1_000L, 30_000L, 45_000L, 55_000L, 90_000L, 150_000L, null).forEach { amount ->
+            repeat(10) {
+                val next = later.build(spendable, SendRequest(PAYEE, amount, 20)).getOrThrow()
+                assertTrue("$amount", coins(next).intersect(coins(first)).isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `a build shares a coin with each of two sends that may have gone out`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val pending = PendingSend()
+        val store = OfflineWalletStore(folder.root, tried = pending.tried)
+        threeCoins(store)
+        val all = store.build(spendable, SendRequest(PAYEE, null, 20)).getOrThrow()
+        // Two sends with no coin in common: one coin can't stand for both.
+        val tried = all.inputs.take(2).map { input ->
+            pending.tried.add(pending.set(all.copy(inputs = listOf(input)), spendable).getOrThrow(), input.outpoint)
+            input.outpoint
+        }
+        assertEquals(2, pending.tried.all.value.size)
+        repeat(10) {
+            val next = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+            assertTrue(coins(next).containsAll(tried))
+        }
+    }
+
+    @Test
+    fun `with no coin of a send that may have gone out free to spend, nothing is built`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val pending = PendingSend()
+        val store = OfflineWalletStore(folder.root, tried = pending.tried)
+        threeCoins(store)
+        val went = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
+        store.applySent(spendable, WalletFixtures.signed(went.psbtBase64), 2).getOrThrow()
+        // Its change waits for a block, so no build may spend it.
+        val change = store.withWallet(spendable) { wallet, _ ->
+            wallet.listUnspent().single { it.keychain == KeychainKind.INTERNAL }.outpoint
+        }.getOrThrow()
+        val draft = pending.set(went, spendable).getOrThrow()
+        val onChange = went.copy(inputs = went.inputs.map { it.copy(outpoint = "${change.txid}:${change.vout}") })
+        pending.tried.add(draft.copy(built = onChange), "a")
+
+        val refused = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).exceptionOrNull()
+        assertTrue("$refused", refused is SendRefusal.LastMayStillGo)
+    }
+
+    @Test
+    fun `once a send that may have gone out is recorded, the next build is free of it`() = runTest {
+        val spendable = WalletFixtures.spendable()
+        val pending = PendingSend()
+        val store = OfflineWalletStore(folder.root, tried = pending.tried)
+        threeCoins(store)
+        val first = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
+        pending.tried.add(pending.set(first, spendable).getOrThrow(), "a")
+        pending.clear()
+        store.applySent(spendable, WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
+
+        assertFalse(store.replacesTried(spendable))
+        val next = store.build(spendable, SendRequest(PAYEE, 10_000, 20)).getOrThrow()
+        assertTrue(coins(next).intersect(coins(first)).isEmpty())
     }
 
     @Test

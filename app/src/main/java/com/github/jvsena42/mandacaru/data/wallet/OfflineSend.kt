@@ -77,6 +77,10 @@ sealed class SendRefusal(message: String) : Exception(message) {
     class ChangeUnclear : SendRefusal(
         "This send pays more than one of the wallet's own change addresses, so speed it up can't tell its change apart.",
     )
+    class LastMayStillGo : SendRefusal(
+        "Your last send may still go through, and its coins can't be spent now, so a new one could pay twice." +
+            " Read the coins again while online first.",
+    )
     class OtherWalletNetwork : SendRefusal("This wallet is for another network than the one asked for.")
     class NothingToBump : SendRefusal(
         "The wallet has nothing left to pay the higher fee: the send has no change, and no other coin can be spent now.",
@@ -86,7 +90,11 @@ sealed class SendRefusal(message: String) : Exception(message) {
 /** Builds and describes transactions for one open wallet. Every failure is a [SendRefusal]. */
 object OfflineSend {
 
-    fun build(wallet: Wallet, network: Network, request: SendRequest): BuiltSend {
+    /**
+     * Builds [request]. [tried] are the coins of each earlier send that may have gone out: the
+     * new one spends at least one coin of each, so the network can take only one of them.
+     */
+    fun build(wallet: Wallet, network: Network, request: SendRequest, tried: List<List<String>> = emptyList()): BuiltSend {
         checkNetwork(wallet, network)
         checkNumbers(request)
         val script = parseAddress(request.address.trim(), network).use { it.scriptPubkey() }
@@ -98,6 +106,7 @@ object OfflineSend {
         if (availableSats == 0L) throw SendRefusal.NoCoins(withheldSats)
         val feeRate = feeRateOf(request.feeRateTenths)
         val base = TxBuilder().feeRate(feeRate).unspendable((withheld + young).map { it.outpoint })
+            .addUtxos(sharedCoins(stillOpen(wallet, tried), spendable))
         val builder = when (val amount = request.amountSats) {
             null -> base.drainWallet().drainTo(script)
             else -> base.addRecipient(script, Amount.fromSat(amount.toULong()))
@@ -127,6 +136,13 @@ object OfflineSend {
             }
         }.getOrElse { e -> throw bumpRefusal(e, lowestBumpTenths(wallet, txid)) }
         return built ?: throw SendRefusal.NothingToBump()
+    }
+
+    /** The [tried] sends that can still go through: every coin they spend is still unspent in [wallet]. */
+    fun stillOpen(wallet: Wallet, tried: List<List<String>>): List<List<String>> {
+        if (tried.isEmpty()) return emptyList()
+        val unspent = wallet.listUnspent().map { it.outpoint.key() }.toSet()
+        return tried.filter { unspent.containsAll(it) }
     }
 
     private fun checkNetwork(wallet: Wallet, network: Network) {
@@ -322,8 +338,6 @@ object OfflineSend {
         }
     }
 
-    private fun org.bitcoindevkit.OutPoint.key(): String = "$txid:$vout"
-
     // The output [outPoint] names, from this wallet's own copy of its transaction, if it pays this wallet.
     private fun ownOutput(wallet: Wallet, outPoint: org.bitcoindevkit.OutPoint): org.bitcoindevkit.TxOut? =
         wallet.getTx(outPoint.txid)?.transaction?.use { parent ->
@@ -422,3 +436,16 @@ private const val HUNDRED = 100L
 private const val KWU_PER_TENTH = 25L
 // 1.05 sat/vB, the most a replacement must add, in hundredths of a tenth.
 private const val BUMP_ROOM = 1050L
+
+// One coin of each send in [open], the largest, or one picked already for another of them.
+private fun sharedCoins(open: List<List<String>>, spendable: List<LocalOutput>): List<org.bitcoindevkit.OutPoint> {
+    val picked = mutableListOf<LocalOutput>()
+    open.sortedBy { it.size }.forEach { coins ->
+        if (picked.any { it.outpoint.key() in coins }) return@forEach
+        picked += spendable.filter { it.outpoint.key() in coins }.maxByOrNull { it.txout.value.toSat() }
+            ?: throw SendRefusal.LastMayStillGo()
+    }
+    return picked.map { it.outpoint }
+}
+
+private fun org.bitcoindevkit.OutPoint.key(): String = "$txid:$vout"

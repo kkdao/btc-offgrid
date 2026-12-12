@@ -45,6 +45,8 @@ class OfflineWalletStore(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** One read from peers into the wallet; a test's stand in for the network. */
     private val peersRead: (suspend (Wallet, File, ScanType) -> Unit)? = null,
+    /** The sends that may have gone out with no word back: a build spends a coin of each. */
+    private val tried: TriedSends = TriedSends(),
 ) {
     private val lock = Mutex()
     private var open: OpenWallet? = null
@@ -207,8 +209,14 @@ class OfflineWalletStore(
      */
     suspend fun build(spendable: SpendableDescriptor, request: SendRequest): Result<BuiltSend> =
         withWallet(spendable) { wallet, persister ->
-            OfflineSend.build(wallet, spendable.network, request).also { wallet.persist(persister) }
+            OfflineSend.build(wallet, spendable.network, request, tried.all.value.map { it.coins })
+                .also { wallet.persist(persister) }
         }
+
+    /** Whether the next build takes the place of a send that may have gone out ([TriedSends]). */
+    suspend fun replacesTried(spendable: SpendableDescriptor): Boolean =
+        withWallet(spendable) { wallet, _ -> OfflineSend.stillOpen(wallet, tried.all.value.map { it.coins }).isNotEmpty() }
+            .getOrDefault(false)
 
     /** Builds the waiting send [txid] again at [feeRateTenths] tenths of a sat/vB ([OfflineSend.bump]); needs no node. */
     suspend fun bump(spendable: SpendableDescriptor, txid: String, feeRateTenths: Long): Result<BuiltSend> =

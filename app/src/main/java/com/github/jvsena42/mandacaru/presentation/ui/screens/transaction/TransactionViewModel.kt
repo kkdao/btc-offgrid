@@ -215,8 +215,10 @@ class TransactionViewModel(
             } else {
                 otherNetwork(draft, network.name)
             }
-            if (network == null || refusal != null) {
-                if (ended.compareAndSet(false, true)) stopRadioSend(refusal.orEmpty(), decoded.rawHex)
+            // Kept before the first part leaves: from then on the exit may have it, whatever comes back.
+            val attempt = if (refusal == null) pending.tried.start(draft, decoded.txid) else null
+            if (network == null || attempt == null) {
+                if (ended.compareAndSet(false, true)) stopRadioSend(refusal ?: NOT_KEPT, decoded.rawHex)
                 return
             }
             val on = network.name.lowercase()
@@ -244,6 +246,7 @@ class TransactionViewModel(
             } catch (stop: CancellationException) {
                 answered.get() ?: throw stop
             }.let { returned -> answered.get() ?: returned }
+            if (report.leftNothing()) attempt.neverLeft()
             // From here on a Stop changes nothing: what the exit said is shown and recorded whole.
             if (!ended.compareAndSet(false, true)) return
             withContext(NonCancellable) { finishRadioSend(decoded, draft, exit, report) }
@@ -741,6 +744,12 @@ class TransactionViewModel(
                 }
                 return
             }
+            // Kept before the node gets it: its answer can be lost after it passed it on.
+            val attempt = pending.tried.start(draft, decoded.txid)
+            if (attempt == null) {
+                _uiState.update { it.withSendProblem(decoded, NOT_KEPT).copy(isBroadcasting = false) }
+                return
+            }
             florestaRpc.sendRawTransactionTo(node, hex).collect { result ->
                 result.onSuccess { data ->
                     Log.d(TAG, "broadcast: success")
@@ -776,6 +785,7 @@ class TransactionViewModel(
                     dropStaleRecordNote()
                 }.onFailure { error ->
                     Log.e(TAG, "broadcast: failed")
+                    if (isNotDelivered(error)) attempt.neverLeft()
                     _uiState.update { it.withSendProblem(decoded, failureText(error), tried = true).copy(isBroadcasting = false) }
                 }
             }
@@ -821,15 +831,25 @@ private fun TransactionUiState.isSheetFor(hex: String) = decodedTx?.rawHex?.trim
  */
 private fun failureText(error: Throwable): String {
     val message = error.message ?: "Failed to broadcast transaction"
-    // A refused connection means the request never reached the node.
-    val notDelivered = error is NodeRejectedException || error is NodeNotReadyException || error is java.net.ConnectException
-    return if (notDelivered) {
+    return if (isNotDelivered(error)) {
         message
     } else {
         "No clear answer from the node ($message), so it isn't known whether it was sent." +
             " Search for it above before sending again."
     }
 }
+
+private const val NOT_KEPT =
+    "Couldn't save on this phone that this is being sent, so nothing was sent. Free some space and try again."
+
+// A refused connection means the request never reached the node.
+private fun isNotDelivered(error: Throwable): Boolean =
+    error is NodeRejectedException || error is NodeNotReadyException || error is java.net.ConnectException
+
+// No part of this try can have got to the exit radio. Anything else, a refusal by the exit too,
+// leaves the exit holding a signed transaction it can pass on later.
+private fun OffgridSender.Report.leftNothing(): Boolean =
+    this == OffgridSender.Report.TooLarge || (this is OffgridSender.Report.PartNotDelivered && reachedNothing)
 
 /**
  * [decoded] went: older cards about it go, and so does what its open sheet still said about

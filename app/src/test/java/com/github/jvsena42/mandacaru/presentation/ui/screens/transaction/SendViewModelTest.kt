@@ -50,7 +50,7 @@ class SendViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        store = OfflineWalletStore(folder.root, dispatcher)
+        store = OfflineWalletStore(folder.root, dispatcher, tried = pending.tried)
     }
 
     @After
@@ -484,6 +484,60 @@ class SendViewModelTest {
 
         assertNull(pending.built.value)
         assertNull(vm.uiState.value.built)
+    }
+
+    // As TransactionViewModel does when the built transaction leaves for the exit.
+    private fun tryIt(draft: PendingSend.Draft): String {
+        val hex = WalletFixtures.signed(draft.built.psbtBase64)
+        val txid = org.bitcoindevkit.Transaction(hex.hexToByteArray()).use { it.computeTxid().toString() }
+        pending.tried.add(draft, txid).getOrThrow()
+        return hex
+    }
+
+    @Test
+    fun `a build that may have been sent says so, and after Start over the next build says it takes its place`() =
+        runTest(dispatcher) {
+            fund(50_000)
+            loaded(WalletFixtures.WPKH)
+            val vm = viewModel()
+            buildOne(vm)
+            assertFalse(vm.uiState.value.isMaybeSent)
+            assertFalse(vm.uiState.value.isReplacingTried)
+
+            tryIt(pending.current()!!)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.isMaybeSent)
+            // The same after the app was closed and opened.
+            assertTrue(viewModel().uiState.value.isMaybeSent)
+
+            vm.onAction(SendAction.OnStartOver)
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isMaybeSent)
+            assertTrue(vm.uiState.value.isReplacingTried)
+            assertTrue(viewModel().uiState.value.isReplacingTried)
+        }
+
+    @Test
+    fun `a build the wallet reads as sent is never told to be built again`() = runTest(dispatcher) {
+        peersOn = true
+        fund(50_000)
+        peerAnswer = store.summary(WalletFixtures.spendable())
+        loaded(WalletFixtures.WPKH)
+        val vm = viewModel()
+        buildOne(vm)
+        val hex = tryIt(pending.current()!!)
+        // The exit sent it and its answer was lost: the next read finds it.
+        store.applySent(WalletFixtures.spendable(), hex, 2).getOrThrow()
+
+        vm.onAction(SendAction.OnRefresh)
+        advanceUntilIdle()
+
+        assertNull(pending.built.value)
+        assertTrue(vm.uiState.value.error, vm.uiState.value.error.contains("was sent"))
+        assertFalse(vm.uiState.value.error, vm.uiState.value.error.contains("Build it again"))
+        assertEquals("", vm.uiState.value.address)
+        assertEquals("", vm.uiState.value.amount)
+        assertFalse(vm.uiState.value.isReplacingTried)
     }
 
     @Test

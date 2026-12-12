@@ -147,6 +147,10 @@ class SendViewModel(
             }
         }
         viewModelScope.launch {
+            combine(pending.draft, pending.tried.all) { draft, tried -> tried.any { it.id == draft?.id } }
+                .collect { maybe -> _uiState.update { it.copy(isMaybeSent = maybe) } }
+        }
+        viewModelScope.launch {
             // Cleared once the transaction is sent: the card starts over and shows the coins left.
             pending.built.collect { built ->
                 if (built == null && _uiState.value.built != null) {
@@ -478,14 +482,30 @@ class SendViewModel(
             }
         }
         val again = described.getOrNull()
+        // Worked out before it is cleared: clearing loads the card again, which ends this.
+        val why = goneText(draft)
         when {
             described.isFailure -> pending.hold(draft, PendingSend.Hold.UNCHECKED)
             again != null && again == draft.built.copy(feeRateSatPerVb = again.feeRateSatPerVb) -> {
                 if (pending.hold(draft, null)) showFeeRate(draft, again)
             }
-            pending.clearUnsent(draft) -> _uiState.update { it.copy(built = null, isQrVisible = false, error = DRAFT_MISMATCH) }
+            pending.clearUnsent(draft) -> {
+                _uiState.update {
+                    val now = it.copy(built = null, isQrVisible = false, error = why)
+                    // It may have paid them already: the form doesn't offer the same payment again.
+                    if (why == DRAFT_MISMATCH) now else now.copy(address = "", amount = "", isSendAll = false)
+                }
+            }
             else -> pending.hold(draft, PendingSend.Hold.MISMATCH)
         }
+    }
+
+    // Why a draft that no longer matches its wallet was removed. One that may have gone out is never
+    // told to be built again: the wallet may have just read it as sent.
+    private suspend fun goneText(draft: PendingSend.Draft): String {
+        val tried = pending.tried.all.value.firstOrNull { it.id == draft.id } ?: return DRAFT_MISMATCH
+        val isInWallet = store.history(draft.wallet).getOrNull().orEmpty().any { it.txid in tried.txids }
+        return if (isInWallet) DRAFT_WENT else DRAFT_MAYBE_WENT
     }
 
     // The same draft, its fee rate worked out by this version: shown under the same id, saved
@@ -515,8 +535,10 @@ class SendViewModel(
         // With nothing read yet, the card already says to read the coins: no "saved before".
         val offNote = notReadingNote(senderOnly, picked.network, node).takeUnless { saved == null && it == NOTE_TAP_TO_READ }.orEmpty()
         val savedHistory = store.history(picked).getOrNull().orEmpty()
+        val replaces = store.replacesTried(picked)
         _uiState.update {
             it.copy(
+                isReplacingTried = replaces,
                 wallet = SendWallet.Ready(saved, picked.hasKeyOrigin, readAt),
                 history = savedHistory,
                 isSyncing = reading,
@@ -530,12 +552,14 @@ class SendViewModel(
         if (synced.isSuccess) wallets.markRead(picked.fileKey, now)
         val fresh = synced.getOrNull()
         val freshHistory = if (fresh != null) store.history(picked).getOrNull().orEmpty() else savedHistory
+        val stillReplaces = store.replacesTried(picked)
         val failed = synced.exceptionOrNull()?.message?.let { m -> " ($m)" }.orEmpty()
         val failNote = if (fromPeers) NOTE_PEERS_FAILED else NOTE_SYNC_FAILED
         _uiState.update {
             it.copy(
                 wallet = SendWallet.Ready(fresh ?: saved, picked.hasKeyOrigin, if (fresh != null) now else readAt),
                 history = freshHistory,
+                isReplacingTried = stillReplaces,
                 isSyncing = false,
                 readProgress = null,
                 syncNote = if (fresh != null) "" else failNote + failed,
@@ -689,6 +713,11 @@ class SendViewModel(
             "The wallet on this phone still couldn't mark the sent transaction's coins spent. Tap Read the coins again to try again."
         const val DRAFT_MISMATCH =
             "The saved built transaction didn't match this wallet, so it was removed. Build it again."
+        const val DRAFT_WENT =
+            "The built transaction was sent: it is in the recent transactions now. Don't send it again."
+        const val DRAFT_MAYBE_WENT =
+            "The built transaction no longer matches this wallet's coins, so it was removed. It may have been sent:" +
+                " look in the recent transactions before you pay again."
         const val SENDING = "It is being sent now. Start over once that send has ended."
         const val NOT_CLEARED =
             "Couldn't remove the saved copy of the built transaction; it may come back after a restart."
@@ -756,6 +785,10 @@ data class SendUiState(
     val built: BuiltSend? = null,
     /** [built] was sent, but the wallet hasn't marked its coins spent yet: no new send of it. */
     val isSentNotRecorded: Boolean = false,
+    /** [built] left this phone, or may have, with no word that it went. */
+    val isMaybeSent: Boolean = false,
+    /** A send started over may have gone out: the next build spends one of its coins, so only one can go through. */
+    val isReplacingTried: Boolean = false,
     /** Why [built] can't be shown to the signer or sent now, or null. */
     val hold: PendingSend.Hold? = null,
     val isQrVisible: Boolean = false,
