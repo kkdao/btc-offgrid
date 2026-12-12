@@ -7,7 +7,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
+import com.github.jvsena42.mandacaru.data.offgrid.ExitKeys
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
@@ -31,9 +33,9 @@ class RadioViewModel(
     private val log: RadioLog,
     private val sends: ExitSends = ExitSends(),
     private val server: MempoolCheck? = null,
-    private val scanMs: Long = SCAN_MS,
     private val newPairingCode: () -> Int = { randomPairingCode() },
     private val checker: ExitChecker = ExitChecker(link, settings, log),
+    private val exitKeys: ExitKeys? = null,
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
@@ -66,8 +68,16 @@ class RadioViewModel(
     private val local = MutableStateFlow(Local())
     private var scanJob: Job? = null
 
-    private val radio = combine(link.state, link.ownRadio, link.nodes) { state, own, nodes ->
-        RadioUiState(radioState = state, ownRadio = own, nodes = nodes)
+    private val knownKeys = exitKeys?.known ?: MutableStateFlow(emptyMap())
+
+    private val radio = combine(link.state, link.ownRadio, link.nodes, knownKeys, settings.exitId) { state, own, nodes, keys, exit ->
+        val seen = nodes.firstOrNull { it.id == exit }?.key?.ifEmpty { null }
+        RadioUiState(
+            radioState = state,
+            ownRadio = own,
+            nodes = nodes,
+            changedExitKey = seen?.takeIf { keys[exit] != null && keys[exit] != it },
+        )
     }
 
     private val usesServer = server?.isOn ?: MutableStateFlow<Boolean?>(null)
@@ -91,6 +101,7 @@ class RadioViewModel(
                 runSuspendCatching { it.loadOwn() }
             }
         }
+        exitKeys?.let { viewModelScope.launch { runSuspendCatching { it.load() } } }
         // The send form can ask the exit too: both show the one ask and its result.
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
         viewModelScope.launch { checker.last.collect { check -> local.update { it.copy(exitCheck = check) } } }
@@ -152,26 +163,43 @@ class RadioViewModel(
                 settings.setRadioAddress(null)
                 viewModelScope.launch { link.disconnect() }
             }
-            is RadioAction.OnToggleExit -> {
-                // Leaving "sender only" for exit: the node only starts with the app.
-                val nodeIsOff = settings.senderOnly.value
-                settings.setExitMode(action.isExit)
-                if (action.isExit && nodeIsOff) local.update { it.copy(needsRestart = true) }
-            }
+            is RadioAction.OnToggleExit -> toggleExit(action.isExit)
             is RadioAction.OnToggleSenderOnly -> {
                 settings.setSenderOnly(action.isSenderOnly)
                 local.update { it.copy(needsRestart = true) }
             }
             is RadioAction.OnToggleServer -> setUseServer(action.isOn)
             is RadioAction.OnSaveOwnServer -> saveOwnServer(action.address)
-            is RadioAction.OnPickExit -> {
-                settings.setExitId(action.radioId)
-                log.add("Sender: exit set to ${link.nodes.value.firstOrNull { it.id == action.radioId }?.name.orEmpty()}")
-            }
+            is RadioAction.OnPickExit -> pickExit(action.radioId)
+            is RadioAction.OnTrustExitKey -> trustExitKey(action.radioId, action.key)
             RadioAction.OnClickNewPairingCode -> offerPairingCode()
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
             is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+        }
+    }
+
+    private fun toggleExit(isExit: Boolean) {
+        // Leaving "sender only" for exit: the node only starts with the app.
+        val nodeIsOff = settings.senderOnly.value
+        settings.setExitMode(isExit)
+        if (isExit && nodeIsOff) local.update { it.copy(needsRestart = true) }
+    }
+
+    private fun pickExit(radioId: Long) {
+        settings.setExitId(radioId)
+        val node = link.nodes.value.firstOrNull { it.id == radioId }
+        log.add("Sender: exit set to ${node?.name.orEmpty()}")
+        // The key it has when picked is the one to hold it to; one kept earlier stays.
+        if (node?.hasKey == true) viewModelScope.launch { exitKeys?.check(node.id, node.key) }
+    }
+
+    private fun trustExitKey(radioId: Long, key: String) {
+        val keys = exitKeys ?: return
+        viewModelScope.launch {
+            runSuspendCatching { keys.trust(radioId, key) }
+                .onSuccess { log.add("Sender: new key accepted for ${radioIdText(radioId)}") }
+                .onFailure { log.add("Sender: couldn't save the new key for ${radioIdText(radioId)}") }
         }
     }
 
@@ -259,7 +287,7 @@ class RadioViewModel(
         local.update { it.copy(isScanning = true, foundRadios = emptyList(), scanMessage = "", isLocationOff = false) }
         scanJob = viewModelScope.launch {
             val result = runSuspendCatching {
-                withTimeoutOrNull(scanMs) { link.scan().collect(::addFound) }
+                withTimeoutOrNull(SCAN_MS) { link.scan().collect(::addFound) }
             }
             val message = when {
                 result.isFailure -> "The scan failed: ${result.exceptionOrNull()?.message.orEmpty()}"
@@ -363,6 +391,7 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
             SendFailureReason.NOT_CONNECTED -> "This phone's radio is not connected." to true
             SendFailureReason.KEY_UNKNOWN ->
                 "This radio doesn't know the exit radio's key yet. Wait until the exit shows key known, then check again." to true
+            SendFailureReason.KEY_CHANGED -> KEY_CHANGED_TEXT to true
             else -> "The exit radio didn't confirm the question. Move the radios closer or check again." to true
         }
     }

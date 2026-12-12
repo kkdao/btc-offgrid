@@ -327,6 +327,8 @@
     <string name="radio_no_nodes_unlinked">Connect a radio to see the radios it has heard.</string>
     <string name="radio_key_known">key known</string>
     <string name="radio_key_unknown">key not known yet</string>
+    <string name="radio_exit_key_changed">The exit radio\'s key is not the one it had before, so nothing is sent to it. If you reset or erased that radio, trust the new key. If you didn\'t, another radio may be using its id.</string>
+    <string name="radio_exit_key_trust">trust the new key</string>
     <string name="radio_log_title">log</string>
     <string name="radio_log_copy">copy</string>
     <string name="radio_log_empty">Nothing yet. The last 50 radio events show here.</string>

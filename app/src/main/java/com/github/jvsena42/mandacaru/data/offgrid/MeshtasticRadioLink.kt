@@ -90,6 +90,8 @@ import kotlin.time.Duration.Companion.seconds
 class MeshtasticRadioLink(
     private val log: RadioLog,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    /** Whether a key, as hex, may be used for a radio: asked before every message, on the key it would use. */
+    private val checkKey: suspend (Long, String) -> KeyCheck = { _, _ -> KeyCheck.OK },
 ) : RadioLink {
 
     private val _state = MutableStateFlow<RadioState>(RadioState.Disconnected)
@@ -171,7 +173,8 @@ class MeshtasticRadioLink(
             ?: return SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         val target = NodeId(to.toInt())
         val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
-        if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
+        keyRefusal(to, key, checkKey)?.let { return it }
+        key ?: return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
         return runSuspendCatching { sendEncrypted(current, target, key, bytes, port) }.getOrElse(::toSendResult)
     }
 
@@ -364,6 +367,7 @@ class MeshtasticRadioLink(
         name = nameOf(node),
         hasKey = node.user?.public_key?.size == PUBLIC_KEY_BYTES,
         lastHeard = lastHeardOf(node.last_heard),
+        key = node.user?.public_key?.takeIf { it.size == PUBLIC_KEY_BYTES }?.hex().orEmpty(),
     )
 
     private fun nameOf(node: NodeInfo): String =
@@ -378,6 +382,16 @@ class MeshtasticRadioLink(
     companion object {
         private const val INCOMING_BUFFER = 64
         private const val PUBLIC_KEY_BYTES = 32
+
+        /** Why nothing may go to radio [to] with [key], or null when that is the key to use. */
+        suspend fun keyRefusal(to: Long, key: ByteString?, check: suspend (Long, String) -> KeyCheck): SendResult.Failed? {
+            if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
+            return when (check(to, key.hex())) {
+                KeyCheck.OK -> null
+                KeyCheck.CHANGED -> SendResult.Failed(SendFailureReason.KEY_CHANGED)
+                KeyCheck.UNREADABLE -> SendResult.Failed(SendFailureReason.OTHER, "couldn't read the exit's saved key", mayHaveLeft = false)
+            }
+        }
 
         /** 2024-01-01, in seconds since 1970: no real "last heard" time is older than this app. */
         private const val EARLIEST_REAL_TIME = 1_704_067_200L

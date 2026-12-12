@@ -385,6 +385,7 @@ class OffgridSender(
         private val NO_RETRY = setOf(
             SendFailureReason.NOT_CONNECTED,
             SendFailureReason.KEY_UNKNOWN,
+            SendFailureReason.KEY_CHANGED,
             SendFailureReason.TOO_LARGE,
         )
     }

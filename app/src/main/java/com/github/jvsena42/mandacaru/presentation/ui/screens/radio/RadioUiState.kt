@@ -18,6 +18,8 @@ data class RadioUiState(
     val isLocationOff: Boolean = false,
     val nodes: List<RadioNode> = emptyList(),
     val exitId: Long? = null,
+    /** The picked exit's key when it is not the one it had before: nothing is sent to it. */
+    val changedExitKey: String? = null,
     val isExit: Boolean = false,
     val isSenderOnly: Boolean = false,
     val needsRestart: Boolean = false,

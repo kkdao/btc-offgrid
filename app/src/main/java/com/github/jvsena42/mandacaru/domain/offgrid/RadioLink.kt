@@ -150,7 +150,14 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
  * [hasKey] is false until this radio has learned the other radio's public key. [lastHeard] is
  * when this radio last heard it, in seconds since 1970, by this radio's clock; null when unknown.
  */
-data class RadioNode(val id: Long, val name: String, val hasKey: Boolean, val lastHeard: Long? = null) {
+data class RadioNode(
+    val id: Long,
+    val name: String,
+    val hasKey: Boolean,
+    val lastHeard: Long? = null,
+    /** The public key as hex, "" while [hasKey] is false. */
+    val key: String = "",
+) {
 
     /** When it was last heard, or null when unknown or too far ahead of [nowSeconds] to trust. */
     fun heardAt(nowSeconds: Long): Long? = lastHeard?.takeIf { nowSeconds - it >= -CLOCK_SLACK_SECONDS }
@@ -214,6 +221,9 @@ enum class SendFailureReason(val isAfterSending: Boolean) {
 
     /** The other radio's public key is not known yet, so nothing private can be sent to it. */
     KEY_UNKNOWN(false),
+
+    /** The exit radio's key is not the one it had before: nothing goes to it until the user says so. */
+    KEY_CHANGED(false),
     NO_ACK(true),
     NO_ROUTE(true),
     TOO_LARGE(false),

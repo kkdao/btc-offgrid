@@ -284,6 +284,28 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `an exit whose key changed is said so until the user trusts the new key`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs, settings)
+        viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
+        scope.launch { viewModel.uiState.collect {} }
+        fun heard(key: String) { link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = key)) }
+        heard("07")
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+        assertEquals(null, state.changedExitKey)
+
+        heard("08")
+        // Tapping the same exit again is not trusting its new key.
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+        assertEquals("08", state.changedExitKey)
+
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        idle()
+        assertEquals(null, state.changedExitKey)
+    }
+
+    @Test
     fun `the exit switch needs no restart on a phone that runs its node`() {
         viewModel.onAction(RadioAction.OnToggleExit(true))
         idle()

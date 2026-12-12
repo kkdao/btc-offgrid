@@ -46,6 +46,7 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeshtasticRadioLinkTest {
 
+    private val exitId = 0x0BADF00DL
     private val own = 0xA1B2C3D4.toInt()
     private val other = 0x0BADF00D
     private val payload = byteArrayOf(1, 2, 3)
@@ -56,6 +57,24 @@ class MeshtasticRadioLinkTest {
         assertTrue(MeshtasticRadioLink.toTextMessage(packet(port = PortNum.TEXT_MESSAGE_APP), own)!!.encrypted)
         assertEquals(null, MeshtasticRadioLink.toTextMessage(packet(), own))
         assertEquals(null, MeshtasticRadioLink.toTextMessage(packet(port = PortNum.TEXT_MESSAGE_APP, to = other), own))
+    }
+
+    @Test
+    fun `nothing goes to a radio with no key, another key than before, or a saved key that can't be read`() = runTest {
+        val key = ByteArray(32) { 7 }.toByteString()
+        val asked = mutableListOf<Pair<Long, String>>()
+        suspend fun refusal(answer: KeyCheck, with: okio.ByteString? = key) =
+            MeshtasticRadioLink.keyRefusal(exitId, with) { id, hex -> asked += id to hex; answer }
+
+        assertNull(refusal(KeyCheck.OK))
+        assertEquals(listOf(exitId to "07".repeat(32)), asked)
+        assertEquals(SendFailureReason.KEY_UNKNOWN, refusal(KeyCheck.OK, with = null)!!.reason)
+        assertEquals(SendFailureReason.KEY_UNKNOWN, refusal(KeyCheck.OK, with = ByteArray(31).toByteString())!!.reason)
+        listOf(KeyCheck.CHANGED to SendFailureReason.KEY_CHANGED, KeyCheck.UNREADABLE to SendFailureReason.OTHER).forEach { (found, why) ->
+            val refused = refusal(found)!!
+            assertEquals(why, refused.reason)
+            assertFalse("nothing left the phone", refused.mayHaveLeft)
+        }
     }
 
     private fun packet(

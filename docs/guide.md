@@ -35,6 +35,8 @@ Every step and setting in detail. For a short overview, see the
 5. **Let the radios meet.** Leave both on near each other for a minute. On
    the sender, pick the exit under **exit to send to**. Wait until each phone
    shows **key known** for the other radio: the exit needs it too, to answer.
+   The sender keeps that key: if the exit radio ever shows another one,
+   nothing is sent to it until you tap **trust the new key**.
    Then tap **check this exit**: it says which network the exit's node runs,
    or that none runs, and brings the exit's fee rates if it has them.
 6. **Send.** Wallet tab, **Send with no internet**: type, paste or scan

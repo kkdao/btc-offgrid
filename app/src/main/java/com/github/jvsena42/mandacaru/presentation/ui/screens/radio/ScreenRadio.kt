@@ -527,6 +527,20 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 onClick = { onAction(RadioAction.OnPickExit(node.id)) }.takeUnless { uiState.isExit },
             )
         }
+        val changedKey = uiState.changedExitKey
+        if (!uiState.isExit && uiState.exitId != null && changedKey != null) {
+            Text(
+                stringResource(R.string.radio_exit_key_changed),
+                color = TerminalColors.Red,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("radio_exit_key_changed"),
+            )
+            TerminalButton(
+                text = stringResource(R.string.radio_exit_key_trust),
+                onClick = { onAction(RadioAction.OnTrustExitKey(uiState.exitId, changedKey)) },
+                modifier = Modifier.fillMaxWidth().testTag("button_radio_exit_key_trust"),
+            )
+        }
         if (!uiState.isExit && uiState.exitId != null) {
             TerminalButton(
                 text = stringResource(if (uiState.isCheckingExit) R.string.radio_exit_checking else R.string.radio_exit_check),

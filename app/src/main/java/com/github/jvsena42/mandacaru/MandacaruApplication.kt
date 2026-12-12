@@ -26,6 +26,7 @@ import com.github.jvsena42.mandacaru.data.geoip.MmdbPeerCountryLookup
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
+import com.github.jvsena42.mandacaru.data.offgrid.ExitKeys
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
@@ -200,6 +201,7 @@ val presentationModule = module {
             sends = get(),
             server = get(),
             checker = get(),
+            exitKeys = get(),
         )
     }
 }
@@ -256,8 +258,9 @@ val dataModule = module {
     single { ExitSends() }
     single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR), tried = get<PendingSend>().tried) }
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
-    single<RadioLink> { MeshtasticRadioLink(log = get()) }
     single { OffgridSettings(preferences = get()) }
+    single { ExitKeys(preferences = get(), settings = get()) }
+    single<RadioLink> { MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check) }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }
     single { ExitChecker(link = get(), settings = get(), log = get(), exitRates = get()) }

@@ -21,6 +21,9 @@ sealed interface RadioAction {
     /** Use the server at [address] instead of mempool.space; empty goes back to mempool.space. */
     data class OnSaveOwnServer(val address: String) : RadioAction
     data class OnPickExit(val radioId: Long) : RadioAction
+
+    /** The user says [key], the one the warning was shown for, is the exit radio's own. */
+    data class OnTrustExitKey(val radioId: Long, val key: String) : RadioAction
     data object OnClickNewPairingCode : RadioAction
     data class OnConfirmPairingCode(val radioId: Long, val code: Int) : RadioAction
     data object OnCancelPairingCode : RadioAction
