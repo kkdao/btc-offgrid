@@ -1,8 +1,11 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import org.bitcoindevkit.Descriptor
 import org.bitcoindevkit.DescriptorType
+import org.bitcoindevkit.KeychainKind
 import org.bitcoindevkit.Psbt
 import org.bitcoindevkit.Transaction
+import org.bitcoindevkit.Wallet
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -30,6 +33,54 @@ internal object SignatureCheck {
             }
         }
     }.getOrDefault(false)
+
+    /**
+     * As above, for a transaction with no PSBT built here: every coin it spends must be one
+     * [wallet] has held, and its script and amount come from the wallet's own copy. False too
+     * for a signature that doesn't sign the whole transaction.
+     */
+    fun isValid(signed: Transaction, wallet: Wallet): Boolean = runCatching {
+        val type = Descriptor(wallet.publicDescriptor(KeychainKind.EXTERNAL), wallet.network().kind()).use { it.descType() }
+        signed.input().all { BuiltMatch.signsAll(it, type) } && isValid(signed, psbtOf(signed, wallet, type), type)
+    }.getOrDefault(false)
+
+    /** The PSBT of [tx] with its signatures left out, each coin it spends taken from [wallet]. */
+    fun psbtOf(tx: Transaction, wallet: Wallet, type: DescriptorType): String {
+        val coins = tx.input().map { input ->
+            val parent = requireNotNull(wallet.getTx(input.previousOutput.txid)) { "not a coin of this wallet" }.transaction
+            val script = parent.output()[input.previousOutput.vout.toInt()].scriptPubkey
+            require(wallet.isMine(script)) { "not a coin of this wallet" }
+            buildList {
+                add(byteArrayOf(PARENT_TX) to parent.use { it.serialize() })
+                if (type == DescriptorType.SH_WPKH) {
+                    pushes(input.scriptSig.toBytes())?.singleOrNull()?.let { add(byteArrayOf(REDEEM_SCRIPT) to it) }
+                }
+            }
+        }
+        val unsigned = Transaction(withoutSignatures(tx)).use { Psbt.fromUnsignedTx(it) }.use { it.serialize() }
+        return Base64.getEncoder().encodeToString(addToInputs(Base64.getDecoder().decode(unsigned), coins))
+    }
+
+    private fun withoutSignatures(tx: Transaction): ByteArray {
+        val out = ByteArrayOutputStream()
+        writeNumber(out, tx.version().toLong(), Int.SIZE_BYTES)
+        writeCompactSize(out, tx.input().size.toLong())
+        tx.input().forEach { input ->
+            out.write(input.previousOutput.txid.serialize())
+            writeNumber(out, input.previousOutput.vout.toLong(), Int.SIZE_BYTES)
+            writeCompactSize(out, 0)
+            writeNumber(out, input.sequence.toLong(), Int.SIZE_BYTES)
+        }
+        writeCompactSize(out, tx.output().size.toLong())
+        tx.output().forEach { output ->
+            val script = output.scriptPubkey.toBytes()
+            writeNumber(out, output.value.toSat().toLong(), Long.SIZE_BYTES)
+            writeCompactSize(out, script.size.toLong())
+            out.write(script)
+        }
+        writeNumber(out, tx.lockTime().toLong(), Int.SIZE_BYTES)
+        return out.toByteArray()
+    }
 
     /** The PSBT key and value pairs that carry this input's signature, or null when it has none. */
     private fun signatureFields(witness: List<ByteArray>, scriptSig: ByteArray, type: DescriptorType?): List<Pair<ByteArray, ByteArray>>? =
@@ -118,11 +169,17 @@ internal object SignatureCheck {
             else -> SIZE_4 to Int.SIZE_BYTES
         }
         out.write(marker)
-        repeat(bytes) { out.write((n shr (Byte.SIZE_BITS * it)).toInt()) }
+        writeNumber(out, n, bytes)
     }
 
+    // The lowest byte first.
+    private fun writeNumber(out: ByteArrayOutputStream, n: Long, bytes: Int) =
+        repeat(bytes) { out.write((n shr (Byte.SIZE_BITS * it)).toInt()) }
+
     private val MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xff.toByte())
+    private const val PARENT_TX: Byte = 0x00
     private const val PARTIAL_SIG: Byte = 0x02
+    private const val REDEEM_SCRIPT: Byte = 0x04
     private const val TAP_KEY_SIG: Byte = 0x13
     private val FINAL_FIELDS = setOf<Byte>(0x07, 0x08)
     private const val MAX_DIRECT_PUSH = 75

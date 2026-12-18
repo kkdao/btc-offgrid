@@ -149,6 +149,11 @@ object WalletFixtures {
         }
     }
 
+    /** [tx] signed with the same key, its coins taken from [wallet], a [WPKH] one. */
+    @OptIn(ExperimentalStdlibApi::class)
+    fun signed(wallet: Wallet, tx: Transaction): Transaction =
+        Transaction(signed(SignatureCheck.psbtOf(tx, wallet, org.bitcoindevkit.DescriptorType.WPKH)).hexToByteArray())
+
     private fun secretAt(path: String): String =
         org.bitcoindevkit.DescriptorSecretKey(Network.SIGNET.kind(), org.bitcoindevkit.Mnemonic.fromString(WORDS), null)
             .use { master -> org.bitcoindevkit.DerivationPath(path).use { p -> master.derive(p).use { it.toString() } } }

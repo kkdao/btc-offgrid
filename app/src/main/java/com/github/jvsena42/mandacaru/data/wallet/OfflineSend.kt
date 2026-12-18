@@ -196,10 +196,8 @@ object OfflineSend {
 
     // A higher fee rate than the old send, and enough more fee to pay for its own size at 1 sat/vB.
     private fun paysMoreThan(newFee: Long, new: Transaction, oldFee: Long, old: Transaction, wallet: Wallet): Boolean {
-        val network = wallet.network()
-        val newSize = signedVsize(new, wallet, network)
-        val unsigned = old.input().all { it.witness.isEmpty() && it.scriptSig.toBytes().isEmpty() }
-        val oldSize = if (unsigned) signedVsize(old, wallet, network) else old.vsize().toLong()
+        val newSize = signedVsize(new, wallet, wallet.network())
+        val oldSize = old.vsize().toLong()
         return newFee - oldFee >= newSize && newFee * oldSize > oldFee * newSize
     }
 
@@ -227,7 +225,9 @@ object OfflineSend {
 
     /**
      * Whether [txid] is a send of this wallet with no block yet, every coin it spends this
-     * wallet's own, that signals it can be replaced (BIP 125: one input signalling is enough).
+     * wallet's own and signed by its keys, that signals it can be replaced (BIP 125: one input
+     * signalling is enough). Building one again has the signer sign its payments, so one
+     * somebody else made up must not count as this wallet's.
      */
     fun isReplaceableSend(wallet: Wallet, txid: String): Boolean {
         val canonical = runCatching { wallet.getTx(Txid.fromString(txid)) }.getOrNull() ?: return false
@@ -235,7 +235,8 @@ object OfflineSend {
         return canonical.transaction.use { tx ->
             wallet.sentAndReceived(tx).sent.toSat() > 0uL &&
                 tx.input().any { it.sequence < RBF_LIMIT } &&
-                tx.input().all { ownOutput(wallet, it.previousOutput) != null }
+                tx.input().all { ownOutput(wallet, it.previousOutput) != null } &&
+                SignatureCheck.isValid(tx, wallet)
         }
     }
 

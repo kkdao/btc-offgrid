@@ -33,7 +33,7 @@ class SendChecksTest {
         }.getOrThrow()
     }
 
-    private fun hexOf(built: BuiltSend): String = WalletFixtures.unsignedHex(built.psbtBase64)
+    private fun hexOf(built: BuiltSend): String = WalletFixtures.signed(built.psbtBase64)
 
     private fun txidOf(hex: String): String = Transaction(hex.hexToByteArray()).use { tx -> tx.computeTxid().use { it.toString() } }
 
@@ -126,7 +126,7 @@ class SendChecksTest {
                 outputs = listOf(payee to 60_000L, change to 29_000L),
                 sequences = listOf(0xfffffffdL, 0xffffffffL),
             )
-            WalletFixtures.receive(wallet, send)
+            WalletFixtures.receive(wallet, WalletFixtures.signed(wallet, send))
             wallet.persist(persister)
         }.getOrThrow()
 
@@ -146,7 +146,7 @@ class SendChecksTest {
             tx(
                 inputs = listOf(own.txid.serialize() to own.vout.toLong()),
                 outputs = listOf(payee to 10_000L, paid to 20_000L, change to 19_000L),
-            ).use { it.serialize().toHexString() }
+            ).use { send -> WalletFixtures.signed(wallet, send).use { it.serialize().toHexString() } }
         }.getOrThrow()
         store.applySent(spendable, hex, 2).getOrThrow()
 

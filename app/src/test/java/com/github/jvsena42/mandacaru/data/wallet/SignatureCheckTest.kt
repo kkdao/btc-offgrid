@@ -13,7 +13,9 @@ import org.bitcoindevkit.Transaction
 import org.bitcoindevkit.Wallet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
 
 /**
  * Each kind of single key wallet the app takes: a send built from its public descriptor and
@@ -24,6 +26,8 @@ class SignatureCheckTest {
 
     // The signer's PSBT from the last [withSigned], finalized.
     private var lastSignedPsbt = ""
+    // The wallet the last [withSigned] built from, with its coin.
+    private lateinit var lastWatch: Wallet
 
     private val kinds = listOf("wpkh" to "84", "sh(wpkh" to "49", "pkh" to "44", "tr" to "86")
 
@@ -46,6 +50,35 @@ class SignatureCheckTest {
     }
 
     @Test
+    fun `each kind of wallet checks a signed transaction against its own coins`() {
+        kinds.forEach { (kind, purpose) ->
+            withSigned(kind, purpose) { _, _, signed ->
+                Transaction(signed.hexToByteArray()).use { assertTrue(kind, SignatureCheck.isValid(it, lastWatch)) }
+                Transaction(WalletFixtures.changeOneSignatureByte(signed).hexToByteArray())
+                    .use { assertFalse(kind, SignatureCheck.isValid(it, lastWatch)) }
+                // Another amount under the same signature.
+                val sats = Transaction(signed.hexToByteArray()).use { tx -> tx.output().first().value.toSat() }
+                val amount = { sats: ULong -> ByteArray(8) { (sats shr (8 * it)).toByte() }.toHexString() }
+                Transaction(signed.replace(amount(sats), amount(sats - 1uL)).hexToByteArray())
+                    .use { assertFalse(kind, SignatureCheck.isValid(it, lastWatch)) }
+            }
+        }
+    }
+
+    @Test
+    fun `each kind of wallet's own signature that leaves the payments open is not valid for it`() {
+        kinds.forEach { (kind, purpose) ->
+            // SIGHASH_NONE, signed for real: anyone could change where the money goes.
+            withSigned(kind, purpose, sighash = 0x02) { _, _, signed ->
+                Transaction(signed.hexToByteArray()).use { tx ->
+                    assertTrue(kind, tx.input()[0].let { it.witness.isNotEmpty() || it.scriptSig.toBytes().isNotEmpty() })
+                    assertFalse(kind, SignatureCheck.isValid(tx, lastWatch))
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a signature that doesn't sign the whole transaction is refused`() {
         withSigned("wpkh", "84") { built, wallet, signed ->
             val sig = Transaction(signed.hexToByteArray()).use { it.input()[0].witness[0].toHexString() }
@@ -57,6 +90,42 @@ class SignatureCheckTest {
             val sig = Transaction(signed.hexToByteArray()).use { it.input()[0].witness[0].toHexString() }
             val none = signed.replace("40$sig", "41${sig}02")
             assertEquals(listOf(NOT_ALL), BuiltMatch.differences(none, built, wallet))
+        }
+    }
+
+    @Test
+    fun `another key's real signature with its own redeem script doesn't count for a nested SegWit coin`() {
+        withSigned("sh(wpkh", "49") { built, _, _ ->
+            val forged = Transaction(signedByOther(built).hexToByteArray())
+            forged.use { tx ->
+                assertEquals(2, tx.input()[0].witness.size)
+                assertFalse(SignatureCheck.isValid(tx, lastWatch))
+            }
+        }
+    }
+
+    // [built]'s transaction signed by another account's nested SegWit key, told the coin is its own.
+    private fun signedByOther(built: BuiltSend): String {
+        val key = DescriptorSecretKey(Network.SIGNET.kind(), Mnemonic.fromString(WORDS), null)
+            .derive(DerivationPath("m/49'/1'/1'")).toString().removeSuffix("/*")
+        val persister = Persister.newInMemory()
+        val other = Wallet(
+            Descriptor("sh(wpkh($key/0/*))", Network.SIGNET.kind()),
+            Descriptor("sh(wpkh($key/1/*))", Network.SIGNET.kind()),
+            Network.SIGNET,
+            persister,
+            25u,
+        )
+        val script = other.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
+        val tx = Psbt(built.psbtBase64).use { it.extractTxUncheckedFeeRate() }
+        val bare = Base64.getDecoder().decode(Psbt.fromUnsignedTx(tx).use { it.serialize() })
+        // The one input's empty map, then one for each output: the coin goes in the input's.
+        val at = bare.size - 1 - tx.output().size
+        val coin = ByteArray(8) { (built.inputs.single().sats shr (8 * it)).toByte() } + script.size.toByte() + script
+        val withCoin = bare.copyOfRange(0, at) + byteArrayOf(1, 1, coin.size.toByte()) + coin + bare.copyOfRange(at, bare.size)
+        return Psbt(Base64.getEncoder().encodeToString(withCoin)).use { psbt ->
+            other.sign(psbt, SignOptions(true, null, false, true, true, true))
+            psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
         }
     }
 
@@ -83,7 +152,12 @@ class SignatureCheckTest {
     }
 
     /** Builds a send from the public [kind] wallet at [purpose]' and signs it with its key. */
-    private fun withSigned(kind: String, purpose: String, check: (BuiltSend, SpendableDescriptor, String) -> Unit) {
+    private fun withSigned(
+        kind: String,
+        purpose: String,
+        sighash: Int? = null,
+        check: (BuiltSend, SpendableDescriptor, String) -> Unit,
+    ) {
         val close = if (kind.startsWith("sh(")) "))" else ")"
         val account = DescriptorSecretKey(Network.SIGNET.kind(), Mnemonic.fromString(WORDS), null)
             .derive(DerivationPath("m/$purpose'/1'/0'"))
@@ -102,13 +176,15 @@ class SignatureCheckTest {
             25u,
         )
         try {
+            lastWatch = watch
             val script = watch.peekAddress(KeychainKind.EXTERNAL, 0u).address.scriptPubkey().toBytes()
             val coin = WalletFixtures.payment(script, 50_000)
             WalletFixtures.receive(watch, coin)
             WalletFixtures.receive(signer, WalletFixtures.payment(script, 50_000))
             val built = OfflineSend.build(watch, Network.SIGNET, SendRequest(PAYEE, 30_000, 20))
-            val signed = Psbt(built.psbtBase64).use { psbt ->
-                signer.sign(psbt, SignOptions(true, null, false, true, true, true))
+            val toSign = sighash?.let { PsbtEdit.withSighash(built.psbtBase64, it) } ?: built.psbtBase64
+            val signed = Psbt(toSign).use { psbt ->
+                signer.sign(psbt, SignOptions(true, null, sighash != null, true, true, true))
                 lastSignedPsbt = psbt.serialize()
                 psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
             }

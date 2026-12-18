@@ -79,10 +79,7 @@ class OfflineWalletStoreTest {
         }.getOrThrow()
         val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         val change = built.outputs.single { it.kind == OutputKind.CHANGE }.sats
-        // The wallet does not check signatures, so the unsigned transaction stands in for the signed one.
-        val sentHex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
-            psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
-        }
+        val sentHex = WalletFixtures.signed(built.psbtBase64)
 
         val summary = store.applySent(spendable, sentHex, nowSeconds = 2).getOrThrow()
 
@@ -124,9 +121,7 @@ class OfflineWalletStoreTest {
         }.getOrThrow()
         val built = store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow()
         val change = built.outputs.single { it.kind == OutputKind.CHANGE }.sats
-        val sentHex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
-            psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
-        }
+        val sentHex = WalletFixtures.signed(built.psbtBase64)
         store.applySent(spendable, sentHex, nowSeconds = 2).getOrThrow()
 
         val history = store.history(spendable).getOrThrow()
@@ -149,15 +144,9 @@ class OfflineWalletStoreTest {
             wallet.persist(persister)
         }.getOrThrow()
         val built = store.build(spendable, SendRequest(PAYEE, 30_000, feeRate)).getOrThrow()
-        val hex = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
-            psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
-        }
+        val hex = WalletFixtures.signed(built.psbtBase64)
         store.applySent(spendable, hex, nowSeconds = 2).getOrThrow()
         return built to store.history(spendable).getOrThrow().first().txid
-    }
-
-    private fun unsignedHex(built: BuiltSend): String = org.bitcoindevkit.Psbt(built.psbtBase64).use { psbt ->
-        psbt.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
     }
 
     @Test
@@ -174,7 +163,7 @@ class OfflineWalletStoreTest {
         assertTrue(faster.feeSats > first.feeSats)
         // Worked out over the largest size it can have once signed, as for any send: just under 6.
         assertTrue("${faster.feeRateSatPerVb}", faster.feeRateSatPerVb > 5.9 && faster.feeRateSatPerVb < 6.5)
-        store.applySent(spendable, unsignedHex(faster), nowSeconds = 3).getOrThrow()
+        store.applySent(spendable, WalletFixtures.signed(faster.psbtBase64), nowSeconds = 3).getOrThrow()
         val history = store.history(spendable).getOrThrow()
         assertEquals(2, history.size)
         assertEquals(-(30_000 + faster.feeSats), history.first().netSats)
@@ -188,7 +177,6 @@ class OfflineWalletStoreTest {
         val (_, txid) = sentOnce(store, feeRate = 10)
         val line = store.history(spendable).getOrThrow().single { it.txid == txid }
         val lowest = line.lowestBumpTenths!!
-        // The fixture records the send unsigned, so it looks smaller and its rate a little higher than 1.
         assertTrue("$lowest", lowest in 20L..24L)
 
         val faster = store.bump(spendable, txid, lowest).getOrThrow()
@@ -292,8 +280,7 @@ class OfflineWalletStoreTest {
             val second = org.bitcoindevkit.TxBuilder().addUtxo(coin(b)).manuallySelectedOnly()
                 .addRecipient(payee, org.bitcoindevkit.Amount.fromSat(10_000uL)).feeRate(rate).finish(wallet)
             wallet.persist(persister)
-            first.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } to
-                second.extractTxUncheckedFeeRate().use { it.serialize().toHexString() }
+            WalletFixtures.signed(first.serialize()) to WalletFixtures.signed(second.serialize())
         }.getOrThrow()
         store.applySent(spendable, sendAll, 2).getOrThrow()
         store.applySent(spendable, other, 2).getOrThrow()
@@ -328,7 +315,7 @@ class OfflineWalletStoreTest {
         // Built from a coin of another wallet file: this one never held it.
         val elsewhere = WalletFixtures.built()
 
-        val result = store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(elsewhere.psbtBase64), 2)
+        val result = store.applySent(WalletFixtures.spendable(), WalletFixtures.signed(elsewhere.psbtBase64), 2)
 
         assertTrue(result.isFailure)
         assertEquals(0L, store.summary(WalletFixtures.spendable()).getOrThrow().awaitingSats)
@@ -367,7 +354,7 @@ class OfflineWalletStoreTest {
             WalletFixtures.receive(wallet, WalletFixtures.payment(script, 50_000))
             wallet.persist(persister)
         }.getOrThrow()
-        val hex = WalletFixtures.unsignedHex(store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow().psbtBase64)
+        val hex = WalletFixtures.signed(store.build(spendable, SendRequest(PAYEE, 30_000, 20)).getOrThrow().psbtBase64)
 
         assertTrue(store.applySent(spendable, hex, 2).isSuccess)
         assertTrue(store.applySent(spendable, hex, 3).isSuccess)

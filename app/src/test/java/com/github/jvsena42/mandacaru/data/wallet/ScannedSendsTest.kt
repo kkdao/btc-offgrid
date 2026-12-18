@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
+@OptIn(ExperimentalStdlibApi::class)
 class ScannedSendsTest {
 
     @get:Rule
@@ -60,5 +61,48 @@ class ScannedSendsTest {
     fun `with a wallet list that can't be read it isn't known whose coins it spent`() = runTest {
         preferences.failReads = true
         assertFalse(ScannedSends(store, wallets).record(signed, 2))
+    }
+
+    @Test
+    fun `one with a made up or changed signature is not taken as the wallet's own send`() = runTest {
+        wallets.add(Network.SIGNET, spendable.text)
+        fund()
+        val built = WalletFixtures.built()
+        listOf(
+            WalletFixtures.signedLooking(built.psbtBase64),
+            WalletFixtures.changeOneSignatureByte(signed),
+            WalletFixtures.signed(built.psbtBase64, account = 1),
+            WalletFixtures.unsignedHex(built.psbtBase64),
+        ).forEach { bad ->
+            // Not known to have gone, so it stays among the sends that may have.
+            assertFalse(ScannedSends(store, wallets).record(bad, 2))
+            assertEquals(50_000L, coinSats())
+            assertEquals(1, store.history(spendable).getOrThrow().size)
+        }
+    }
+
+    @Test
+    fun `one with a bad signature recorded by an older version can't be sped up`() = runTest {
+        fund()
+        val bad = org.bitcoindevkit.Transaction(WalletFixtures.signedLooking(WalletFixtures.built().psbtBase64).hexToByteArray())
+        store.withWallet(spendable) { wallet, persister ->
+            WalletFixtures.receive(wallet, bad)
+            wallet.persist(persister)
+        }.getOrThrow()
+        val line = store.history(spendable).getOrThrow().single { it.sentSats > 0 }
+
+        assertFalse(line.canSpeedUp)
+        assertTrue(store.bump(spendable, line.txid, 60).exceptionOrNull() is SendRefusal.NotReplaceable)
+    }
+
+    @Test
+    fun `one signed by the wallet's own key can be sped up`() = runTest {
+        wallets.add(Network.SIGNET, spendable.text)
+        fund()
+        assertTrue(ScannedSends(store, wallets).record(signed, 2))
+        val line = store.history(spendable).getOrThrow().single { it.sentSats > 0 }
+
+        assertTrue(line.canSpeedUp)
+        assertEquals(line.txid, store.bump(spendable, line.txid, 60).getOrThrow().replacesTxid)
     }
 }

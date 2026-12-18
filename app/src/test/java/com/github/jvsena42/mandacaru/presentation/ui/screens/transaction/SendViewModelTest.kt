@@ -885,7 +885,7 @@ class SendViewModelTest {
         loaded(WalletFixtures.WPKH)
         // A first send went: its change waits for a block.
         val first = store.build(WalletFixtures.spendable(), SendRequest(OTHER, 30_000, 20)).getOrThrow()
-        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
         // A draft spending that change, as no build here would.
         val onChange = store.withWallet(WalletFixtures.spendable()) { wallet, _ ->
             val change = wallet.listUnspent().single()
@@ -980,7 +980,7 @@ class SendViewModelTest {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
         val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
-        val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
+        val firstHex = WalletFixtures.signed(first.psbtBase64)
         store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
         val file = folder.newFolder().resolve("pending.json")
         pending = PendingSend(file)
@@ -1005,7 +1005,7 @@ class SendViewModelTest {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
         val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 40)).getOrThrow()
-        val firstHex = org.bitcoindevkit.Psbt(first.psbtBase64).use { p -> p.extractTxUncheckedFeeRate().use { it.serialize().toHexString() } }
+        val firstHex = WalletFixtures.signed(first.psbtBase64)
         store.applySent(WalletFixtures.spendable(), firstHex, 2).getOrThrow()
         val vm = viewModel()
 
@@ -1185,7 +1185,7 @@ class SendViewModelTest {
         fund(50_000)
         loaded(WalletFixtures.WPKH)
         val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
-        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
         val vm = viewModel()
         val waiting = vm.uiState.value.history.first()
         // A draft still to be signed, as a build leaves it.
@@ -1209,7 +1209,7 @@ class SendViewModelTest {
         }.getOrThrow()
         loaded(WalletFixtures.WPKH)
         val first = store.build(WalletFixtures.spendable(), com.github.jvsena42.mandacaru.data.wallet.SendRequest(OTHER, 30_000, 20)).getOrThrow()
-        store.applySent(WalletFixtures.spendable(), WalletFixtures.unsignedHex(first.psbtBase64), 2).getOrThrow()
+        store.applySent(WalletFixtures.spendable(), WalletFixtures.signed(first.psbtBase64), 2).getOrThrow()
         val waiting = org.bitcoindevkit.Transaction(WalletFixtures.unsignedHex(first.psbtBase64).hexToByteArray())
             .use { tx -> tx.computeTxid().use { it.toString() } }
         // A new payment from the other coin, with a replaces label it has no right to.

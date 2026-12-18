@@ -66,7 +66,7 @@ object BuiltMatch {
      * Whether the input's signature signs the whole transaction (SIGHASH_ALL, or Taproot's
      * default): any other kind leaves part of it open to change by whoever relays it.
      */
-    private fun signsAll(input: TxIn, type: DescriptorType?): Boolean {
+    internal fun signsAll(input: TxIn, type: DescriptorType?): Boolean {
         val sig = when (type) {
             DescriptorType.PKH -> input.scriptSig.toBytes().let { it.copyOfRange(1, 1 + (it[0].toInt() and BYTE_MASK)) }
             else -> input.witness.firstOrNull() ?: return false

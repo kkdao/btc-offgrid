@@ -239,8 +239,9 @@ class OfflineWalletStore(
      * Records [signedRawHex], a transaction of this wallet that was just sent, as seen but not
      * yet in a block: its coins count as spent and its change as coming, so the next send works
      * with no internet. A later read from the node keeps it until a block has it. Fails, and
-     * records nothing, unless every coin it spends is one this wallet has held: recorded in a
-     * wallet that never had them, it would mark nothing spent.
+     * records nothing, unless every coin it spends is one this wallet has held, as it would
+     * mark nothing spent in another, and every signature is valid for its coin: the node that
+     * took it may not check, and a send recorded here can be built again for the signer.
      */
     suspend fun applySent(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<WalletSummary> =
         withWallet(spendable) { wallet, persister ->
@@ -248,7 +249,7 @@ class OfflineWalletStore(
             summaryOf(wallet)
         }
 
-    /** As [applySent], for a transaction that may not be this wallet's: false, and nothing recorded, when it isn't. */
+    /** As [applySent], for a transaction that may not be this wallet's: false, and nothing recorded, when its coins aren't. */
     suspend fun applyIfHeld(spendable: SpendableDescriptor, signedRawHex: String, nowSeconds: Long): Result<Boolean> =
         withWallet(spendable) { wallet, persister -> applyIfHeld(wallet, persister, signedRawHex, nowSeconds) }
 
@@ -256,6 +257,7 @@ class OfflineWalletStore(
     private fun applyIfHeld(wallet: Wallet, persister: Persister, signedRawHex: String, nowSeconds: Long): Boolean =
         Transaction(signedRawHex.hexToByteArray()).use { tx ->
             if (!tx.input().all { heldCoin(wallet, it.previousOutput) }) return@use false
+            check(SignatureCheck.isValid(tx, wallet)) { "a signature in it isn't valid for the coin it spends" }
             // Recorded once: a second Read the coins again after a cut short first leaves it as is.
             if (tx.computeTxid().use { wallet.getTx(it) } == null) {
                 wallet.applyUnconfirmedTxs(listOf(UnconfirmedTx(tx, nowSeconds.toULong())))

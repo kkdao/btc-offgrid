@@ -10,7 +10,8 @@ class ScannedSends(private val store: OfflineWalletStore, private val wallets: S
 
     /**
      * After [signedRawHex] was sent: marks its coins spent in the kept wallet that has them all.
-     * False when a wallet couldn't be read, so it isn't known whether the coins are its own.
+     * False when a wallet couldn't be read, so it isn't known whether the coins are its own, or
+     * when it spends a kept wallet's coins with a signature that isn't valid for them.
      */
     suspend fun record(signedRawHex: String, nowSeconds: Long): Boolean {
         var isKnown = true
