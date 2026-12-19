@@ -171,6 +171,7 @@ val presentationModule = module {
             onScannedSent = { signedRawHex ->
                 ScannedSends(get(), SavedWallets(get())).record(signedRawHex, System.currentTimeMillis() / MILLIS_PER_SECOND)
             },
+            hasBadSignature = { signedRawHex -> ScannedSends(get(), SavedWallets(get())).hasBadSignature(signedRawHex) },
             runningNode = daemon::runningNode,
         )
     }

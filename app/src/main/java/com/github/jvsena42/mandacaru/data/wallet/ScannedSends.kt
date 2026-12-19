@@ -1,6 +1,9 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bitcoindevkit.Network
+import org.bitcoindevkit.Transaction
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Sends of a transaction scanned or pasted with no build waiting. It may still be one of a wallet
@@ -24,5 +27,26 @@ class ScannedSends(private val store: OfflineWalletStore, private val wallets: S
             }
         }
         return isKnown
+    }
+
+    /**
+     * Whether [signedRawHex], about to be sent, spends only coins of one kept wallet with a
+     * signature that isn't valid for them. False when that can't be found out, also when a read
+     * of the coins keeps the wallet busy: the send then goes as any other.
+     */
+    @OptIn(ExperimentalStdlibApi::class)
+    suspend fun hasBadSignature(signedRawHex: String): Boolean = withTimeoutOrNull(CHECK_LIMIT) {
+        Network.entries.any { network ->
+            wallets.list(network).orEmpty().any { text ->
+                val wallet = (SpendableDescriptor.check(text, network) as? SpendableCheck.Usable)?.descriptor
+                wallet != null && store.withWallet(wallet) { held, _ ->
+                    Transaction(signedRawHex.hexToByteArray()).use { SignatureCheck.isBad(it, held) }
+                }.getOrDefault(false)
+            }
+        }
+    } ?: false
+
+    private companion object {
+        val CHECK_LIMIT = 3.seconds
     }
 }

@@ -86,6 +86,7 @@ class WholePaymentTest {
             FakeFlorestaRpc(), DefaultQrTransactionScanner(), BdkTransactionDecoder(), radio, settings, RadioLog(), dispatcher, pending,
             onBuiltSent = { wallet, hex -> store.applySent(wallet, hex, 2).map { } },
             onScannedSent = { hex -> ScannedSends(store, wallets).record(hex, 2) },
+            hasBadSignature = { hex -> ScannedSends(store, wallets).hasBadSignature(hex) },
         )
 
         fun close() {
@@ -309,6 +310,26 @@ class WholePaymentTest {
         assertTrue(phone.confirm.uiState.value.isRadioResultGood)
         assertEquals("", phone.send.uiState.value.address)
         assertEquals("", phone.send.uiState.value.amount)
+    }
+
+    @Test
+    fun `a scanned one with a made up signature over the wallet's coins never leaves`() = runTest(dispatcher) {
+        start()
+        val psbt = build()!!
+        startOver()
+        scan(WalletFixtures.signedLooking(psbt))
+        sendByRadio()
+        val sheet = phone.confirm.uiState.value
+        assertTrue(sheet.radioResult, sheet.radioResult.contains("isn't valid for your coin"))
+        assertTrue(!sheet.isRadioResultGood)
+        assertTrue(radio.sent.isEmpty())
+        assertTrue("it has no say in the next build", phone.pending.tried.all.value.isEmpty())
+
+        // The same one, signed for real, still goes.
+        scan(WalletFixtures.signed(psbt))
+        sendByRadio()
+        assertTrue(phone.confirm.uiState.value.isRadioResultGood)
+        assertEquals(1, network.size)
     }
 
     @Test

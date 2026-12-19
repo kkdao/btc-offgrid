@@ -73,7 +73,20 @@ class SignatureCheckTest {
                 Transaction(signed.hexToByteArray()).use { tx ->
                     assertTrue(kind, tx.input()[0].let { it.witness.isNotEmpty() || it.scriptSig.toBytes().isNotEmpty() })
                     assertFalse(kind, SignatureCheck.isValid(tx, lastWatch))
+                    // But the network may take it, so it isn't called bad.
+                    assertFalse(kind, SignatureCheck.isBad(tx, lastWatch))
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `each kind of wallet calls only a wrong signature bad`() {
+        kinds.forEach { (kind, purpose) ->
+            withSigned(kind, purpose) { _, _, signed ->
+                Transaction(signed.hexToByteArray()).use { assertFalse(kind, SignatureCheck.isBad(it, lastWatch)) }
+                Transaction(WalletFixtures.changeOneSignatureByte(signed).hexToByteArray())
+                    .use { assertTrue(kind, SignatureCheck.isBad(it, lastWatch)) }
             }
         }
     }

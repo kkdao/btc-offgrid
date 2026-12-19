@@ -66,6 +66,8 @@ class TransactionViewModel(
      * them, if one does; false when that couldn't be found out.
      */
     onScannedSent: suspend (signedRawHex: String) -> Boolean = { true },
+    /** Whether a transaction not built here spends a kept wallet's coins with a signature that isn't valid for them. */
+    private val hasBadSignature: suspend (signedRawHex: String) -> Boolean = { false },
     /** The node running on this phone; a local broadcast checks its network and posts to it. */
     private val runningNode: () -> RunningNode? = { null },
 ) : ViewModel() {
@@ -236,11 +238,7 @@ class TransactionViewModel(
         val exit = press.exit
         run {
             val network = runSuspendCatching { offgridSettings.network() }.getOrNull()
-            val refusal = if (network == null) {
-                "Couldn't read this phone's bitcoin network setting."
-            } else {
-                otherNetwork(draft, network.name) ?: shownForOther(decoded, network.name)
-            }
+            val refusal = radioRefusal(decoded, draft, network?.name, hasBadSignature)
             // Kept before the first part leaves: from then on the exit may have it, whatever comes back.
             val attempt = if (refusal == null) pending.tried.start(draft, decoded) else null
             if (network == null || attempt == null) {
@@ -741,6 +739,10 @@ class TransactionViewModel(
                 }
                 return
             }
+            badSignature(decoded, draft, hasBadSignature)?.let { why ->
+                _uiState.update { it.withSendProblem(decoded, why).copy(isBroadcasting = false) }
+                return
+            }
             // Kept before the node gets it: its answer can be lost after it passed it on.
             val attempt = pending.tried.start(draft, decoded)
             if (attempt == null) {
@@ -836,6 +838,10 @@ private fun failureText(error: Throwable): String {
     }
 }
 
+private const val BAD_SIGNATURE =
+    "A signature in this transaction isn't valid for your coin, so it can never go through. Nothing was sent." +
+        " Sign it again on your signer, then scan it again."
+
 private const val NOT_KEPT =
     "Couldn't save on this phone that this is being sent, so nothing was sent. Free some space and try again."
 
@@ -912,6 +918,29 @@ private fun shownForOther(decoded: DecodedTransaction, network: String?): String
     return "Its addresses were shown for ${shown.lowercase()}, but this send goes to ${network?.lowercase()}." +
         " Nothing was sent. Scan it again."
 }
+
+/** Why [decoded] isn't sent by radio after all, read as the send starts, or null; [network] is this phone's. */
+private suspend fun radioRefusal(
+    decoded: DecodedTransaction,
+    draft: PendingSend.Draft?,
+    network: String?,
+    hasBadSignature: suspend (signedRawHex: String) -> Boolean,
+): String? = if (network == null) {
+    "Couldn't read this phone's bitcoin network setting."
+} else {
+    otherNetwork(draft, network) ?: shownForOther(decoded, network) ?: badSignature(decoded, draft, hasBadSignature)
+}
+
+/**
+ * Why [decoded], not built here, can never go through, or null: the node and the exit may take
+ * it and say sent. With a [draft], its signatures were checked against that already.
+ */
+private suspend fun badSignature(
+    decoded: DecodedTransaction,
+    draft: PendingSend.Draft?,
+    hasBadSignature: suspend (signedRawHex: String) -> Boolean,
+): String? =
+    BAD_SIGNATURE.takeIf { draft == null && runSuspendCatching { hasBadSignature(decoded.rawHex.trim()) }.getOrDefault(false) }
 
 private fun TransactionUiState.radioRefused(why: String, rawHex: String) =
     if (decodedTx?.rawHex != rawHex) {

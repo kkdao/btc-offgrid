@@ -76,6 +76,7 @@ class BuiltSendCheckTest {
     private val recorded = mutableListOf<Pair<SpendableDescriptor, String>>()
     private val scannedSent = mutableListOf<String>()
     private var scannedIsKnown = true
+    private var isBadlySigned = false
     private var recordResult: Result<Unit> = Result.success(Unit)
 
     // What was kept with the draft while the wallet recorded it.
@@ -127,6 +128,7 @@ class BuiltSendCheckTest {
                 scannedSent += hex
                 scannedIsKnown
             },
+            hasBadSignature = { isBadlySigned },
             runningNode = { node },
         )
         dispatcher.scheduler.advanceUntilIdle()
@@ -1516,6 +1518,27 @@ class BuiltSendCheckTest {
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(listOf(hex, hex), scannedSent)
         assertTrue(pending.tried.all.value.isEmpty())
+    }
+
+    @Test
+    fun `one not built here with a bad signature isn't given to this phone's node`() {
+        val hex = signedHex(build().psbtBase64)
+        val txid = org.bitcoindevkit.Transaction(hex.hexToByteArray()).use { it.computeTxid().toString() }
+        nodeAnswersWith(txid)
+        isBadlySigned = true
+        viewModel.onAction(TransactionAction.OnRawTxChanged(hex))
+        viewModel.onAction(TransactionAction.OnClickBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(told(), told().contains("isn't valid for your coin"))
+        assertFalse(viewModel.uiState.value.isBroadcasting)
+        assertEquals("", viewModel.uiState.value.broadcastResult)
+        assertTrue(scannedSent.isEmpty())
+        assertTrue(pending.tried.all.value.isEmpty())
+
+        isBadlySigned = false
+        viewModel.onAction(TransactionAction.OnClickBroadcast)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(txid, viewModel.uiState.value.broadcastResult)
     }
 
     @Test

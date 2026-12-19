@@ -40,9 +40,22 @@ internal object SignatureCheck {
      * for a signature that doesn't sign the whole transaction.
      */
     fun isValid(signed: Transaction, wallet: Wallet): Boolean = runCatching {
-        val type = Descriptor(wallet.publicDescriptor(KeychainKind.EXTERNAL), wallet.network().kind()).use { it.descType() }
+        val type = typeOf(wallet)
         signed.input().all { BuiltMatch.signsAll(it, type) } && isValid(signed, psbtOf(signed, wallet, type), type)
     }.getOrDefault(false)
+
+    /**
+     * Whether every coin [signed] spends is one [wallet] has held and a signature is missing or
+     * wrong for its coin, so it can never go through. Not the opposite of [isValid]: false when
+     * that can't be told, and for a real signature that leaves part of the transaction open.
+     */
+    fun isBad(signed: Transaction, wallet: Wallet): Boolean = runCatching {
+        val type = typeOf(wallet)
+        !isValid(signed, psbtOf(signed, wallet, type), type)
+    }.getOrDefault(false)
+
+    private fun typeOf(wallet: Wallet): DescriptorType =
+        Descriptor(wallet.publicDescriptor(KeychainKind.EXTERNAL), wallet.network().kind()).use { it.descType() }
 
     /** The PSBT of [tx] with its signatures left out, each coin it spends taken from [wallet]. */
     fun psbtOf(tx: Transaction, wallet: Wallet, type: DescriptorType): String {

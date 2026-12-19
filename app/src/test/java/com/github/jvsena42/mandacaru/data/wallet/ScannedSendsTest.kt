@@ -1,7 +1,16 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.bitcoindevkit.BlockHash
+import org.bitcoindevkit.BlockId
 import org.bitcoindevkit.KeychainKind
 import org.bitcoindevkit.Network
 import org.junit.Assert.assertEquals
@@ -11,8 +20,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlin.time.Duration.Companion.minutes
 
-@OptIn(ExperimentalStdlibApi::class)
+@OptIn(ExperimentalStdlibApi::class, ExperimentalCoroutinesApi::class)
 class ScannedSendsTest {
 
     @get:Rule
@@ -25,6 +35,9 @@ class ScannedSendsTest {
     private val signed = WalletFixtures.signed(WalletFixtures.built().psbtBase64)
 
     private suspend fun coinSats(): Long = store.summary(spendable).getOrThrow().let { it.confirmedSats + it.pendingSats }
+
+    // The check has a time limit: its file work must run on the same clock, or the test's jumps past it.
+    private fun TestScope.onTestClock() = OfflineWalletStore(folder.root, StandardTestDispatcher(testScheduler))
 
     // The same coin as [WalletFixtures.built] spends.
     private suspend fun fund() = store.withWallet(spendable) { wallet, persister ->
@@ -79,6 +92,44 @@ class ScannedSendsTest {
             assertEquals(50_000L, coinSats())
             assertEquals(1, store.history(spendable).getOrThrow().size)
         }
+    }
+
+    @Test
+    fun `a bad signature over a kept wallet's coins is told, a good one and other people's coins aren't`() = runTest {
+        val psbt = WalletFixtures.built().psbtBase64
+        val bad = listOf(WalletFixtures.signedLooking(psbt), WalletFixtures.changeOneSignatureByte(signed), WalletFixtures.unsignedHex(psbt))
+        wallets.add(Network.SIGNET, spendable.text)
+        val before = ScannedSends(onTestClock(), wallets)
+        (bad + signed).forEach { assertFalse("not this wallet's coin yet", before.hasBadSignature(it)) }
+        fund()
+        // Opened after the coin came: a store keeps its wallet open and wouldn't see it.
+        val sends = ScannedSends(onTestClock(), wallets)
+        bad.forEach { assertTrue(sends.hasBadSignature(it)) }
+        assertFalse(sends.hasBadSignature(signed))
+        assertEquals("only looked at", 50_000L, coinSats())
+    }
+
+    @Test
+    fun `with a wallet or list that can't be read no signature is called bad`() = runTest {
+        val bad = WalletFixtures.signedLooking(WalletFixtures.built().psbtBase64)
+        wallets.add(Network.SIGNET, spendable.text)
+        File(folder.root, spendable.fileKey + ".sqlite").writeText("not a wallet file at all")
+        assertFalse(ScannedSends(onTestClock(), wallets).hasBadSignature(bad))
+        preferences.failReads = true
+        assertFalse(ScannedSends(onTestClock(), wallets).hasBadSignature(bad))
+    }
+
+    @Test
+    fun `a wallet busy with a long read holds a send up for seconds only`() = runTest {
+        val busy = OfflineWalletStore(folder.root, StandardTestDispatcher(testScheduler), peersRead = { _, _, _ -> awaitCancellation() })
+        wallets.add(Network.SIGNET, spendable.text)
+        val genesis = BlockId(0u, BlockHash.fromString("00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"))
+        val read = launch { busy.syncFromPeers(spendable, genesis, 30.minutes) }
+        runCurrent()
+        assertFalse(ScannedSends(busy, wallets).hasBadSignature(WalletFixtures.signedLooking(WalletFixtures.built().psbtBase64)))
+        assertTrue("$currentTime", currentTime in 1..5_000)
+        assertTrue(read.isActive)
+        read.cancel()
     }
 
     @Test
