@@ -8,9 +8,9 @@ val localProperties = Properties().apply {
 
 fun signingProperty(key: String): String? = localProperties.getProperty(key) ?: System.getenv(key)
 
-// A test build of a commit says so: -PtestBuild=<short commit> gives "0.1.1-beta-test-<commit>",
+// A test build of a commit says so: -PtestBuild=<short commit> gives "0.1.2-beta-test-<commit>",
 // shown in Settings and in the APK's file name, so it is never taken for the release.
-val appVersionName = "0.1.1-beta" + (findProperty("testBuild")?.let { "-test-$it" } ?: "")
+val appVersionName = "0.1.2-beta" + (findProperty("testBuild")?.let { "-test-$it" } ?: "")
 
 plugins {
     alias(libs.plugins.android.application)
@@ -26,7 +26,7 @@ android {
         applicationId = "com.github.kkdao.btcoffgrid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 43
+        versionCode = 44
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
