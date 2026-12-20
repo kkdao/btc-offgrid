@@ -4,7 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, 'ci/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -74,8 +74,4 @@ jobs:
             app/build/test-results/
           if-no-files-found: ignore
 
-# The instrumented (androidTest) suite is not run in CI yet. The APK ships
-# arm64-v8a and x86_64 native libs, so it could run on an x86_64 emulator
-# with KVM on a GitHub-hosted Linux runner; until that job exists, run them
-# on a device or emulator:
-#   ./gradlew connectedDebugAndroidTest
+# The instrumented (androidTest) suite runs on an emulator, in emulator.yml.
