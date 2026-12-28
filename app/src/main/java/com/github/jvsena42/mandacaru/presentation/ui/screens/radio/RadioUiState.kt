@@ -58,6 +58,8 @@ data class RadioUiState(
 
 /**
  * A name shown for the radio [radioId], not written yet: [to] in place of [from], the name the
- * radio gave. [address] is the Bluetooth address the phone was connected to when it was shown.
+ * radio gave. [address] is the Bluetooth address of the radio last tapped on the Radio tab when
+ * it was shown, null when none was tapped since the tab's state was made, as for a radio the
+ * app connected to by itself when it started.
  */
 data class RadioNameOffer(val radioId: Long, val from: String, val to: String, val isTakeOff: Boolean, val address: String? = null)

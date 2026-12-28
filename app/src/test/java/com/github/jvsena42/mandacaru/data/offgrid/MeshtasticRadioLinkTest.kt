@@ -256,15 +256,25 @@ class MeshtasticRadioLinkTest {
     }
 
     /** Runs the steps of a rename against a radio that answers [owner], and notes what was written and noted. */
-    private class Rename(val owner: org.meshtastic.proto.User?, val isStillConnected: Boolean = true, val confirms: Boolean = true) {
+    private class Rename(
+        val owner: org.meshtastic.proto.User?,
+        val isStillConnected: Boolean = true,
+        val confirms: Boolean = true,
+        val isStillWanted: Boolean = true,
+    ) {
         val written = mutableListOf<org.meshtastic.proto.User>()
         val noted = mutableListOf<OwnName>()
 
         /** Both kinds in the order they happened. */
         val events = mutableListOf<String>()
+
+        /** One entry each time the caller was asked: whether the radio had answered by then, and the events before it. */
+        val asks = mutableListOf<Pair<Boolean, List<String>>>()
+        private var hasAnswered = false
         suspend fun run(from: String, to: String) = RenameSteps(
-            read = { owner },
+            read = { hasAnswered = true; owner },
             isStillConnected = { isStillConnected },
+            isStillWanted = { asks.add(hasAnswered to events.toList()); isStillWanted },
             write = { written.add(it); events.add("write"); confirms },
             onName = { noted.add(it); events.add("name $it") },
         ).rename(from, to)
@@ -288,6 +298,8 @@ class MeshtasticRadioLinkTest {
         assertEquals(RadioNameResult.Differs("Valley road"), rename.run("Hilltop", "Hilltop btc exit"))
         assertTrue(rename.written.isEmpty())
         assertEquals(listOf(OwnName("Valley road", isAnswered = true)), rename.noted)
+        // The caller is asked last: another name is noted whether or not the write is still wanted.
+        assertTrue(rename.asks.isEmpty())
     }
 
     @Test
@@ -301,6 +313,19 @@ class MeshtasticRadioLinkTest {
         val other = Rename(ownerNamed("Valley"), isStillConnected = false)
         assertEquals(RadioNameResult.NotSent, other.run("Hilltop", "Hilltop btc exit"))
         assertTrue(other.events.isEmpty())
+        // The caller is not asked about a radio that is not the connected one any more.
+        assertTrue(rename.asks.isEmpty() && other.asks.isEmpty())
+    }
+
+    @Test
+    fun `a write the caller no longer wants once the radio gave its name is not sent`() = runTest {
+        val rename = Rename(ownerNamed("Hilltop"), isStillWanted = false)
+
+        assertEquals(RadioNameResult.Dropped, rename.run("Hilltop", "Hilltop btc exit"))
+        // Nothing left the phone, and the name read at the connection still stands.
+        assertTrue(rename.events.isEmpty())
+        // Asked once, and only after the radio had given its name: a no that came during the read counts.
+        assertEquals(listOf(true to emptyList<String>()), rename.asks)
     }
 
     @Test
@@ -309,6 +334,8 @@ class MeshtasticRadioLinkTest {
         assertEquals(RadioNameResult.Sent, confirmed.run("Hilltop", "Hilltop btc exit"))
         assertEquals(listOf(ownerNamed("Hilltop btc exit")), confirmed.written)
         assertEquals(listOf("name ${OwnName.UNKNOWN}", "write"), confirmed.events)
+        // The caller was asked once, after the radio's answer and before anything was noted or written.
+        assertEquals(listOf(true to emptyList<String>()), confirmed.asks)
 
         val unconfirmed = Rename(ownerNamed("Hilltop"), confirms = false)
         assertEquals(RadioNameResult.NotConfirmed, unconfirmed.run("Hilltop", "Hilltop btc exit"))

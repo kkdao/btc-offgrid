@@ -70,6 +70,12 @@ sealed interface RadioNameResult {
     /** Nothing was sent: that radio was not the one connected, or it did not give its name. */
     data object NotSent : RadioNameResult
 
+    /**
+     * Nothing was sent: by the time the write was due the caller no longer wanted it. A radio
+     * was picked on the Radio tab by then, or the phone was no exit any more.
+     */
+    data object Dropped : RadioNameResult
+
     /** The radio did not confirm: it may have the old name or the new one. */
     data object NotConfirmed : RadioNameResult
 

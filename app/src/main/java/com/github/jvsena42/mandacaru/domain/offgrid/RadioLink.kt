@@ -71,9 +71,11 @@ interface RadioLink {
     /**
      * Reads the name of the radio [radioId] from the radio itself and, only when it reads [from],
      * writes [to] in its place, with nothing else about the radio changed. A radio restarts after
-     * its name changed. Nothing is sent unless that radio is the one connected.
+     * its name changed. Nothing is sent unless that radio is the one connected. [isStillWanted]
+     * is asked once more after the radio gave its name, with nothing waited for between that
+     * and the write: a no then gives [RadioNameResult.Dropped].
      */
-    suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult
+    suspend fun rename(radioId: Long, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult
 }
 
 /** How a write of one radio setting ended. */

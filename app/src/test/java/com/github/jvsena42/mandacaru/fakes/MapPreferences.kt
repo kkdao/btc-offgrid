@@ -11,11 +11,15 @@ class MapPreferences : PreferencesDataSource {
     /** Every string read throws, as storage that can't be read. */
     var failReads = false
 
-    /** How many strings were read so far, and the count from which on a read throws. */
+    /** How many string reads were let through or refused by [failReadsFrom], and the count from which on a read throws. */
     var stringReads = 0
     var failReadsFrom = Int.MAX_VALUE
+
+    /** Runs before every string read, for a read that takes its time. */
+    var beforeRead: suspend () -> Unit = {}
     override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
     override suspend fun getString(key: PreferenceKeys, defaultValue: String): String {
+        beforeRead()
         check(!failReads && stringReads++ < failReadsFrom) { "storage can't be read" }
         return strings[key] ?: defaultValue
     }

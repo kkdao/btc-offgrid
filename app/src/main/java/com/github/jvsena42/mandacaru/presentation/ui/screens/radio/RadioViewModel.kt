@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
+import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -138,9 +139,7 @@ class RadioViewModel(
             regions = link.regions,
             isSettingRegion = local.isSettingRegion,
             regionMessage = local.regionMessage,
-            // Like a pairing code: an offer shows only beside the radio it was made for.
-            // Naming is an exit's to do: the offer goes with the role. Taking the name off is anyone's.
-            nameOffer = local.nameOffer?.takeIf { it.radioId == radio.ownRadio?.id && (it.isTakeOff || chosen.isExit) },
+            nameOffer = shownOffer(local.nameOffer, radio.ownRadio, chosen.isExit),
             isSettingName = local.isSettingName,
             nameMessage = local.nameMessage,
             isCheckingExit = local.isCheckingExit,
@@ -281,7 +280,8 @@ class RadioViewModel(
         val own = link.ownRadio.value ?: return
         val from = own.nameRead ?: return
         if (!isTakeOff && !settings.exitMode.value) return
-        if (isWritingSetting(local.value) || local.value.nameOffer?.radioId == own.id) return
+        // An offer that is kept but not on the tab, left from an earlier name or role, does not stand in the way.
+        if (isWritingSetting(local.value) || shownOffer(local.value.nameOffer, own, settings.exitMode.value) != null) return
         val address = local.value.connectedAddress
         viewModelScope.launch {
             val offer = runSuspendCatching { nameOfferOf(own.id, from, isTakeOff, address) }
@@ -320,17 +320,22 @@ class RadioViewModel(
      * the offer was worked out from, nothing is written and the new offer is shown.
      */
     private fun setName(shownRadioId: Long, shownName: String) {
-        val offer = local.value.nameOffer?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
-        // An offer left from a radio that is not the connected one any more was not on screen.
-        if (link.ownRadio.value?.id != offer.radioId || isWritingSetting(local.value)) return
-        if (!offer.isTakeOff && !settings.exitMode.value) return
+        // Only an offer that is on the tab can be confirmed.
+        val offer = shownOffer(local.value.nameOffer, link.ownRadio.value, settings.exitMode.value)
+            ?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
+        if (isWritingSetting(local.value)) return
+        // The yes holds for the radio picked on this tab when it was given, and for naming only while
+        // this phone stays an exit. The link itself writes only to the client it read the name from.
+        val isStillWanted = { offer.address == local.value.connectedAddress && (offer.isTakeOff || settings.exitMode.value) }
         local.update { it.copy(isSettingName = true) }
         viewModelScope.launch {
             val isKept = offer.isTakeOff || runSuspendCatching { names?.save(offer.radioId, offer.from) }.getOrNull() == true
-            val result = if (!isKept) {
-                null
-            } else {
-                runSuspendCatching { link.rename(offer.radioId, offer.from, offer.to) }.getOrDefault(RadioNameResult.NotConfirmed)
+            val result = when {
+                !isKept -> null
+                // Keeping the old name took time. The link asks once more, right before its write.
+                !isStillWanted() -> RadioNameResult.Dropped
+                else -> runSuspendCatching { link.rename(offer.radioId, offer.from, offer.to, isStillWanted) }
+                    .getOrDefault(RadioNameResult.NotConfirmed)
             }
             // The radio has another name than the one shown: the user is shown what that one would become.
             var isKeptUnreadable = false
@@ -343,7 +348,7 @@ class RadioViewModel(
             val keptText = if (isKeptUnreadable) ", and the name kept for it could not be read" else ""
             log.add("Radio: name ${offer.to} for ${radioIdText(offer.radioId)} ${nameResultText(result)}$keptText")
             // No new offer because the kept name could not be read: said, not left as "no offer".
-            val text = nameMessage(result, offer, again) + if (isKeptUnreadable) " $KEPT_NAME_UNREADABLE" else ""
+            val text = nameMessage(result, offer) + if (isKeptUnreadable) " $KEPT_NAME_UNREADABLE" else ""
             local.update { now ->
                 // Shown only while the user stays with that radio, like a pairing result.
                 val isSameRadio = offer.address == now.connectedAddress
@@ -355,6 +360,7 @@ class RadioViewModel(
     private fun nameResultText(result: RadioNameResult?): String = when (result) {
         RadioNameResult.Sent -> "sent"
         RadioNameResult.NotSent -> "not sent, the radio was not connected or did not give its name"
+        RadioNameResult.Dropped -> "not sent, a radio was picked on the Radio tab meanwhile or this phone is no exit any more"
         RadioNameResult.NotConfirmed -> "not confirmed by the radio"
         is RadioNameResult.Differs ->
             if (result.name.isEmpty()) "not sent, the radio now gives no name" else "not sent, the radio's name is now ${result.name}"
@@ -484,9 +490,10 @@ class RadioViewModel(
 
         /**
          * What the screen says after a name was tried. [result] is null when the radio's old name
-         * could not be kept, so nothing was sent; [again] is the offer shown next, when there is one.
+         * could not be kept, so nothing was sent. The words point at no offer: one made for the
+         * radio's new name can be cancelled or leave the tab while they stay.
          */
-        fun nameMessage(result: RadioNameResult?, offer: RadioNameOffer, again: RadioNameOffer? = null): String {
+        fun nameMessage(result: RadioNameResult?, offer: RadioNameOffer): String {
             val radio = radioIdText(offer.radioId)
             return when (result) {
                 RadioNameResult.Sent ->
@@ -494,6 +501,9 @@ class RadioViewModel(
                         "Once it is connected again, the name line shows the name the radio has."
                 RadioNameResult.NotSent ->
                     "No change was sent to radio $radio: it is not the radio connected now, or it did not give its name."
+                // Shown only while the radio picked on this tab is the same, so what changed is the role.
+                RadioNameResult.Dropped ->
+                    "No name was sent to radio $radio: this phone was switched off as an exit before the name was written."
                 RadioNameResult.NotConfirmed ->
                     "Radio $radio did not confirm the name \"${offer.to}\": it may have it, or still the earlier name. " +
                         "Connect again to read it."
@@ -505,7 +515,6 @@ class RadioViewModel(
                         "Radio $radio now gives the name \"${result.name}\", so nothing was sent."
                     }
                     when {
-                        again != null -> "$gives Read the new name below."
                         offer.isTakeOff && !isTagged -> "The exit name is already off radio $radio. Nothing was sent."
                         !offer.isTakeOff && isTagged -> "Radio $radio is already named as an exit. Nothing was sent."
                         else -> gives
@@ -533,6 +542,15 @@ data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
 
 /** Added where the advice is something to do on the exit phone: a stranger's exit is not the user's to fix. */
 private const val NOT_YOURS = "If this is someone else's exit, pick another."
+
+/**
+ * A name offer as the tab shows it: beside the radio it was made for, only while that radio's
+ * own answer on this connection is still the name it was worked out from, and, for naming,
+ * only on an exit. Taking the name off is anyone's. An offer the tab does not show cannot be
+ * confirmed.
+ */
+internal fun shownOffer(offer: RadioNameOffer?, own: OwnRadio?, isExit: Boolean): RadioNameOffer? =
+    offer?.takeIf { own != null && it.radioId == own.id && it.from == own.nameRead && (it.isTakeOff || isExit) }
 
 /** The words for what [exitId] answered when asked which network its node runs. */
 internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {

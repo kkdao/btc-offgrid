@@ -237,11 +237,17 @@ class MeshtasticRadioLink(
      * The owner record the radio answered with goes back whole, with only the long name replaced.
      * After a write that may have left, the name counts as not read until the next connection.
      */
-    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult = nameLock.withLock {
+    override suspend fun rename(
+        radioId: Long,
+        from: String,
+        to: String,
+        isStillWanted: () -> Boolean,
+    ): RadioNameResult = nameLock.withLock {
         val current = connectedTo(radioId) ?: return@withLock RadioNameResult.NotSent
         RenameSteps(
             read = { (runSuspendCatching { current.admin.getOwner() }.getOrNull() as? AdminResult.Success)?.value },
             isStillConnected = { connectedTo(radioId) === current },
+            isStillWanted = isStillWanted,
             write = { runSuspendCatching { current.admin.setOwner(it) }.getOrNull() is AdminResult.Success },
             onName = { ownName.value = it },
         ).rename(from, to)
@@ -630,12 +636,14 @@ internal data class OwnName(val name: String?, val isAnswered: Boolean) {
 /**
  * The steps of a rename, in the one order that is safe. [read] asks the radio for its owner
  * record, null when it gave none. [isStillConnected] says whether that radio is still the one
- * connected. [write] sends an owner record and says whether the radio confirmed. [onName] is
- * told what is known of the radio's name from then on.
+ * connected. [isStillWanted] says whether the caller still wants the write. [write] sends an
+ * owner record and says whether the radio confirmed. [onName] is told what is known of the
+ * radio's name from then on.
  */
 internal class RenameSteps(
     private val read: suspend () -> User?,
     private val isStillConnected: () -> Boolean,
+    private val isStillWanted: () -> Boolean,
     private val write: suspend (User) -> Boolean,
     private val onName: (OwnName) -> Unit,
 ) {
@@ -643,7 +651,9 @@ internal class RenameSteps(
      * Writes [to] in place of [from]. Nothing is written when the radio gives no record. The
      * read took time, so its answer is used only when that radio is still the connected one:
      * otherwise nothing is noted or written. A name other than [from] is noted and not written
-     * over. From the write on nothing is known of the name until the next connection reads it.
+     * over. The caller is asked last whether it still wants the write, and nothing is waited
+     * for between its yes and the write. From the write on nothing is known of the name until
+     * the next connection reads it.
      */
     suspend fun rename(from: String, to: String): RadioNameResult {
         val owner = read() ?: return RadioNameResult.NotSent
@@ -654,6 +664,7 @@ internal class RenameSteps(
             onName(OwnName(name, isAnswered = true))
             return RadioNameResult.Differs(name.orEmpty())
         }
+        if (!isStillWanted()) return RadioNameResult.Dropped
         onName(OwnName.UNKNOWN)
         return if (write(MeshtasticRadioLink.withLongName(owner, to))) RadioNameResult.Sent else RadioNameResult.NotConfirmed
     }

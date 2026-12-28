@@ -544,6 +544,183 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a name confirmed for one radio is not written to another connected while the old name was kept`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        prefs.beforeRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        // Another radio, which gives the same id and the same name.
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T-Echo", "AA:02", -70)))
+        prefs.beforeRead = {}
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertFalse(state.isSettingName)
+        assertEquals("", state.nameMessage)
+    }
+
+    @Test
+    fun `nor to another radio connected while the first was asked for its name`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        link.onNameRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T-Echo", "AA:02", -70)))
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertFalse(state.isSettingName)
+        assertTrue(state.logLines.last(), state.logLines.last().endsWith("not sent, a radio was picked on the Radio tab meanwhile or this phone is no exit any more"))
+        // Nothing is said about the first radio beside the one picked since.
+        assertEquals("", state.nameMessage)
+    }
+
+    @Test
+    fun `a radio is not named once exit mode went off while the old name was kept`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        prefs.beforeRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        prefs.beforeRead = {}
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertFalse(state.isSettingName)
+        assertTrue(state.nameMessage, state.nameMessage.contains("this phone was switched off as an exit before the name was written"))
+    }
+
+    @Test
+    fun `nor once exit mode went off while the radio was asked for its name`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        link.onNameRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertTrue(state.nameMessage, state.nameMessage.contains("this phone was switched off as an exit before the name was written"))
+    }
+
+    @Test
+    fun `a radio renamed elsewhere while exit mode went off is told its name changed and offered nothing`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        link.onNameRead = { gate.await() }
+        link.nameOnRadio = "Valley"
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        gate.complete(Unit)
+        idle()
+
+        // No name is offered to a phone that is no exit, and the words point at none.
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+        assertTrue(state.nameMessage, state.nameMessage.endsWith("now gives the name \"Valley\", so nothing was sent."))
+    }
+
+    @Test
+    fun `the exit name still comes off when exit mode goes off meanwhile`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        link.onNameRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(listOf(Triple(RADIO, "Hilltop btc exit", "Hilltop")), link.nameWrites)
+    }
+
+    @Test
+    fun `an offer leaves the tab and cannot be confirmed until this connection gave the name it was made from`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertNotNull(state.nameOffer)
+
+        // The same radio connected again by itself: its name is not read yet.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = null, isNameAnswered = false)
+        idle()
+        assertNull(state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+
+        // The read ended with no name.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = null, isNameAnswered = true)
+        idle()
+        assertNull(state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+
+        // It gives the name the offer was made from: the offer is back, and nothing was written meanwhile.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = "Hilltop", isNameAnswered = true)
+        idle()
+        assertEquals("Hilltop btc exit", state.nameOffer?.to)
+        assertTrue(link.nameWrites.isEmpty())
+
+        // It gives another name now.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = "Valley", isNameAnswered = true)
+        idle()
+        assertNull(state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(link.nameWrites.isEmpty())
+
+        // The offer left behind does not stand in the way of a new one.
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertEquals("Valley btc exit", state.nameOffer?.to)
+    }
+
+    @Test
+    fun `a naming offer left when exit mode went off does not block taking the exit name off`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        idle()
+        assertNull(state.nameOffer)
+        // Named from another phone meanwhile.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = "Hilltop btc exit", isNameAnswered = true)
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+
+        assertEquals("Hilltop", state.nameOffer?.to)
+    }
+
+    @Test
     fun `only the name on screen, for the radio on screen, is ever written`() {
         exitWithRadioNamed("Hilltop")
         // No offer yet: a confirm has nothing to confirm.
@@ -811,7 +988,9 @@ class RadioViewModelTest {
         nameGate.complete(Unit)
         idle()
 
-        // A region is on its way: the name that was offered before is not written.
+        // A region is on its way: the name that was offered before is not written. The radio
+        // gave its name again first: nothing is known of it after a write.
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, nameRead = "Hilltop")
         viewModel.onAction(RadioAction.OnClickNameAsExit)
         idle()
         assertNotNull(state.nameOffer)

@@ -97,11 +97,23 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     val nameWrites = mutableListOf<Triple<Long, String, String>>()
     var onRename: suspend (to: String) -> RadioNameResult = { RadioNameResult.Sent }
 
-    /** Like the real link: nothing is written unless the radio's own name is still [from]. */
-    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult {
+    /** Runs while the radio is asked for its name right before a write. */
+    var onNameRead: suspend () -> Unit = {}
+
+    /**
+     * Like the real link: nothing is written unless the radio's own name is still [from] and the
+     * caller still wants it, another name is noted, and nothing is known of the name after a write.
+     */
+    override suspend fun rename(radioId: Long, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult {
         if (ownRadio.value?.id != radioId) return RadioNameResult.NotSent
+        onNameRead()
         val name = nameOnRadio ?: return RadioNameResult.NotSent
-        if (name != from) return RadioNameResult.Differs(name)
+        if (name != from) {
+            ownRadio.value = ownRadio.value?.copy(nameRead = name, isNameAnswered = true)
+            return RadioNameResult.Differs(name)
+        }
+        if (!isStillWanted()) return RadioNameResult.Dropped
+        ownRadio.value = ownRadio.value?.copy(nameRead = null, isNameAnswered = false)
         nameWrites.add(Triple(radioId, from, to))
         return onRename(to).also { if (it == RadioNameResult.Sent) nameOnRadio = to }
     }
