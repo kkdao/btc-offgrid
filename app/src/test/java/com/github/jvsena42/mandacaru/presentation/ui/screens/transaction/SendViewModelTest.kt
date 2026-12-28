@@ -212,6 +212,20 @@ class SendViewModelTest {
         runCurrent()
         assertEquals(null, vm.uiState.value.askingConfirmTxid)
         assertEquals(1, vm.uiState.value.confirmTexts.size)
+        // A late answer to the question that was let go is not shown.
+        val late = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(link.sent.last().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk
+        assertEquals("ef".repeat(32), late.txid.joinToString("") { "%02x".format(it) })
+        link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Confirmation(
+                    late.attempt, late.txid, com.github.jvsena42.mandacaru.domain.offgrid.TxState.CONFIRMED, 13,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(1, vm.uiState.value.confirmTexts.size)
 
         // An ask that still waits lets go too, so the exit can be asked again under its new key.
         val other = "cd".repeat(32)
