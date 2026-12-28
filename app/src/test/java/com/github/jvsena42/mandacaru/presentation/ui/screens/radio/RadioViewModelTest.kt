@@ -865,6 +865,8 @@ class RadioViewModelTest {
 
         viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
         dispatcher.scheduler.runCurrent()
+        // The yes was taken and waits for the old name to be kept.
+        assertTrue(state.isSettingName)
         // Away to another radio and back: the address is the first one's again, the yes is not.
         viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T-Echo", "AA:02", -70)))
         viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:01", -60)))
