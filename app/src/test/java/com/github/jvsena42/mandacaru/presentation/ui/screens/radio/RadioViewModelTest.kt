@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
@@ -619,7 +620,7 @@ class RadioViewModelTest {
         assertTrue(asking.isCompleted)
         assertNull(rates.last.value)
         assertEquals(mapOf(EXIT to 1), checker.keyAccepts.value)
-        // The caller was stopped, so it asks nobody again.
+        // Nobody is asked here: that is the caller's next step.
         assertEquals(1, link.sent.size)
         assertFalse(checker.isChecking.value)
     }
@@ -648,6 +649,44 @@ class RadioViewModelTest {
 
         assertEquals(listOf(EXIT), link.sent.map { it.first })
         assertFalse(checker.isChecking.value)
+    }
+
+    @Test
+    fun `a key accepted as the screen goes away is still saved, and what the exit said before is dropped`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        idle()
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(first.attempt, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60)))
+        }
+        idle()
+        assertEquals(EXIT, rates.last.value?.exitId)
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        idle()
+        val saving = CompletableDeferred<Unit>()
+        prefs.beforeRead = { saving.await() }
+
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        dispatcher.scheduler.runCurrent()
+        // The screen goes away while the key is on its way to storage.
+        viewModel.viewModelScope.cancel()
+        prefs.beforeRead = {}
+        saving.complete(Unit)
+        idle()
+
+        assertEquals("08", keys.known.value[EXIT])
+        assertNull(rates.last.value)
+        assertNull(checker.last.value)
+        assertTrue(log.lines.value.last(), log.lines.value.last().contains("new key accepted"))
     }
 
     @Test

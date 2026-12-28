@@ -24,6 +24,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import com.github.jvsena42.mandacaru.domain.offgrid.randomPairingCode
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Suppress("LongParameterList")
@@ -236,12 +238,18 @@ class RadioViewModel(
     private fun trustExitKey(radioId: Long, key: String) {
         val keys = exitKeys ?: return
         viewModelScope.launch {
-            val isTrusted = runSuspendCatching { keys.trust(radioId, key) }.isSuccess
-            val radio = radioIdText(radioId)
-            log.add(if (isTrusted) "Sender: new key accepted for $radio" else "Sender: couldn't save the new key for $radio")
-            // What this exit said under its earlier key is dropped, a check of it that still runs
-            // is stopped, and when it is the picked exit it is asked again, now with the new key.
-            if (isTrusted) checker.keyAccepted(radioId)
+            // One step, not stopped half way when this screen goes away: a key saved with what the
+            // exit said under the earlier one left beside it would be the worst of both. A check of
+            // the exit that still runs is stopped, and its last check and fee rates are dropped.
+            val isTrusted = withContext(NonCancellable) {
+                val isSaved = runSuspendCatching { keys.trust(radioId, key) }.isSuccess
+                val radio = radioIdText(radioId)
+                log.add(if (isSaved) "Sender: new key accepted for $radio" else "Sender: couldn't save the new key for $radio")
+                if (isSaved) checker.keyAccepted(radioId)
+                isSaved
+            }
+            // The picked exit is asked again, now with the new key.
+            if (isTrusted && settings.exitId.value == radioId) checker.check()
         }
     }
 

@@ -81,9 +81,8 @@ class ExitChecker(
     /**
      * The user accepted a new key for [exit], and it is saved. An ask to it that still runs is
      * stopped and has ended first, and what it said before, its last check and its fee rates, is
-     * dropped: all of that was heard under the earlier key. That part is not stopped half way
-     * when the caller is. When it is the picked exit it is then asked again, and this returns
-     * when that ask has ended.
+     * dropped: all of that was heard under the earlier key. None of this is stopped half way
+     * when the caller is. Nobody is asked here: the caller checks the exit again.
      */
     suspend fun keyAccepted(exit: Long) {
         withContext(NonCancellable) {
@@ -95,7 +94,6 @@ class ExitChecker(
             }
             _keyAccepts.update { it + (exit to (it[exit] ?: 0) + 1) }
         }
-        if (settings.exitId.value == exit) check()
     }
 
     /**
