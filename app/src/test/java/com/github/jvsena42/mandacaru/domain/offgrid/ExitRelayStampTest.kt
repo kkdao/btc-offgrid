@@ -10,6 +10,7 @@ import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -300,6 +301,55 @@ class ExitRelayStampTest {
 
         assertTrue("$reply", reply is OffgridMessage.Sent)
         assertEquals(1, rpc.sentRawTransactions.size)
+    }
+
+    // --- "not sent" stays true once it was said ---
+
+    @Test
+    fun `a send told it was not sent stays so when its opening and its part come after that`() = runTest {
+        val tx = ByteArray(100) { it.toByte() }
+        val part = OffgridCodec.encode(partsOf(tx, attempt = 1).single())
+        assertEquals(ExitRelay.NOT_OPENED, (hear(alice, part) as OffgridMessage.Failed).detail)
+
+        val late = hear(alice, stamped(alice, openingOf(tx, attempt = 1)))
+        assertEquals("the opening hears the same answer", ExitRelay.NOT_OPENED, (late as OffgridMessage.Failed).detail)
+        assertNull(hear(alice, part))
+
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        assertTrue("another press sends it", send(alice, tx, attempt = 2) is OffgridMessage.Sent)
+    }
+
+    @Test
+    fun `a last part that comes again after its answer was let go is not told it was not sent`() = runTest {
+        val last = OffgridCodec.encode(partsOf(rawTx, attempt = 1).last())
+        send(alice, rawTx, attempt = 1)
+        val unsure = transaction(seed = 1)
+        rpc.sendRawTransactionResult = Result.failure(java.net.SocketTimeoutException("timeout"))
+        assertEquals(RelayError.OUTCOME_UNKNOWN, (send(STRANGERS, unsure, attempt = 1) as OffgridMessage.Failed).error)
+        val refused = transaction(seed = 2)
+        rpc.sendRawTransactionResult = Result.failure(java.net.ConnectException("refused"))
+        assertEquals(RelayError.NODE_NOT_READY, (send(FRESH, refused, attempt = 1) as OffgridMessage.Failed).error)
+
+        now += ExitRelay.KEEP_ANSWER_MS + 1
+
+        assertNull(hear(alice, last))
+        assertNull("nor from another radio", hear(alice + 1, last))
+        assertNull(hear(STRANGERS, OffgridCodec.encode(partsOf(unsure, attempt = 1).last())))
+        // The node surely did not take this one, so its sender may hear so.
+        assertEquals(ExitRelay.NOT_OPENED, (hear(FRESH, OffgridCodec.encode(partsOf(refused, attempt = 1).last())) as OffgridMessage.Failed).detail)
+    }
+
+    @Test
+    fun `what may have been sent stays so after a later refusal, and the oldest is let go`() = runTest {
+        val refusal = OffgridMessage.Failed(1, RelayError.REJECTED_BY_NODE, "")
+        val maybeSent = MaybeSent(max = 2)
+        maybeSent.during(1, 0) { OffgridMessage.Sent(1, ByteArray(OffgridCodec.TXID_BYTES)) }
+        maybeSent.during(1, 0) { refusal }
+        assertTrue(maybeSent.has(1, 0))
+        assertFalse("on that network only", maybeSent.has(1, 1))
+
+        listOf(2, 3).forEach { maybeSent.during(it, 0) { OffgridMessage.Failed(it, RelayError.OUTCOME_UNKNOWN, "") } }
+        assertEquals(listOf(false, true, true), (1..3).map { maybeSent.has(it, 0) })
     }
 
     // --- a transaction is still never handed on twice ---

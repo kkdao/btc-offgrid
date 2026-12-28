@@ -176,8 +176,14 @@ class ExitRelay(
      */
     private val nodeRepeats = SharedAnswers(payers, MAX_NODE_REPEATS_PER_WINDOW, PAYER_NODE_REPEATS_PER_WINDOW, WINDOW_MS)
 
-    /** At most one per transaction taken, so bounded by [MAX_ATTEMPTS_PER_WINDOW] and [KEEP_ANSWER_MS]. */
+    /**
+     * At most one per transaction taken and one per "not sent" to a send nobody opened, so bounded
+     * by [MAX_ATTEMPTS_PER_WINDOW], [MAX_TEXT_ANSWERS_PER_WINDOW] and [KEEP_ANSWER_MS].
+     */
     private val kept = ArrayDeque<Kept>()
+
+    /** Outlives [kept]: a last part that comes again hours later is not told its send failed. */
+    private val maybeSent = MaybeSent()
 
     /**
      * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
@@ -271,13 +277,17 @@ class ExitRelay(
      * The answer when [joined] is not whole: only the last part of a send no stamp opened gets
      * one. An app from before stamps sends that way, has every part confirmed by the radio, and
      * would otherwise be left to think it may have been sent. So would one whose stamp did not
-     * count. Nothing paid for it, so it takes one of the few answers kept for texts, keeps no
-     * record of the sender, and is left out when those are gone.
+     * count. Nothing paid for it, so it takes one of the few answers kept for texts, and is left
+     * out when those are gone. A press that was told so stays not sent: the answer is kept, and
+     * an opening that comes after it opens nothing. A transaction the node may have taken, from
+     * whichever press or radio, gets no such answer.
      */
     private fun notOpenedAnswer(sender: Long, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
         if (joined != TxReassembler.Outcome.Dropped(TxReassembler.DropReason.NOT_OPENED)) return null
-        if (part.index != part.count - 1 || !withinExtraAnswers(sender, isText = true)) return null
+        if (part.index != part.count - 1 || maybeSent.has(part.sessionId, part.network)) return null
+        if (!withinExtraAnswers(sender, isText = true)) return null
         val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
+        kept.addLast(Kept(sender, part.sessionId, part.attempt, part.network, answer, nowMs()))
         return Answer(OffgridCodec.encode(answer), false, isUnpaid = true)
     }
 
@@ -512,7 +522,7 @@ class ExitRelay(
             )
         }
         val note = (verdict as CheckVerdict.GoOn).note
-        val message = nodeAnswer(node, rawHex, sessionId, decoded.txid, txid)
+        val message = maybeSent.during(sessionId, complete.network) { nodeAnswer(node, rawHex, sessionId, decoded.txid, txid) }
         val record = if (message is OffgridMessage.Sent) Record(decoded.txid.lowercase(), false, note) else null
         return Outcome(message, record, decoded.coins)
     }
