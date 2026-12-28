@@ -46,6 +46,11 @@ class ExitChecker(
     /** The last check, for the exit it names. */
     val last: StateFlow<ExitCheck?> = _last.asStateFlow()
 
+    private val _radioChanges = MutableStateFlow(0)
+
+    /** How many times another radio, or none, was picked for this phone, so that other asks let go too. */
+    val radioChanges: StateFlow<Int> = _radioChanges.asStateFlow()
+
     private val _keyAccepts = MutableStateFlow<Map<Long, Int>>(emptyMap())
 
     /** How many times a new key was accepted for each exit, so that others drop what they heard from it too. */
@@ -99,7 +104,10 @@ class ExitChecker(
      * returns: the exit can be checked again at once.
      */
     suspend fun radioChanged() {
-        withContext(NonCancellable) { gate.withLock { running?.job?.cancelAndJoin() } }
+        withContext(NonCancellable) {
+            gate.withLock { running?.job?.cancelAndJoin() }
+            _radioChanges.update { it + 1 }
+        }
     }
 
     private suspend fun ask(exit: Long) {

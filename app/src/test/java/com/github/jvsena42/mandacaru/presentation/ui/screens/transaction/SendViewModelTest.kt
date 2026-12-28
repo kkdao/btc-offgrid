@@ -204,6 +204,15 @@ class SendViewModelTest {
         runCurrent()
         assertEquals(1, vm.uiState.value.confirmTexts.size)
 
+        // Another radio picked for this phone: a question that waits lets go, what was answered stays.
+        vm.onAction(SendAction.OnAskConfirmed("ef".repeat(32)))
+        runCurrent()
+        assertEquals("ef".repeat(32), vm.uiState.value.askingConfirmTxid)
+        radioScope.launch { checker.radioChanged() }
+        runCurrent()
+        assertEquals(null, vm.uiState.value.askingConfirmTxid)
+        assertEquals(1, vm.uiState.value.confirmTexts.size)
+
         // An ask that still waits lets go too, so the exit can be asked again under its new key.
         val other = "cd".repeat(32)
         vm.onAction(SendAction.OnAskConfirmed(other))

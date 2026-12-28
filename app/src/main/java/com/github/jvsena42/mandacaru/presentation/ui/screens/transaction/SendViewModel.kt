@@ -126,6 +126,16 @@ class SendViewModel(
                     .collect { text -> _uiState.update { it.copy(exitAskText = text) } }
             }
         }
+        exitChecker?.let { checker ->
+            viewModelScope.launch {
+                // Another radio picked for this phone: a question that left through the radio before
+                // gets no answer through this one, so it no longer holds the buttons.
+                checker.radioChanges.drop(1).collect {
+                    confirmToken = null
+                    _uiState.update { it.copy(askingConfirmTxid = null) }
+                }
+            }
+        }
         viewModelScope.launch {
             // Another exit picked, or a new key accepted for this one: what it said about sends
             // before no longer shows.
