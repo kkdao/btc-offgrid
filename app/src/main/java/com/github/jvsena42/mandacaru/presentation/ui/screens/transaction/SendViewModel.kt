@@ -128,8 +128,8 @@ class SendViewModel(
         }
         exitChecker?.let { checker ->
             viewModelScope.launch {
-                // Another radio picked for this phone: a question that left through the radio before
-                // gets no answer through this one, so it no longer holds the buttons.
+                // A radio picked for this phone, or none: a question that left through the radio
+                // before no longer holds the buttons, and a late answer to it is not shown.
                 checker.radioChanges.drop(1).collect {
                     confirmToken = null
                     _uiState.update { it.copy(askingConfirmTxid = null) }

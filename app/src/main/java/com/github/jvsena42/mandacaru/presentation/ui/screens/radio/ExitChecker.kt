@@ -48,7 +48,7 @@ class ExitChecker(
 
     private val _radioChanges = MutableStateFlow(0)
 
-    /** How many times another radio, or none, was picked for this phone, so that other asks let go too. */
+    /** How many times a radio, the same one again included, or none was picked for this phone, so that other asks let go too. */
     val radioChanges: StateFlow<Int> = _radioChanges.asStateFlow()
 
     private val _keyAccepts = MutableStateFlow<Map<Long, Int>>(emptyMap())
