@@ -1,0 +1,186 @@
+package com.github.jvsena42.mandacaru.data.offgrid
+
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.nio.ByteBuffer
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** The bytes to and from a radio, in pieces of any size. */
+interface RNodePort {
+    val incoming: Flow<ByteArray>
+
+    /** Returns once the radio has all of [bytes]. Throws [IOException] when it may not have. */
+    suspend fun write(bytes: ByteArray)
+}
+
+/** How setting up a radio ended. */
+sealed interface RNodeSetup {
+    data class Ready(val firmware: String) : RNodeSetup
+
+    /** The radio does not send. [reason] says what it did not do. */
+    data class Failed(val reason: String) : RNodeSetup
+}
+
+/**
+ * A radio with the RNode firmware, which sends and receives whole Reticulum packets. [run] has
+ * to be running for anything else here to get an answer.
+ */
+class RNode(
+    private val port: RNodePort,
+    /** Gets every packet the radio heard. Called one at a time, it must return at once. */
+    private val onPacket: (ByteArray) -> Unit,
+    /** Gets the number of every error the radio reports. */
+    private val onError: (Int) -> Unit = {},
+    private val replyTimeout: Duration = 5.seconds,
+) {
+    private val writing = Mutex()
+    private val settingUp = Mutex()
+    private val replies = Channel<KissFrame>(REPLY_BUFFER, BufferOverflow.DROP_OLDEST)
+
+    /** How often the radio restarted or hung up, so that one during a set up is not missed. */
+    @Volatile
+    private var losses = 0
+
+    private val _isOn = MutableStateFlow(false)
+
+    /** Whether the radio sends and receives with the settings of the last [setUp]. */
+    val isOn: StateFlow<Boolean> = _isOn.asStateFlow()
+
+    /** Reads what the radio says, for as long as the port gives anything. */
+    suspend fun run() {
+        val decoder = Kiss.Decoder()
+        try {
+            port.incoming.collect { bytes -> decoder.feed(bytes).forEach(::take) }
+        } finally {
+            lose()
+        }
+    }
+
+    private fun take(frame: KissFrame) {
+        when (frame.command) {
+            DATA -> if (_isOn.value && frame.payload.isNotEmpty()) onPacket(frame.payload)
+            ERROR -> onError(frame.payload.firstOrNull()?.toInt() ?: 0)
+            // The radio restarted: it has no settings until the next set up.
+            RESET -> lose()
+            RADIO_STATE -> {
+                if (frame.payload.firstOrNull() != ON) _isOn.value = false
+                replies.trySend(frame)
+            }
+            else -> replies.trySend(frame)
+        }
+    }
+
+    private fun lose() {
+        losses++
+        _isOn.value = false
+    }
+
+    /**
+     * Sets the radio up with [settings] and turns it on. Every setting is read back from the
+     * radio's own answer, and with any other value than the one asked for the radio stays off:
+     * it would send on a channel nobody listens to, or one it must not use.
+     */
+    suspend fun setUp(settings: RNodeSettings): RNodeSetup = settingUp.withLock {
+        _isOn.value = false
+        val lossesBefore = losses
+        try {
+            if (ask(DETECT, byteArrayOf(DETECT_REQUEST))?.firstOrNull() != DETECT_ANSWER) {
+                return RNodeSetup.Failed("no RNode answered")
+            }
+            val firmware = ask(FIRMWARE, byteArrayOf(0))?.joinToString(".") { (it.toInt() and BYTE).toString() }
+            val wrong = apply(settings)
+            if (wrong != null) return RNodeSetup.Failed(wrong)
+            _isOn.value = true
+            if (losses != lossesBefore) {
+                _isOn.value = false
+                return RNodeSetup.Failed("the radio restarted")
+            }
+            RNodeSetup.Ready(firmware.orEmpty())
+        } catch (e: IOException) {
+            RNodeSetup.Failed(e.message ?: "the connection failed")
+        }
+    }
+
+    /** What the radio did not do, or null when it is on with [settings]. */
+    private suspend fun apply(settings: RNodeSettings): String? {
+        if (ask(RADIO_STATE, byteArrayOf(OFF))?.firstOrNull() != OFF) return "the radio did not turn off"
+        val exact = listOf(
+            Triple("frequency", FREQUENCY, number(settings.frequencyHz)),
+            Triple("bandwidth", BANDWIDTH, number(settings.bandwidthHz)),
+            Triple("spreading factor", SPREADING_FACTOR, byteArrayOf(settings.spreadingFactor.toByte())),
+            Triple("coding rate", CODING_RATE, byteArrayOf(settings.codingRate.toByte())),
+        )
+        for ((name, command, value) in exact) {
+            if (ask(command, value)?.contentEquals(value) != true) return "the radio did not take the $name"
+        }
+        // A radio that cannot give the power asked for says the most it gives, which is fine.
+        val power = ask(POWER, byteArrayOf(settings.powerDbm.toByte()))?.singleOrNull()?.toInt()
+        if (power == null || power !in 0..settings.powerDbm) return "the radio did not take the power"
+        if (ask(RADIO_STATE, byteArrayOf(ON))?.firstOrNull() != ON) return "the radio did not turn on"
+        return null
+    }
+
+    /** Sends [command] and returns the radio's answer to it, null when none came in time. */
+    private suspend fun ask(command: Int, payload: ByteArray): ByteArray? {
+        do {
+            val late = replies.tryReceive()
+        } while (late.isSuccess)
+        write(Kiss.encode(command, payload))
+        return withTimeoutOrNull(replyTimeout) {
+            var reply = replies.receive()
+            while (reply.command != command) reply = replies.receive()
+            reply.payload
+        }
+    }
+
+    /** Hands one packet to the radio, which sends it as soon as the channel is free. */
+    suspend fun send(packet: ByteArray) {
+        if (packet.isEmpty() || packet.size > MAX_PACKET) throw IOException("a packet of ${packet.size} bytes does not fit")
+        if (!_isOn.value) throw IOException("the radio is not on")
+        write(Kiss.encode(DATA, packet))
+    }
+
+    /** Turns the radio's sending and receiving off, so it does nothing more for this phone. */
+    suspend fun turnOff() {
+        _isOn.value = false
+        write(Kiss.encode(RADIO_STATE, byteArrayOf(OFF)))
+    }
+
+    private suspend fun write(bytes: ByteArray) = writing.withLock { port.write(bytes) }
+
+    companion object {
+        /** The largest packet an RNode sends, as two radio frames. */
+        const val MAX_PACKET = 508
+
+        private const val DATA = 0x00
+        private const val FREQUENCY = 0x01
+        private const val BANDWIDTH = 0x02
+        private const val POWER = 0x03
+        private const val SPREADING_FACTOR = 0x04
+        private const val CODING_RATE = 0x05
+        private const val RADIO_STATE = 0x06
+        private const val DETECT = 0x08
+        private const val FIRMWARE = 0x50
+        private const val RESET = 0x55
+        private const val ERROR = 0x90
+
+        private const val DETECT_REQUEST: Byte = 0x73
+        private const val DETECT_ANSWER: Byte = 0x46
+        private const val OFF: Byte = 0
+        private const val ON: Byte = 1
+
+        private const val BYTE = 0xFF
+        private const val REPLY_BUFFER = 64
+
+        private fun number(value: Int): ByteArray = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(value).array()
+    }
+}
