@@ -398,6 +398,50 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `an exit picked while an earlier pick waited for its key to be saved stays picked`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
+        scope.launch { viewModel.uiState.collect {} }
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"), RadioNode(OTHER_EXIT, "Other exit", hasKey = false))
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        prefs.beforeRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        viewModel.onAction(RadioAction.OnPickExit(OTHER_EXIT))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(OTHER_EXIT, state.exitId)
+        prefs.beforeRead = {}
+        gate.complete(Unit)
+        idle()
+
+        assertEquals(OTHER_EXIT, state.exitId)
+        // Only the exit picked last was asked.
+        assertEquals(listOf(OTHER_EXIT), link.sent.map { it.first }.distinct())
+    }
+
+    @Test
+    fun `trusting a changed key asks the exit again, so the key warning does not stay`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
+        scope.launch { viewModel.uiState.collect {} }
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        val delivered = link.onSend
+        link.onSend = { _, _ -> com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_CHANGED) }
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+        assertTrue(state.exitCheckText, state.exitCheckText.contains("key has changed"))
+        val asked = link.sent.size
+
+        link.onSend = delivered
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        idle()
+
+        assertEquals(asked + 1, link.sent.size)
+        assertFalse(state.exitCheckText, state.exitCheckText.contains("key has changed"))
+    }
+
+    @Test
     fun `an exit whose key can't be saved is not picked`() {
         val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)

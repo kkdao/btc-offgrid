@@ -76,6 +76,9 @@ class RadioViewModel(
     )
 
     private val local = MutableStateFlow(Local())
+
+    /** Counts the taps on an exit, so that a pick that waited is not taken for the newest. */
+    private var picks = 0
     private var scanJob: Job? = null
 
     private val knownKeys = exitKeys?.known ?: MutableStateFlow(emptyMap())
@@ -202,6 +205,7 @@ class RadioViewModel(
 
     private fun pickExit(radioId: Long) {
         val node = link.nodes.value.firstOrNull { it.id == radioId }
+        val pick = ++picks
         viewModelScope.launch {
             // The key it has when picked is the one to hold it to; one kept earlier stays. Not
             // picked when that can't be saved: the next key seen would be taken for it.
@@ -209,6 +213,8 @@ class RadioViewModel(
                 log.add("Sender: couldn't save the key of ${node.name}, so it wasn't picked. Try again.")
                 return@launch
             }
+            // Saving the key took time: an exit picked since then is the user's last word.
+            if (pick != picks) return@launch
             settings.setExitId(radioId)
             log.add("Sender: exit set to ${node?.name.orEmpty()}")
             // Asked at once: the user reads what this radio answers before signing anything.
@@ -219,9 +225,11 @@ class RadioViewModel(
     private fun trustExitKey(radioId: Long, key: String) {
         val keys = exitKeys ?: return
         viewModelScope.launch {
-            runSuspendCatching { keys.trust(radioId, key) }
-                .onSuccess { log.add("Sender: new key accepted for ${radioIdText(radioId)}") }
-                .onFailure { log.add("Sender: couldn't save the new key for ${radioIdText(radioId)}") }
+            val isTrusted = runSuspendCatching { keys.trust(radioId, key) }.isSuccess
+            val radio = radioIdText(radioId)
+            log.add(if (isTrusted) "Sender: new key accepted for $radio" else "Sender: couldn't save the new key for $radio")
+            // The check made when it was picked said the key had changed: asked again with the new key.
+            if (isTrusted && settings.exitId.value == radioId) checker.check()
         }
     }
 
