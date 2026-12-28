@@ -90,8 +90,8 @@ const val EXIT_RATES_MAX_AGE_MS = 30 * 60 * 1000L
 const val EXIT_RATE_CAP_TENTHS = 2_000
 
 /**
- * Above this, in tenths (10 sat/vB), an exit's rate is shown with a warning, and so is a typed
- * rate below an exit's minimum. Honest rates have been higher in busy weeks, so it is not
+ * Above this, in tenths (10 sat/vB), an exit's rate is shown with a warning, and so is an exit's
+ * minimum above it, under a typed rate below that minimum. Honest rates have been higher in busy weeks, so it is not
  * hidden, but a sender with no internet cannot tell, and an exit someone else runs can name
  * any rate up to the cap.
  */

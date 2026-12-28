@@ -41,7 +41,7 @@ class ExitFeeRatesTest {
     }
 
     @Test
-    fun `a half hour rate above 10 sat per vB is offered with a warning`() {
+    fun `a half hour rate above 10 sat per vB is marked for a warning`() {
         assertEquals(100, EXIT_RATE_WARN_TENTHS)
         assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = 15), now)!!.isHigh)
         assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = EXIT_RATE_WARN_TENTHS), now)!!.isHigh)
@@ -52,7 +52,7 @@ class ExitFeeRatesTest {
     }
 
     @Test
-    fun `a minimum above 10 sat per vB is shown with a warning too`() {
+    fun `a minimum above 10 sat per vB is marked for a warning too`() {
         assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = 15, minimum = EXIT_RATE_WARN_TENTHS), now)!!.isMinimumHigh)
         val high = exitRateOffer(heard(fast = 3_000, halfHour = 15, minimum = EXIT_RATE_WARN_TENTHS + 1), now)!!
         assertTrue(high.isMinimumHigh)
