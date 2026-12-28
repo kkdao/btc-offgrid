@@ -512,9 +512,9 @@ class ExitRelay(
             )
         }
         val note = (verdict as CheckVerdict.GoOn).note
-        return Outcome(nodeAnswer(node, rawHex, sessionId, decoded.txid, txid)).let { outcome ->
-            if (outcome.message is OffgridMessage.Sent) Outcome(outcome.message, Record(decoded.txid.lowercase(), false, note), decoded.coins) else outcome
-        }
+        val message = nodeAnswer(node, rawHex, sessionId, decoded.txid, txid)
+        val record = if (message is OffgridMessage.Sent) Record(decoded.txid.lowercase(), false, note) else null
+        return Outcome(message, record, decoded.coins)
     }
 
     /**

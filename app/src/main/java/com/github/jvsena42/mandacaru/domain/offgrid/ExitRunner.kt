@@ -64,12 +64,7 @@ class ExitRunner(
             if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
             // A first answer is never dropped: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
-            val places = when {
-                answer.isUnpaid -> listOf(textAnswers)
-                relay.isPayer(message.from) -> listOf(payerAnswers, extraAnswers)
-                else -> listOf(extraAnswers)
-            }
-            val place = if (answer.isFirst) null else places.firstOrNull { it.tryAcquire() }
+            val place = placeFor(answer, message.from, textAnswers, payerAnswers, extraAnswers)
             if (!answer.isFirst && place == null) {
                 log.add("Exit: too many answers waiting, this one was dropped")
                 return@collect
@@ -86,6 +81,17 @@ class ExitRunner(
                 }
             }
         }
+    }
+
+    /** Where [answer] to [sender] waits, with a place taken there. Null for a first answer, which needs none, and when all are taken. */
+    private fun placeFor(answer: ExitRelay.Answer, sender: Long, texts: Semaphore, payers: Semaphore, shared: Semaphore): Semaphore? {
+        val places = when {
+            answer.isFirst -> emptyList()
+            answer.isUnpaid -> listOf(texts)
+            relay.isPayer(sender) -> listOf(payers, shared)
+            else -> listOf(shared)
+        }
+        return places.firstOrNull { it.tryAcquire() }
     }
 
     private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) = logResult(link.answer(to, bytes), from)
