@@ -157,6 +157,55 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `a new key accepted for the picked exit drops what it said about sends before`() = runTest(dispatcher) {
+        val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
+        val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
+        val settings = com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(MapPreferences(), radioScope)
+        settings.setExitId(EXIT_ID)
+        val log = com.github.jvsena42.mandacaru.domain.offgrid.RadioLog()
+        val asker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker(link, settings, log)
+        val checker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker(link, settings, log)
+        val vm = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"),
+            readFromPeers = null, exitChecker = checker, confirmAsker = asker, exitId = settings.exitId,
+        )
+        runCurrent()
+        val txid = "ab".repeat(32)
+        vm.onAction(SendAction.OnAskConfirmed(txid))
+        runCurrent()
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(link.sent.single().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk
+        link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Confirmation(
+                    ask.attempt, ask.txid, com.github.jvsena42.mandacaru.domain.offgrid.TxState.CONFIRMED, 12,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals("The exit's server says it is in block 12.", vm.uiState.value.confirmTexts[txid])
+
+        // A key accepted for another exit changes nothing here.
+        radioScope.launch { checker.keyAccepted(EXIT_ID + 1) }
+        runCurrent()
+        assertEquals(1, vm.uiState.value.confirmTexts.size)
+
+        // An ask that still waits lets go too, so the exit can be asked again under its new key.
+        val other = "cd".repeat(32)
+        vm.onAction(SendAction.OnAskConfirmed(other))
+        runCurrent()
+        assertEquals(other, vm.uiState.value.askingConfirmTxid)
+        radioScope.launch { checker.keyAccepted(EXIT_ID) }
+        runCurrent()
+
+        assertTrue(vm.uiState.value.confirmTexts.isEmpty())
+        assertEquals(null, vm.uiState.value.askingConfirmTxid)
+        radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    @Test
     fun `with this phone's network unknown the exit is not asked about a send`() = runTest(dispatcher) {
         val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
         val prefs = MapPreferences().apply { strings[PreferenceKeys.CURRENT_NETWORK] = "NOWHERE" }

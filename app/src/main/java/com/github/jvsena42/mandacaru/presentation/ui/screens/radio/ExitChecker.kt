@@ -9,14 +9,17 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Asks the picked exit which network its node runs, and for its fee rates. One per app, so
@@ -43,42 +46,60 @@ class ExitChecker(
     /** The last check, for the exit it names. */
     val last: StateFlow<ExitCheck?> = _last.asStateFlow()
 
+    private val _keyAccepts = MutableStateFlow<Map<Long, Int>>(emptyMap())
+
+    /** How many times a new key was accepted for each exit, so that others drop what they heard from it too. */
+    val keyAccepts: StateFlow<Map<Long, Int>> = _keyAccepts.asStateFlow()
+
     /**
      * Asks the picked exit and returns when the ask has ended. Does nothing with no exit picked,
      * or while an ask to that same exit runs. An ask still running for another exit, one picked
      * before, is stopped first and has ended before the new one starts: the user tries exits one
-     * after another, and each pick gets its own answer.
+     * after another, and each pick gets its own answer. An ask that was stopped and has not ended
+     * yet is waited for as well.
      */
     suspend fun check() {
-        start(settings.exitId.value ?: return, isNewKey = false)
-    }
-
-    /**
-     * The user accepted a new key for [exit]. An ask to it that still runs is stopped and has
-     * ended first, and what it said before, its last check and its fee rates, is dropped: all
-     * of that was heard under the earlier key. When it is the picked exit it is then asked
-     * again, and this returns when that ask has ended.
-     */
-    suspend fun keyAccepted(exit: Long) = start(exit, isNewKey = true)
-
-    private suspend fun start(exit: Long, isNewKey: Boolean) {
+        val exit = settings.exitId.value ?: return
         coroutineScope {
             val mine = gate.withLock {
-                val old = running?.takeIf { it.job.isActive }
-                if (!isNewKey && old?.exit == exit) return@withLock null
-                // Only the picked exit is asked. A plain check is always for the picked one.
-                val isPicked = !isNewKey || settings.exitId.value == exit
-                if (old != null && (old.exit == exit || isPicked)) old.job.cancelAndJoin()
-                if (isNewKey) {
-                    // After the stopped ask has ended: it can no longer put back what is dropped here.
-                    exitRates?.clear(exit)
-                    if (_last.value?.exitId == exit) _last.value = null
-                }
-                if (!isPicked) return@withLock null
+                val old = running?.takeIf { !it.job.isCompleted }
+                if (old != null && old.exit == exit && old.job.isActive) return@withLock null
+                old?.job?.cancelAndJoin()
+                // Another exit picked during that wait: the check of that pick asks it.
+                if (settings.exitId.value != exit) return@withLock null
                 launch(start = CoroutineStart.LAZY) { ask(exit) }.also { running = Running(exit, it) }
             }
             mine?.start()
         }
+    }
+
+    /**
+     * The user accepted a new key for [exit], and it is saved. An ask to it that still runs is
+     * stopped and has ended first, and what it said before, its last check and its fee rates, is
+     * dropped: all of that was heard under the earlier key. That part is not stopped half way
+     * when the caller is. When it is the picked exit it is then asked again, and this returns
+     * when that ask has ended.
+     */
+    suspend fun keyAccepted(exit: Long) {
+        withContext(NonCancellable) {
+            gate.withLock {
+                running?.takeIf { it.exit == exit }?.job?.cancelAndJoin()
+                // After the stopped ask has ended: it can no longer put back what is dropped here.
+                exitRates?.clear(exit)
+                if (_last.value?.exitId == exit) _last.value = null
+            }
+            _keyAccepts.update { it + (exit to (it[exit] ?: 0) + 1) }
+        }
+        if (settings.exitId.value == exit) check()
+    }
+
+    /**
+     * Another radio was picked for this phone, or none. An ask that still runs left through the
+     * radio before and gets no answer through this one, so it is stopped and has ended when this
+     * returns: the exit can be checked again at once.
+     */
+    suspend fun radioChanged() {
+        withContext(NonCancellable) { gate.withLock { running?.job?.cancelAndJoin() } }
     }
 
     private suspend fun ask(exit: Long) {

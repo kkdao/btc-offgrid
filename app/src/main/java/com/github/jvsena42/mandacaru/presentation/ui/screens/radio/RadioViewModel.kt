@@ -181,6 +181,7 @@ class RadioViewModel(
             RadioAction.OnClickDisconnect -> {
                 local.update { it.copy(pairingOffer = null, nameOffer = null) }
                 settings.setRadioAddress(null)
+                viewModelScope.launch { checker.radioChanged() }
                 viewModelScope.launch { link.disconnect() }
             }
             is RadioAction.OnToggleExit -> toggleExit(action.isExit)
@@ -475,6 +476,8 @@ class RadioViewModel(
             )
         }
         settings.setRadioAddress(radio.address)
+        // A check that still runs left through the radio before: stopped, so the exit can be checked again.
+        viewModelScope.launch { checker.radioChanged() }
         viewModelScope.launch { link.connect(radio) }
     }
 

@@ -127,8 +127,10 @@ class SendViewModel(
             }
         }
         viewModelScope.launch {
-            // Another exit picked: what the last one said about sends no longer shows.
-            exitId.distinctUntilChanged().collect { exit ->
+            // Another exit picked, or a new key accepted for this one: what it said about sends
+            // before no longer shows.
+            val keyAccepts = exitChecker?.keyAccepts ?: MutableStateFlow(emptyMap())
+            combine(exitId, keyAccepts) { exit, accepts -> exit to accepts[exit] }.distinctUntilChanged().collect { (exit, _) ->
                 exitNow = exit
                 // An ask still waiting on the old exit no longer holds the buttons, so the new one
                 // can be asked at once; whatever the old one hears or does later is dropped.

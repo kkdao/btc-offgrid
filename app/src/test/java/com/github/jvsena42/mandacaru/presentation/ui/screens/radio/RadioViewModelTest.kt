@@ -577,6 +577,77 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a key accepted for an exit no longer picked drops the last check of it too`() {
+        val checker = ExitChecker(link, settings, log)
+        viewModel = RadioViewModel(link, settings, log, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true))
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        scope.launch { link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code))) }
+        idle()
+        assertEquals(EXIT, checker.last.value?.exitId)
+        // Another exit becomes the picked one with no check of it yet.
+        settings.setExitId(OTHER_EXIT)
+
+        scope.launch { checker.keyAccepted(EXIT) }
+        idle()
+
+        assertNull(checker.last.value)
+        assertEquals(1, link.sent.size)
+        assertEquals(mapOf(EXIT to 1), checker.keyAccepts.value)
+    }
+
+    @Test
+    fun `what an exit said under its earlier key is dropped even when the screen that accepted the key goes away`() {
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        settings.setExitId(EXIT)
+        val asking = scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, link.sent.size)
+        rates.put(EXIT, OffgridNetwork.BITCOIN, OffgridMessage.FeeRates(1, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60))
+
+        // Runs up to its wait for the running ask to end, and the caller is stopped right there.
+        val accepting = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { checker.keyAccepted(EXIT) }
+        assertTrue(accepting.isActive)
+        accepting.cancel()
+        idle()
+
+        assertTrue(asking.isCompleted)
+        assertNull(rates.last.value)
+        assertEquals(mapOf(EXIT to 1), checker.keyAccepts.value)
+        // The caller was stopped, so it asks nobody again.
+        assertEquals(1, link.sent.size)
+        assertFalse(checker.isChecking.value)
+    }
+
+    @Test
+    fun `tapping another radio stops a check that still runs, so the exit can be checked again at once`() {
+        val checker = ExitChecker(link, settings, log)
+        viewModel = RadioViewModel(link, settings, log, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true))
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isCheckingExit)
+        assertEquals(1, link.sent.size)
+
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T-Echo", "AA:02", -70)))
+        dispatcher.scheduler.runCurrent()
+        assertFalse(state.isCheckingExit)
+        assertEquals(0, state.logLines.count { it.contains("Sender: exit check") })
+
+        viewModel.onAction(RadioAction.OnClickCheckExit)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(2, link.sent.size)
+        assertTrue(state.isCheckingExit)
+    }
+
+    @Test
     fun `an exit whose key can't be saved is not picked`() {
         val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
