@@ -329,13 +329,58 @@ class ExitRelayTest {
     }
 
     @Test
-    fun `repeated answers count toward the limit for all senders together`() = runTest {
-        deliver(alice, rawTx)
+    fun `a repeated refusal counts toward the limit for all senders together`() = runTest {
+        decoder.result = { Result.failure(TransactionDecodeException("Couldn't read this transaction.")) }
+        assertFailed(RelayError.NOT_A_TRANSACTION, deliver(alice, rawTx))
+        decoder.result = null
         val last = askFor(rawTx)
         repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
         repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
 
         assertNull("the shared limit is used up", relay.onMessage(alice, last))
+    }
+
+    @Test
+    fun `what other radios make the exit say does not use up the repeat of a sent`() = runTest {
+        assertSent(rawTx, deliver(alice, rawTx))
+        val last = askFor(rawTx)
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
+        repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
+        // The answers that hand nothing to the node are used up: a status ask hears nothing.
+        assertNull(relay.onMessage(CROWD + 500, OffgridCodec.encode(OffgridMessage.StatusAsk(7))))
+
+        // Alice's "sent" was lost on the way back. She still hears it when she asks.
+        assertSent(rawTx, relay.onMessage(alice, last)?.let(OffgridCodec::decode))
+    }
+
+    @Test
+    fun `an unclear outcome is repeated from the same count as a sent`() = runTest {
+        rpc.sendRawTransactionResult = Result.failure(SocketTimeoutException("timeout"))
+        assertFailed(RelayError.OUTCOME_UNKNOWN, deliver(alice, rawTx))
+        rpc.sendRawTransactionResult = nodeAnswers(TXID)
+        val last = askFor(rawTx)
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW - 1) { deliver(STRANGERS + it, transaction(seed = it)) }
+        repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW) { deliver(CROWD + it, transaction(seed = 100 + it)) }
+
+        assertFailed(RelayError.OUTCOME_UNKNOWN, relay.onMessage(alice, last)?.let(OffgridCodec::decode))
+    }
+
+    @Test
+    fun `repeats of a sent are limited for all senders together`() = runTest {
+        // One more sender than the count allows, each with a transaction the node took.
+        val senders = ExitRelay.MAX_NODE_REPEATS_PER_WINDOW + 1
+        val sent = (0 until senders).map { transaction(seed = 200 + it) }
+        sent.forEachIndexed { i, tx -> assertTrue(deliver(STRANGERS + i, tx) is OffgridMessage.Sent) }
+
+        val repeats = sent.mapIndexedNotNull { i, tx -> relay.answer(STRANGERS + i, askFor(tx, STRANGERS + i)) }
+
+        // Each repeat is the "sent" and, beside it, the note of the server test: two messages.
+        assertEquals(6, ExitRelay.MAX_NODE_REPEATS_PER_WINDOW)
+        assertEquals(ExitRelay.MAX_NODE_REPEATS_PER_WINDOW, repeats.sumOf { if (it.extra == null) 1 else 2 as Int })
+        assertTrue(repeats.all { OffgridCodec.decode(it.bytes) is OffgridMessage.Sent })
+        // A minute on, the count is free again.
+        now = ExitRelay.WINDOW_MS + 1
+        assertNotNull(relay.onMessage(STRANGERS, askFor(sent.first(), STRANGERS)))
     }
 
     @Test

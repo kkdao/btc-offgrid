@@ -136,6 +136,13 @@ class ExitRelay(
     /** When the exit last answered without handing anything to the node, all senders together. */
     private val extraAnswersMs = ArrayDeque<Long>()
 
+    /**
+     * When the exit last repeated an answer for a transaction its node took or may have taken,
+     * all senders together. Counted apart from [extraAnswersMs], so the status asks, texts and
+     * refused sends of other radios cannot use up the repeats of a sender whose "sent" was lost.
+     */
+    private val nodeRepeatsMs = ArrayDeque<Long>()
+
     /** At most one per transaction taken, so bounded by [MAX_ATTEMPTS_PER_WINDOW] and [KEEP_ANSWER_MS]. */
     private val kept = ArrayDeque<Kept>()
 
@@ -283,14 +290,20 @@ class ExitRelay(
     }
 
     /**
-     * A kept answer again, and beside a "sent" the server test's note again, since the first
-     * one may have been lost with it. The note costs one more shared answer, and is left out
-     * when none is left.
+     * An answer lost on the way back is asked for, or an already sent transaction arrives
+     * again: the kept answer is repeated and nothing is broadcast twice. Beside a "sent" the
+     * server test's note goes again, since the first one may have been lost with it. The note costs one more shared answer, and is left out
+     * when none is left. "Sent" and "could not tell" and the note are paid from
+     * [nodeRepeatsMs], every other answer from [extraAnswersMs].
      */
     private fun repeated(kept: Kept, attempt: Int): Answer? {
-        val bytes = repeatedAnswer(stateFor(kept.sender), kept.answer.forAttempt(attempt)) ?: return null
-        val note = kept.note?.takeIf { kept.answer is OffgridMessage.Sent && extraAnswersMs.size < MAX_EXTRA_ANSWERS_PER_WINDOW }
-        if (note != null) extraAnswersMs.addLast(nowMs())
+        val answer = kept.answer
+        // The node took the transaction, or the exit cannot tell whether it did.
+        val ofNode = answer is OffgridMessage.Sent || (answer is OffgridMessage.Failed && answer.error == RelayError.OUTCOME_UNKNOWN)
+        // Only a few times a window, so the exit cannot be made to transmit without end.
+        if (!withinRepeats(stateFor(kept.sender), ofNode)) return null
+        val bytes = OffgridCodec.encode(answer.forAttempt(attempt))
+        val note = kept.note?.takeIf { answer is OffgridMessage.Sent && withinNodeRepeats() }
         return Answer(bytes, false, extra = note?.let { OffgridCodec.encode(OffgridMessage.Checked(kept.sessionId, it, attempt)) })
     }
 
@@ -301,19 +314,14 @@ class ExitRelay(
     }
 
     /**
-     * An answer lost on the way back is asked for, or an already sent transaction arrives
-     * again: repeat the answer, do not broadcast twice. Only a few times a window, so the exit
-     * cannot be made to transmit without end.
+     * Takes one of the sender's own few answers and one shared one, or neither when either is
+     * spent. The shared one comes from [nodeRepeatsMs] when [ofNode], else from [extraAnswersMs].
      */
-    private fun repeatedAnswer(state: SenderState, answer: OffgridMessage): ByteArray? {
-        return if (withinRepeats(state)) OffgridCodec.encode(answer) else null
-    }
-
-    /** Takes one of the sender's own few answers and one shared one, or neither when either is spent. */
-    private fun withinRepeats(state: SenderState): Boolean {
+    private fun withinRepeats(state: SenderState, ofNode: Boolean = false): Boolean {
         val now = nowMs()
         pruneRepeats(state, now)
-        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW || !withinExtraAnswers()) return false
+        if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW) return false
+        if (!(if (ofNode) withinNodeRepeats() else withinExtraAnswers())) return false
         state.repeatsMs.addLast(now)
         return true
     }
@@ -355,6 +363,15 @@ class ExitRelay(
         pruneExtraAnswers(now)
         if (extraAnswersMs.size >= MAX_EXTRA_ANSWERS_PER_WINDOW) return false
         extraAnswersMs.addLast(now)
+        return true
+    }
+
+    /** Takes one of the repeats kept for transactions the node took or may have taken, when one is left. */
+    private fun withinNodeRepeats(): Boolean {
+        val now = nowMs()
+        while (nodeRepeatsMs.isNotEmpty() && now - nodeRepeatsMs.first() >= WINDOW_MS) nodeRepeatsMs.removeFirst()
+        if (nodeRepeatsMs.size >= MAX_NODE_REPEATS_PER_WINDOW) return false
+        nodeRepeatsMs.addLast(now)
         return true
     }
 
@@ -504,8 +521,17 @@ class ExitRelay(
         /** How often a window a kept answer is repeated to its sender. */
         const val MAX_REPEATED_ANSWERS_PER_WINDOW = 3
 
-        /** "Too many requests" and repeated answers together, for all senders, per window. */
+        /**
+         * Every answer that hands nothing to the node, for all senders together, per window:
+         * status, fee rates, block answers, text hints, "too many requests" and a refusal repeated.
+         */
         const val MAX_EXTRA_ANSWERS_PER_WINDOW = 10
+
+        /**
+         * Repeats of "sent" and "could not tell", and the server note beside a repeated "sent",
+         * for all senders together, per window. Six is one sender's three asks, each with its note.
+         */
+        const val MAX_NODE_REPEATS_PER_WINDOW = 6
 
         /** Fee rates older than this are never sent: an exit that lost its internet hands out none. */
         const val MAX_RATES_AGE_MS = 30 * 60 * 1000L
