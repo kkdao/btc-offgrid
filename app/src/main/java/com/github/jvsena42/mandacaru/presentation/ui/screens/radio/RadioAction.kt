@@ -28,4 +28,17 @@ sealed interface RadioAction {
     data class OnConfirmPairingCode(val radioId: Long, val code: Int) : RadioAction
     data object OnCancelPairingCode : RadioAction
     data class OnPickRegion(val radioId: Long, val region: String) : RadioAction
+
+    /** What the user does about the connected radio's name. */
+    sealed interface Name : RadioAction
+
+    /** Show the name the connected radio would get as an exit. Nothing is written yet. */
+    data object OnClickNameAsExit : Name
+
+    /** Show the name the connected radio would get with the exit part taken off. Nothing is written yet. */
+    data object OnClickTakeExitNameOff : Name
+
+    /** Write [name], the one shown, to the radio [radioId] it was shown for. */
+    data class OnConfirmName(val radioId: Long, val name: String) : Name
+    data object OnCancelName : Name
 }

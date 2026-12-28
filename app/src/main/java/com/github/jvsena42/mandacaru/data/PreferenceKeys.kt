@@ -29,6 +29,9 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
     /** The public key each picked exit radio had when first used: "radioId keyHex" lines. */
     OFFGRID_EXIT_KEYS(stringPreferencesKey("OFFGRID_EXIT_KEYS")),
     OFFGRID_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RADIO_ADDRESS")),
+
+    /** The name each radio had before this app named it as an exit: "radioId name" lines. */
+    OFFGRID_RADIO_NAMES(stringPreferencesKey("OFFGRID_RADIO_NAMES")),
     OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
     OFFGRID_OWN_SERVER(stringPreferencesKey("OFFGRID_OWN_SERVER")),
 

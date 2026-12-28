@@ -64,6 +64,7 @@ import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitName
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
@@ -224,6 +225,10 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
         if (uiState.pairingMessage.isNotEmpty()) {
             TerminalHint(uiState.pairingMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_pairing_message"))
         }
+        if (isConnected) uiState.ownRadio?.let { ExitNamePanel(it, uiState, onAction) }
+        if (uiState.nameMessage.isNotEmpty()) {
+            TerminalHint(uiState.nameMessage, color = TerminalColors.Amber, modifier = Modifier.testTag("radio_name_message"))
+        }
         if (isBusy(uiState)) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
@@ -266,7 +271,8 @@ private fun OwnRadioDetails(own: OwnRadio) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TerminalField(
             label = stringResource(R.string.radio_field_name),
-            value = "${own.name} ${radioIdText(own.id)}",
+            // The radio's own answer when it gave one: the library's copy can run ahead of the radio.
+            value = "${own.nameRead ?: own.name} ${radioIdText(own.id)}",
             modifier = Modifier.testTag("radio_own_name"),
         )
         if (own.region == REGION_UNSET) {
@@ -362,6 +368,68 @@ private fun pairingText(pairing: Pairing): Int? = when (pairing) {
 }
 
 /** The warning for a radio anyone near can pair with, and the steps to give it its own code. */
+/**
+ * Names the connected radio as an exit, or takes that name off again. A name change restarts the
+ * radio, so each one is shown first and written only on a tap. Naming is offered on an exit
+ * phone; taking the name off on any phone, since the name stays on the radio.
+ */
+@Composable
+private fun ExitNamePanel(own: OwnRadio, uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
+    val name = own.nameRead
+    val offer = uiState.nameOffer
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            offer != null -> {
+                Text(
+                    stringResource(if (offer.isTakeOff) R.string.radio_name_take_off_offer else R.string.radio_name_offer, offer.to),
+                    color = TerminalColors.TextBright,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.testTag("radio_name_offer"),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TerminalButton(
+                        text = stringResource(R.string.radio_name_confirm),
+                        onClick = { onAction(RadioAction.OnConfirmName(offer.radioId, offer.to)) },
+                        isEnabled = !uiState.isWritingSetting,
+                        modifier = Modifier.testTag("radio_name_confirm"),
+                    )
+                    TerminalButton(
+                        text = stringResource(R.string.radio_name_cancel),
+                        onClick = { onAction(RadioAction.OnCancelName) },
+                        kind = TerminalButtonKind.OUTLINE,
+                        isEnabled = !uiState.isSettingName,
+                        modifier = Modifier.testTag("radio_name_cancel"),
+                    )
+                }
+            }
+            // No name from the radio, and no message that already says why: nothing to work a new name out from.
+            name == null -> if (uiState.isExit && uiState.nameMessage.isEmpty()) {
+                TerminalHint(stringResource(R.string.radio_name_not_read), modifier = Modifier.testTag("radio_name_not_read"))
+            }
+            ExitName.isTagged(name) -> {
+                TerminalHint(stringResource(R.string.radio_named_exit), modifier = Modifier.testTag("radio_named_exit"))
+                TerminalButton(
+                    text = stringResource(R.string.radio_name_take_off),
+                    onClick = { onAction(RadioAction.OnClickTakeExitNameOff) },
+                    kind = TerminalButtonKind.OUTLINE,
+                    isEnabled = !uiState.isWritingSetting,
+                    modifier = Modifier.testTag("radio_name_take_off"),
+                )
+            }
+            uiState.isExit && ExitName.tagged(name) != null -> {
+                TerminalHint(stringResource(R.string.radio_name_as_exit_hint), modifier = Modifier.testTag("radio_name_as_exit_hint"))
+                TerminalButton(
+                    text = stringResource(R.string.radio_name_as_exit),
+                    onClick = { onAction(RadioAction.OnClickNameAsExit) },
+                    kind = TerminalButtonKind.OUTLINE,
+                    isEnabled = !uiState.isWritingSetting,
+                    modifier = Modifier.testTag("radio_name_as_exit"),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

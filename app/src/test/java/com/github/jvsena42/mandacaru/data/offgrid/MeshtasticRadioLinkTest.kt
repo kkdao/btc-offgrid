@@ -231,6 +231,30 @@ class MeshtasticRadioLinkTest {
     }
 
     @Test
+    fun `a new name replaces the long name and leaves the rest of the owner as the radio gave it`() {
+        val before = org.meshtastic.proto.User.Builder()
+            .id("!a1b2c3d4")
+            .long_name("Meshtastic 3ae1")
+            .short_name("3ae1")
+            .macaddr(okio.ByteString.of(1, 2, 3, 4, 5, 6))
+            .hw_model(org.meshtastic.proto.HardwareModel.T_ECHO)
+            .is_licensed(true)
+            .role(org.meshtastic.proto.Config.DeviceConfig.Role.ROUTER)
+            .public_key(okio.ByteString.of(*ByteArray(32) { it.toByte() }))
+            .is_unmessagable(false)
+            .build()
+
+        val after = MeshtasticRadioLink.withLongName(before, "Meshtastic 3ae1 btc exit")
+
+        assertEquals("Meshtastic 3ae1 btc exit", after.long_name)
+        // Every other field, also one the radio left unset, goes back as it came.
+        assertEquals(before, MeshtasticRadioLink.withLongName(after, "Meshtastic 3ae1"))
+        assertEquals(before.newBuilder().long_name("").build(), after.newBuilder().long_name("").build())
+        val unset = org.meshtastic.proto.User.Builder().long_name("Hill").build()
+        assertEquals(null, MeshtasticRadioLink.withLongName(unset, "Hill btc exit").is_unmessagable)
+    }
+
+    @Test
     fun `only regions the firmware has a band for can be picked`() = runTest {
         val regions = MeshtasticRadioLink(RadioLog(), backgroundScope).regions
 

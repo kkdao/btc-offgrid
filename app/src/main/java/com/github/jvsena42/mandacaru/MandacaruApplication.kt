@@ -27,6 +27,7 @@ import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicyManager
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.ExitKeys
+import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
@@ -209,6 +210,7 @@ val presentationModule = module {
             server = get(),
             checker = get(),
             exitKeys = get(),
+            names = get(),
         )
     }
 }
@@ -267,6 +269,7 @@ val dataModule = module {
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
     single { OffgridSettings(preferences = get()) }
     single { ExitKeys(preferences = get()) }
+    single { RadioNames(preferences = get()) }
     single<RadioLink> { MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check, isOtherKey = get<ExitKeys>()::isOther) }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }

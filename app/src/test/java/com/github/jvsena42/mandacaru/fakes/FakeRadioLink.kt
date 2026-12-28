@@ -5,6 +5,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
@@ -89,5 +90,19 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
     override suspend fun setRegion(radioId: Long, region: String): RadioSettingResult {
         regionWrites.add(radioId to region)
         return onSetRegion(region)
+    }
+
+    /** The name the radio gives when it is asked right before a write; null for a radio that gives none. */
+    var nameOnRadio: String? = "Fake radio"
+    val nameWrites = mutableListOf<Triple<Long, String, String>>()
+    var onRename: suspend (to: String) -> RadioNameResult = { RadioNameResult.Sent }
+
+    /** Like the real link: nothing is written unless the radio's own name is still [from]. */
+    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult {
+        if (ownRadio.value?.id != radioId) return RadioNameResult.NotSent
+        val name = nameOnRadio ?: return RadioNameResult.NotSent
+        if (name != from) return RadioNameResult.Differs(name)
+        nameWrites.add(Triple(radioId, from, to))
+        return onRename(to).also { if (it == RadioNameResult.Sent) nameOnRadio = to }
     }
 }

@@ -10,9 +10,12 @@ import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.ExitKeys
 import com.github.jvsena42.mandacaru.data.offgrid.KeyCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitName
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+@Suppress("LongParameterList")
 class RadioViewModel(
     private val link: RadioLink,
     private val settings: OffgridSettings,
@@ -37,6 +41,7 @@ class RadioViewModel(
     private val newPairingCode: () -> Int = { randomPairingCode() },
     private val checker: ExitChecker = ExitChecker(link, settings, log),
     private val exitKeys: ExitKeys? = null,
+    private val names: RadioNames? = null,
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
@@ -59,6 +64,9 @@ class RadioViewModel(
         val connectedAddress: String? = null,
         val isSettingRegion: Boolean = false,
         val regionMessage: String = "",
+        val nameOffer: RadioNameOffer? = null,
+        val isSettingName: Boolean = false,
+        val nameMessage: String = "",
         val isCheckingExit: Boolean = false,
         val isSavingOwnServer: Boolean = false,
         val ownServerMessage: String = "",
@@ -130,6 +138,10 @@ class RadioViewModel(
             regions = link.regions,
             isSettingRegion = local.isSettingRegion,
             regionMessage = local.regionMessage,
+            // Like a pairing code: an offer shows only beside the radio it was made for.
+            nameOffer = local.nameOffer?.takeIf { it.radioId == radio.ownRadio?.id },
+            isSettingName = local.isSettingName,
+            nameMessage = local.nameMessage,
             isCheckingExit = local.isCheckingExit,
             isSavingOwnServer = local.isSavingOwnServer,
             ownServerMessage = local.ownServerMessage,
@@ -160,7 +172,7 @@ class RadioViewModel(
             RadioAction.OnLocationOn -> local.update { it.copy(isLocationOff = false) }
             is RadioAction.OnClickFoundRadio -> connect(action.radio)
             RadioAction.OnClickDisconnect -> {
-                local.update { it.copy(pairingOffer = null) }
+                local.update { it.copy(pairingOffer = null, nameOffer = null) }
                 settings.setRadioAddress(null)
                 viewModelScope.launch { link.disconnect() }
             }
@@ -177,6 +189,7 @@ class RadioViewModel(
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
             is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+            is RadioAction.Name -> onNameAction(action)
         }
     }
 
@@ -246,6 +259,77 @@ class RadioViewModel(
             val text = regionMessage(result, radioId, region).takeIf { address == local.value.connectedAddress }.orEmpty()
             local.update { it.copy(isSettingRegion = false, regionMessage = text) }
         }
+    }
+
+    private fun onNameAction(action: RadioAction.Name) {
+        when (action) {
+            RadioAction.OnClickNameAsExit -> offerName(isTakeOff = false)
+            RadioAction.OnClickTakeExitNameOff -> offerName(isTakeOff = true)
+            is RadioAction.OnConfirmName -> setName(action.radioId, action.name)
+            RadioAction.OnCancelName -> local.update { it.copy(nameOffer = null) }
+        }
+    }
+
+    private fun isWritingSetting(now: Local) = now.isSettingName || now.isSettingRegion || now.isSettingPairingCode
+
+    /**
+     * Shows the name the connected radio would get, worked out from the name it gave on this
+     * connection. Nothing is written: a name change restarts the radio, so it waits for a yes.
+     */
+    private fun offerName(isTakeOff: Boolean) {
+        val own = link.ownRadio.value ?: return
+        val from = own.nameRead ?: return
+        if (isWritingSetting(local.value) || local.value.nameOffer?.radioId == own.id) return
+        viewModelScope.launch {
+            val offer = nameOfferOf(own.id, from, isTakeOff, local.value.connectedAddress) ?: return@launch
+            // Still that radio, and nothing started meanwhile.
+            if (link.ownRadio.value?.id != own.id || isWritingSetting(local.value)) return@launch
+            local.update { it.copy(nameOffer = offer, nameMessage = "") }
+        }
+    }
+
+    /** The offer for a radio that gave [from] as its name; null when there is nothing to write for it. */
+    private suspend fun nameOfferOf(radioId: Long, from: String, isTakeOff: Boolean, address: String?): RadioNameOffer? {
+        val to = if (isTakeOff) ExitName.untagged(from, names?.saved(radioId)) else ExitName.tagged(from)
+        return to?.let { RadioNameOffer(radioId, from, it, isTakeOff, address) }
+    }
+
+    /**
+     * Writes the name the user was shown, for the radio it was shown for. Before a radio is named
+     * as an exit its old name is kept on this phone; when that fails nothing is written. The
+     * radio is asked for its name again right before the write: when it gives another one than
+     * the offer was worked out from, nothing is written and the new offer is shown.
+     */
+    private fun setName(shownRadioId: Long, shownName: String) {
+        val offer = local.value.nameOffer?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
+        // An offer left from a radio that is not the connected one any more was not on screen.
+        if (link.ownRadio.value?.id != offer.radioId || isWritingSetting(local.value)) return
+        local.update { it.copy(isSettingName = true) }
+        viewModelScope.launch {
+            val isKept = offer.isTakeOff || runSuspendCatching { names?.save(offer.radioId, offer.from) }.getOrNull() == true
+            val result = if (!isKept) {
+                null
+            } else {
+                runSuspendCatching { link.rename(offer.radioId, offer.from, offer.to) }.getOrDefault(RadioNameResult.NotConfirmed)
+            }
+            // The radio has another name than the one shown: the user is shown what that one would become.
+            val again = (result as? RadioNameResult.Differs)?.let { nameOfferOf(offer.radioId, it.name, offer.isTakeOff, offer.address) }
+            log.add("Radio: name ${offer.to} for ${radioIdText(offer.radioId)} ${nameResultText(result)}")
+            val text = nameMessage(result, offer, again)
+            local.update { now ->
+                // Shown only while the user stays with that radio, like a pairing result.
+                val isSameRadio = offer.address == now.connectedAddress
+                now.copy(isSettingName = false, nameOffer = again.takeIf { isSameRadio }, nameMessage = text.takeIf { isSameRadio }.orEmpty())
+            }
+        }
+    }
+
+    private fun nameResultText(result: RadioNameResult?): String = when (result) {
+        RadioNameResult.Sent -> "sent"
+        RadioNameResult.NotSent -> "not sent, the radio was not connected or did not give its name"
+        RadioNameResult.NotConfirmed -> "not confirmed by the radio"
+        is RadioNameResult.Differs -> "not sent, the radio's name is now ${result.name}"
+        null -> "not sent, its old name could not be kept on this phone"
     }
 
     /**
@@ -328,6 +412,8 @@ class RadioViewModel(
                 pairingResult = it.pairingResult?.takeIf { result -> result.address == radio.address },
                 connectedAddress = radio.address,
                 regionMessage = "",
+                nameOffer = null,
+                nameMessage = "",
             )
         }
         settings.setRadioAddress(radio.address)
@@ -364,6 +450,31 @@ class RadioViewModel(
                         "or its radio settings could not be read."
                 RadioSettingResult.NOT_CONFIRMED ->
                     "Radio $radio did not confirm region $region: it may use it, or still the earlier region."
+            }
+        }
+
+        /**
+         * What the screen says after a name was tried. [result] is null when the radio's old name
+         * could not be kept, so nothing was sent; [again] is the offer shown next, when there is one.
+         */
+        fun nameMessage(result: RadioNameResult?, offer: RadioNameOffer, again: RadioNameOffer? = null): String {
+            val radio = radioIdText(offer.radioId)
+            return when (result) {
+                RadioNameResult.Sent ->
+                    "The name \"${offer.to}\" was sent to radio $radio, which restarts now. " +
+                        "Once it is connected again, the name line shows the name the radio has."
+                RadioNameResult.NotSent ->
+                    "No change was sent to radio $radio: it is not the radio connected now, or it did not give its name."
+                RadioNameResult.NotConfirmed ->
+                    "Radio $radio did not confirm the name \"${offer.to}\": it may have it, or still the earlier name. " +
+                        "Connect again to read it."
+                is RadioNameResult.Differs -> when {
+                    again != null -> "Radio $radio now gives the name \"${result.name}\", so nothing was sent. Read the new name below."
+                    offer.isTakeOff -> "The exit name is already off radio $radio. Nothing was sent."
+                    ExitName.isTagged(result.name) -> "Radio $radio is already named as an exit. Nothing was sent."
+                    else -> "Radio $radio now gives a name the exit name cannot be added to. Nothing was sent."
+                }
+                null -> "The radio's old name could not be kept on this phone, so nothing was sent to radio $radio. Try again."
             }
         }
 

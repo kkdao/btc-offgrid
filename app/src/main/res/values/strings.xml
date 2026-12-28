@@ -305,6 +305,15 @@
     <string name="radio_pairing_offer">New pairing code: %1$s. Write it down first: pairing any phone with this radio again needs it.</string>
     <string name="radio_pairing_confirm">written down, set it</string>
     <string name="radio_pairing_cancel">cancel</string>
+    <string name="radio_name_as_exit">name this radio as an exit</string>
+    <string name="radio_name_as_exit_hint">Puts \"btc exit\" at the end of this radio\'s name, so a sender in reach finds it first in its list. Everyone on the mesh then sees that this radio is a bitcoin exit.</string>
+    <string name="radio_name_offer">New name: %1$s. The radio restarts once to take it. The name stays on the radio, also when this app is removed or another phone connects, until someone takes it off here.</string>
+    <string name="radio_name_take_off_offer">Name without the exit part: %1$s. The radio restarts once to take it.</string>
+    <string name="radio_name_confirm">rename the radio</string>
+    <string name="radio_name_cancel">cancel</string>
+    <string name="radio_named_exit">This radio is named as an exit. Senders in reach list it first.</string>
+    <string name="radio_name_take_off">take the exit name off</string>
+    <string name="radio_name_not_read">The radio did not give its name, so it cannot be named as an exit now. Connect again to read it.</string>
     <string name="radio_role_title">this phone</string>
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>

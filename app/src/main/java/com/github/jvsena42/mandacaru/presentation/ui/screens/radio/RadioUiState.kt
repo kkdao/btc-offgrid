@@ -31,6 +31,10 @@ data class RadioUiState(
     val regions: List<String> = emptyList(),
     val isSettingRegion: Boolean = false,
     val regionMessage: String = "",
+    /** A new name shown for the connected radio before it is written, or null. */
+    val nameOffer: RadioNameOffer? = null,
+    val isSettingName: Boolean = false,
+    val nameMessage: String = "",
     val logLines: List<String> = emptyList(),
     /** Waiting for the picked exit to say which network its node runs. */
     val isCheckingExit: Boolean = false,
@@ -47,4 +51,13 @@ data class RadioUiState(
     val ownServerMessage: String = "",
     /** What this exit's node took from other phones since the app started, newest first. */
     val exitSends: List<ExitSends.Sent> = emptyList(),
-)
+) {
+    /** One write to the radio at a time: a name is not offered or written while another setting is on its way. */
+    val isWritingSetting: Boolean get() = isSettingName || isSettingRegion || isSettingPairingCode
+}
+
+/**
+ * A name shown for the radio [radioId], not written yet: [to] in place of [from], the name the
+ * radio gave. [address] is the Bluetooth address the phone was connected to when it was shown.
+ */
+data class RadioNameOffer(val radioId: Long, val from: String, val to: String, val isTakeOff: Boolean, val address: String? = null)

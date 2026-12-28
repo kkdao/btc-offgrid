@@ -12,6 +12,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -56,6 +57,7 @@ import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
+import org.meshtastic.proto.User
 import org.meshtastic.sdk.AdminResult
 import org.meshtastic.sdk.ConfigBundle
 import org.meshtastic.sdk.ConnectionState
@@ -105,6 +107,9 @@ class MeshtasticRadioLink(
     override val ownRadio: StateFlow<OwnRadio?> = _ownRadio.asStateFlow()
 
     private val _nodes = MutableStateFlow<List<RadioNode>>(emptyList())
+
+    /** The connected radio's name as it answered on this connection; null when not read or written since. */
+    private val ownName = MutableStateFlow<String?>(null)
     override val nodes: StateFlow<List<RadioNode>> = _nodes.asStateFlow()
 
     private val _incoming = MutableSharedFlow<RadioMessage>(
@@ -222,6 +227,24 @@ class MeshtasticRadioLink(
         return settingResultOf(built, result)
     }
 
+    /**
+     * Renames the connected radio, when it is [radioId] and its own answer still reads [from].
+     * The owner record the radio answered with goes back whole, with only the long name replaced.
+     * After a write that may have left, the name counts as not read until the next connection.
+     */
+    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult {
+        val current = connectedTo(radioId) ?: return RadioNameResult.NotSent
+        val answer = runSuspendCatching { current.admin.getOwner() }.getOrNull()
+        val owner = (answer as? AdminResult.Success)?.value ?: return RadioNameResult.NotSent
+        val name = cleanRadioName(owner.long_name).orEmpty()
+        if (name != from) return RadioNameResult.Differs(name)
+        // The read took time: another radio may be the connected one by now.
+        if (connectedTo(radioId) !== current) return RadioNameResult.NotSent
+        ownName.value = null
+        val result = runSuspendCatching { current.admin.setOwner(withLongName(owner, to)) }.getOrNull()
+        return if (result is AdminResult.Success) RadioNameResult.Sent else RadioNameResult.NotConfirmed
+    }
+
     /** The client, while it is connected to the radio [radioId]. */
     private fun connectedTo(radioId: Long): RadioClient? =
         client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
@@ -316,13 +339,18 @@ class MeshtasticRadioLink(
         launch {
             current.connection.collectLatest { state ->
                 bluetooth.value = null
-                if (state is ConnectionState.Connected) bluetooth.value = readBluetooth(current)
+                ownName.value = null
+                if (state is ConnectionState.Connected) {
+                    bluetooth.value = readBluetooth(current)
+                    // The radio's name, the same way: its own answer, one question after the other.
+                    ownName.value = readName(current)
+                }
             }
         }
         launch {
             // The battery reading changes often, so the line is logged only when it reads differently.
             var logged: String? = null
-            combine(current.ownNode, current.configBundle, bluetooth, ::toOwnRadio).distinctUntilChanged().collect { own ->
+            combine(current.ownNode, current.configBundle, bluetooth, ownName, ::toOwnRadio).distinctUntilChanged().collect { own ->
                 _ownRadio.value = own
                 val line = own?.let { "Radio: this radio is ${it.name} ${radioIdText(it.id)}, region ${regionText(it.region)}" }
                 if (line != null && line != logged) log.add(line)
@@ -357,10 +385,18 @@ class MeshtasticRadioLink(
         return fresh
     }
 
-    /** [bluetooth] is the radio's own answer on this connection, never the library's copy. */
-    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?): OwnRadio? {
+    private suspend fun readName(current: RadioClient): String? {
+        val answer = runSuspendCatching { current.admin.getOwner() }.getOrNull()
+        val fresh = cleanRadioName((answer as? AdminResult.Success)?.value?.long_name)
+        if (fresh == null) log.add("Radio: it did not give its name")
+        return fresh
+    }
+
+    /** [bluetooth] and [nameRead] are the radio's own answers on this connection, never the library's copy. */
+    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?, nameRead: String?): OwnRadio? {
         node ?: return null
         return OwnRadio(
+            nameRead = nameRead,
             id = unsigned(node.num),
             name = nameOf(node),
             region = regionOf(config?.configs?.firstNotNullOfOrNull { it.lora }),
@@ -473,6 +509,9 @@ class MeshtasticRadioLink(
          * stop it sending, and a code the library has but the firmware lacks would too.
          */
         private val REGIONS = RegionCode.entries.filter { it.name in RadioRegions.BANDS }
+
+        /** [owner] with [name] as its long name; the rest kept. */
+        fun withLongName(owner: User, name: String): User = owner.newBuilder().long_name(name).build()
 
         /** [current] with [region] as its region; the rest kept. */
         fun withRegion(current: LoRaConfig, region: RegionCode): LoRaConfig = current.newBuilder().region(region).build()

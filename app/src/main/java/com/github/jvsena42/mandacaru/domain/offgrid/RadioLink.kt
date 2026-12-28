@@ -67,6 +67,13 @@ interface RadioLink {
      * unless that radio is the one connected.
      */
     suspend fun setRegion(radioId: Long, region: String): RadioSettingResult
+
+    /**
+     * Reads the name of the radio [radioId] from the radio itself and, only when it reads [from],
+     * writes [to] in its place, with nothing else about the radio changed. A radio restarts after
+     * its name changed. Nothing is sent unless that radio is the one connected.
+     */
+    suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult
 }
 
 /** How a write of one radio setting ended. */
@@ -121,8 +128,9 @@ data class FoundRadio(val name: String?, val address: String, val rssi: Int?)
 const val REGION_UNSET = "UNSET"
 
 /**
- * [region] is null until the radio's settings have arrived. [pairing] comes from the radio's
- * own answer on this connection, never from what the app wrote.
+ * [region] is null until the radio's settings have arrived. [pairing] and [nameRead] come from
+ * the radio's own answers on this connection, never from what the app wrote. [name] is the
+ * library's copy, which also takes in a write the radio never confirmed.
  */
 data class OwnRadio(
     val id: Long,
@@ -130,6 +138,11 @@ data class OwnRadio(
     val region: String?,
     val pairing: Pairing = Pairing.NOT_REPORTED,
     val battery: RadioBattery? = null,
+    /**
+     * The name the radio itself gave when asked on this connection, cleaned. Null when it gave
+     * none, or after a write of the name, until the next connection reads it again.
+     */
+    val nameRead: String? = null,
 )
 
 /**
@@ -193,7 +206,7 @@ data class RadioNode(
      * Whether the radio's name says it is an exit. A name is whatever its owner typed, so this is
      * the radio's claim and nothing more.
      */
-    val isNamedExit: Boolean get() = name.trimEnd().endsWith(EXIT_NAME_TAG)
+    val isNamedExit: Boolean get() = ExitName.isTagged(name)
 
     /** When it was last heard, or null when unknown or too far ahead of [nowSeconds] to trust. */
     fun heardAt(nowSeconds: Long): Long? = lastHeard?.takeIf { nowSeconds - it >= -CLOCK_SLACK_SECONDS }

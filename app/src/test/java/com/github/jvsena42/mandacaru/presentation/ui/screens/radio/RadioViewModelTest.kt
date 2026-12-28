@@ -14,6 +14,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CompletableDeferred
@@ -30,6 +32,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -487,6 +490,270 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnClickNewPairingCode)
         viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, CODE))
         idle()
+    }
+
+    /** An exit phone whose radio gave [name] when asked, with a place to keep old names. */
+    private fun exitWithRadioNamed(name: String?, names: RadioNames? = RadioNames(prefs)) {
+        link.state.value = RadioState.Connected
+        link.nameOnRadio = name
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.OWN_CODE, nameRead = name)
+        settings.setExitMode(true)
+        viewModel = RadioViewModel(link, settings, log, names = names)
+        scope.launch { viewModel.uiState.collect {} }
+        idle()
+    }
+
+    @Test
+    fun `naming a radio as an exit shows the new name first and writes nothing`() {
+        exitWithRadioNamed("Hilltop station number one")
+
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+
+        assertEquals(RadioNameOffer(RADIO, "Hilltop station number one", "Hilltop station btc exit", isTakeOff = false), state.nameOffer)
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
+    }
+
+    @Test
+    fun `the shown name is written once confirmed, after the old name was kept`() {
+        exitWithRadioNamed("Hilltop station number one")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop station btc exit"))
+        idle()
+
+        assertEquals(listOf(Triple(RADIO, "Hilltop station number one", "Hilltop station btc exit")), link.nameWrites)
+        assertEquals("$RADIO Hilltop station number one", prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
+        assertNull(state.nameOffer)
+        assertFalse(state.isSettingName)
+        assertTrue(state.nameMessage, state.nameMessage.contains("\"Hilltop station btc exit\" was sent to radio !a1b2c3d4, which restarts now"))
+        assertTrue(state.logLines.last(), state.logLines.last().endsWith("Radio: name Hilltop station btc exit for !a1b2c3d4 sent"))
+    }
+
+    @Test
+    fun `only the name on screen, for the radio on screen, is ever written`() {
+        exitWithRadioNamed("Hilltop")
+        // No offer yet: a confirm has nothing to confirm.
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Another btc exit"))
+        viewModel.onAction(RadioAction.OnConfirmName(OTHER_RADIO, "Hilltop btc exit"))
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertNotNull(state.nameOffer)
+    }
+
+    @Test
+    fun `a cancelled name is never written, and a new radio drops the offer`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnCancelName)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertNotNull(state.nameOffer)
+        // Another radio is the connected one now: the offer made for the first is not shown beside it.
+        link.ownRadio.value = OwnRadio(OTHER_RADIO, "Other", "JP", nameRead = "Other")
+        idle()
+        assertNull(state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(link.nameWrites.isEmpty())
+    }
+
+    @Test
+    fun `a radio is not renamed when its old name cannot be kept`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        prefs.failReads = false
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertTrue(state.nameMessage, state.nameMessage.startsWith("The radio's old name could not be kept on this phone, so nothing was sent"))
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `a view model with nowhere to keep old names never renames a radio`() {
+        exitWithRadioNamed("Hilltop", names = null)
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+    }
+
+    @Test
+    fun `a radio that gives another name at the write gets nothing written and its new name shown`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        // Renamed from another phone since this connection read the name.
+        link.nameOnRadio = "Valley"
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertEquals(RadioNameOffer(RADIO, "Valley", "Valley btc exit", isTakeOff = false), state.nameOffer)
+        assertTrue(state.nameMessage, state.nameMessage.contains("now gives the name \"Valley\", so nothing was sent"))
+
+        // The new name, once confirmed, is written from the name the radio has now.
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Valley btc exit"))
+        idle()
+        assertEquals(listOf(Triple(RADIO, "Valley", "Valley btc exit")), link.nameWrites)
+    }
+
+    @Test
+    fun `a radio found already named at the write is said so, in its own words`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        link.nameOnRadio = "Hilltop btc exit"
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+        assertEquals("Radio !a1b2c3d4 is already named as an exit. Nothing was sent.", state.nameMessage)
+    }
+
+    @Test
+    fun `a radio that gives no name at the write, or does not confirm, is said so`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        link.nameOnRadio = null
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(state.nameMessage, state.nameMessage.startsWith("No change was sent to radio !a1b2c3d4"))
+
+        link.nameOnRadio = "Hilltop"
+        link.onRename = { RadioNameResult.NotConfirmed }
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(state.nameMessage, state.nameMessage.contains("did not confirm the name \"Hilltop btc exit\": it may have it, or still the earlier name"))
+
+        // A call that throws counts the same: the name may have left.
+        link.onRename = { error("link dropped") }
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(state.nameMessage, state.nameMessage.contains("did not confirm"))
+        assertFalse(state.isSettingName)
+    }
+
+    @Test
+    fun `a name is not offered while a region is on its way, or for a radio that gave no name`() {
+        exitWithRadioNamed("Hilltop")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSetRegion = { gate.await(); RadioSettingResult.SENT }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isWritingSetting)
+
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        dispatcher.scheduler.runCurrent()
+        assertNull(state.nameOffer)
+        gate.complete(Unit)
+        idle()
+
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", nameRead = null)
+        idle()
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `an already named radio is offered no second tag`() {
+        exitWithRadioNamed("Hilltop btc exit")
+
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `taking the exit name off puts back the name kept when the radio was named`() {
+        exitWithRadioNamed("Hilltop station number one")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop station btc exit"))
+        idle()
+        // The radio restarted and is connected again: it gives its new name.
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", nameRead = "Hilltop station btc exit")
+        idle()
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        assertEquals(
+            RadioNameOffer(RADIO, "Hilltop station btc exit", "Hilltop station number one", isTakeOff = true),
+            state.nameOffer,
+        )
+        assertEquals(1, link.nameWrites.size)
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop station number one"))
+        idle()
+        assertEquals(Triple(RADIO, "Hilltop station btc exit", "Hilltop station number one"), link.nameWrites.last())
+        assertTrue(state.nameMessage, state.nameMessage.contains("\"Hilltop station number one\" was sent"))
+    }
+
+    @Test
+    fun `any phone can take the exit name off, and with no name kept the tag alone goes`() {
+        link.state.value = RadioState.Connected
+        link.nameOnRadio = "Valley btc exit"
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", nameRead = "Valley btc exit")
+        idle()
+        assertFalse(state.isExit)
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        assertEquals(RadioNameOffer(RADIO, "Valley btc exit", "Valley", isTakeOff = true), state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Valley"))
+        idle()
+
+        assertEquals(listOf(Triple(RADIO, "Valley btc exit", "Valley")), link.nameWrites)
+    }
+
+    @Test
+    fun `a radio whose exit name is already off when asked gets nothing written`() {
+        link.state.value = RadioState.Connected
+        link.nameOnRadio = "Valley btc exit"
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", nameRead = "Valley btc exit")
+        idle()
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        link.nameOnRadio = "Valley"
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Valley"))
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+        assertEquals("The exit name is already off radio !a1b2c3d4. Nothing was sent.", state.nameMessage)
     }
 
     @Test
