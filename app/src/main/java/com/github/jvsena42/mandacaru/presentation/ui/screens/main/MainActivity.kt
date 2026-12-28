@@ -106,6 +106,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -117,6 +118,9 @@ class MainActivity : ComponentActivity() {
     private var serviceStartRequested = false
     private val daemon: FlorestaDaemon by inject()
     private val offgridSettings: OffgridSettings by inject()
+
+    /** The tab a notification asked for, until the main screen has shown it. */
+    private val tabAsked = MutableStateFlow<Destinations?>(null)
 
     private val exitReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -150,6 +154,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val isColdStart = savedInstanceState == null
+        // Not after a rotation: the same intent would pull the person back to that tab.
+        if (isColdStart) tabAsked.value = Destinations.asked(intent?.getStringExtra(Destinations.EXTRA_OPEN_TAB))
         // The app is dark at every hour, so the system bars always carry light icons.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -162,10 +168,17 @@ class MainActivity : ComponentActivity() {
                         showSplashOnStart = isColdStart,
                         restartApplication = { stopNodeAndRestart() },
                         nodeOff = offgridSettings.nodeOff,
+                        tabAsked = tabAsked,
                     )
                 }
             }
         }
+    }
+
+    /** The app was already open when a notification was tapped. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        Destinations.asked(intent.getStringExtra(Destinations.EXTRA_OPEN_TAB))?.let { tabAsked.value = it }
     }
 
     override fun onDestroy() {
@@ -218,9 +231,11 @@ private fun MandacaruRoot(
     showSplashOnStart: Boolean,
     restartApplication: () -> Unit,
     nodeOff: StateFlow<Boolean?>,
+    tabAsked: MutableStateFlow<Destinations?>,
     mainViewModel: MainViewModel = koinViewModel(),
 ) {
     val isNodeOff by nodeOff.collectAsState()
+    val askedTab by tabAsked.collectAsState()
     var showSplash by remember { mutableStateOf(showSplashOnStart) }
     val isSettingsBadgeVisible by mainViewModel.isSettingsBadgeVisible.collectAsState()
     val needsDescriptor by mainViewModel.needsDescriptor.collectAsState()
@@ -249,6 +264,8 @@ private fun MandacaruRoot(
                             isSettingsBadgeVisible = isSettingsBadgeVisible,
                             needsDescriptor = needsDescriptor,
                             isNodeOff = isNodeOff,
+                            tabAsked = askedTab,
+                            onTabShown = { tabAsked.value = null },
                             onOpenLogs = { mainViewModel.navigateTo(AppRoute.DeveloperLogs) },
                         )
                     }
@@ -344,6 +361,8 @@ private fun MainScreen(
     isSettingsBadgeVisible: Boolean = false,
     needsDescriptor: Boolean = false,
     isNodeOff: Boolean? = false,
+    tabAsked: Destinations? = null,
+    onTabShown: () -> Unit = {},
     onOpenLogs: () -> Unit = {},
     torViewModel: TorSettingsViewModel = koinViewModel(),
 ) {
@@ -368,6 +387,15 @@ private fun MainScreen(
             initialPage = pages.indexOf(if (isSenderOnly) Destinations.TRANSACTION else Destinations.NODE),
             pageCount = { pages.size }
         )
+    }
+    // A notification asked for a tab. Waits until the phone's role is read, since that decides
+    // which tabs there are, then shows it once. A tab this phone doesn't have is let go.
+    val currentOnTabShown by rememberUpdatedState(onTabShown)
+    LaunchedEffect(tabAsked, isNodeOff) {
+        if (tabAsked == null || isNodeOff == null) return@LaunchedEffect
+        val index = pages.indexOf(tabAsked)
+        if (index >= 0) pagerState.scrollToPage(index)
+        currentOnTabShown()
     }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }

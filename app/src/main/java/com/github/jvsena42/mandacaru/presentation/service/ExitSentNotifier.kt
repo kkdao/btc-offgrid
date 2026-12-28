@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
+import com.github.jvsena42.mandacaru.presentation.ui.screens.main.Destinations
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
 import com.github.jvsena42.mandacaru.presentation.utils.NotificationUtils
 
@@ -44,7 +45,10 @@ object ExitSentNotifier {
         val open = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            // Opens on the Radio tab, where "sent by this exit" lists the transaction.
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra(Destinations.EXTRA_OPEN_TAB, Destinations.RADIO.name),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         // Android tells pending intents apart by their data, not their extras: the txid in the

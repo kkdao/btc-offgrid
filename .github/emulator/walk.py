@@ -171,6 +171,21 @@ def check_kept(name):
     keep(name + "-key")
 
 
+def check_tab_asked():
+    """A tap on the exit's "sent" notification opens the Radio tab. The emulator has no radio
+    to make that notification, so its intent is sent by hand: to the open app, then to a closed one."""
+    asked = f"am start -n {ACTIVITY} --activity-clear-top --es open_tab RADIO"
+    tap("Node", kind="TextView")
+    wait_for("node", kind="TextView")
+    shell(asked)
+    wait_for("radio", kind="TextView")
+    keep("new-tab-asked-open")
+    shell(f"am force-stop {PACKAGE}")
+    shell(asked)
+    wait_for("radio", kind="TextView")
+    keep("new-tab-asked-closed")
+
+
 def main():
     shell("svc wifi enable; svc data enable; settings put global airplane_mode_on 0")
     adb("uninstall", PACKAGE)
@@ -192,8 +207,9 @@ def main():
         wait_for(tab.lower(), kind="TextView")
         time.sleep(3)
         keep("new-" + tab.lower())
+    check_tab_asked()
     check_no_crash()
-    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened")
+    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the Radio tab opened when asked for")
 
 
 main()
