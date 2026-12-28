@@ -285,13 +285,15 @@ class RadioViewModel(
         val address = local.value.connectedAddress
         viewModelScope.launch {
             val offer = runSuspendCatching { nameOfferOf(own.id, from, isTakeOff, address) }
-            // Shown only while the user stays with that radio, like a pairing result, and with nothing started meanwhile.
-            if (link.ownRadio.value?.id != own.id || address != local.value.connectedAddress || isWritingSetting(local.value)) return@launch
+            // Shown only while the user stays with that radio, like a pairing result.
+            if (link.ownRadio.value?.id != own.id || address != local.value.connectedAddress) return@launch
             val found = offer.getOrNull()
+            // A tap is answered with a word also while another setting is on its way. Only a name
+            // to confirm is held back then.
             val message = when {
-                // The name to put back could not be read: no other name is offered in its place.
+                // The name to put back could not be read: said, and no name is offered.
                 offer.isFailure -> KEPT_NAME_UNREADABLE
-                found != null -> ""
+                found != null -> if (isWritingSetting(local.value)) return@launch else ""
                 // The exit name is there, and nothing that draws is in front of it.
                 isTakeOff && ExitName.isTagged(from) -> NOTHING_LEFT_OF_NAME
                 else -> return@launch

@@ -10,9 +10,13 @@ class MapPreferences : PreferencesDataSource {
 
     /** Every string read throws, as storage that can't be read. */
     var failReads = false
+
+    /** How many strings were read so far, and the count from which on a read throws. */
+    var stringReads = 0
+    var failReadsFrom = Int.MAX_VALUE
     override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
     override suspend fun getString(key: PreferenceKeys, defaultValue: String): String {
-        check(!failReads) { "storage can't be read" }
+        check(!failReads && stringReads++ < failReadsFrom) { "storage can't be read" }
         return strings[key] ?: defaultValue
     }
     override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

@@ -721,6 +721,76 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a name is not offered once another write started while it was worked out`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSetRegion = { gate.await(); RadioSettingResult.SENT }
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        // Tapped before the kept name is read.
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(state.isSettingRegion)
+        assertNull(state.nameOffer)
+        assertEquals("", state.nameMessage)
+        gate.complete(Unit)
+        idle()
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `a kept name that cannot be read is said also while another write is on its way`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSetRegion = { gate.await(); RadioSettingResult.SENT }
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        dispatcher.scheduler.runCurrent()
+        prefs.failReads = false
+
+        assertTrue(state.isSettingRegion)
+        assertNull(state.nameOffer)
+        assertEquals(RadioViewModel.KEPT_NAME_UNREADABLE, state.nameMessage)
+        gate.complete(Unit)
+        idle()
+    }
+
+    @Test
+    fun `an exit name that cannot come off is said so also while another write is on its way`() {
+        exitWithRadioNamed("\u3164 btc exit")
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSetRegion = { gate.await(); RadioSettingResult.SENT }
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(state.isSettingRegion)
+        assertNull(state.nameOffer)
+        assertEquals(RadioViewModel.NOTHING_LEFT_OF_NAME, state.nameMessage)
+        gate.complete(Unit)
+        idle()
+    }
+
+    @Test
+    fun `a kept name that cannot be read takes an offer already shown off the tab`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        // Two taps before the first read ends: the first read works, the second does not.
+        prefs.failReadsFrom = prefs.stringReads + 1
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        prefs.failReadsFrom = Int.MAX_VALUE
+
+        assertNull(state.nameOffer)
+        assertEquals(RadioViewModel.KEPT_NAME_UNREADABLE, state.nameMessage)
+    }
+
+    @Test
     fun `a code or name already offered is not confirmed while another write is on its way`() {
         exitWithRadioNamed("Hilltop")
         link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, nameRead = "Hilltop")
