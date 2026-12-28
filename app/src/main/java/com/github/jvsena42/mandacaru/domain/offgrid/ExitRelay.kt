@@ -289,16 +289,18 @@ class ExitRelay(
      * would otherwise be left to think it may have been sent. So would one whose stamp did not
      * count. Nothing paid for it, so it takes one of the few answers kept for texts, and is left
      * out when those are gone. A press that was told so stays not sent: the answer is kept, and
-     * an opening that comes after it opens nothing, however late it comes. A transaction the node may have taken, from
+     * an opening that comes after it opens nothing, however late it comes. A press that [ended]
+     * had its answer and hears nothing more. A transaction the node may have taken, from
      * whichever press or radio, gets no such answer.
      */
     private fun notOpenedAnswer(sender: Long, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
         if (joined != TxReassembler.Outcome.Dropped(TxReassembler.DropReason.NOT_OPENED)) return null
-        if (part.index != part.count - 1 || maybeSent.has(part.sessionId, part.network)) return null
+        val press = Press(sender, part.sessionId, part.attempt, part.network)
+        if (part.index != part.count - 1 || press in ended || maybeSent.has(part.sessionId, part.network)) return null
         if (!withinExtraAnswers(sender, isText = true)) return null
         val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
         kept.addLast(Kept(sender, part.sessionId, part.attempt, part.network, answer, nowMs()))
-        ended.add(Press(sender, part.sessionId, part.attempt, part.network))
+        ended.add(press)
         return Answer(OffgridCodec.encode(answer), false, isUnpaid = true)
     }
 

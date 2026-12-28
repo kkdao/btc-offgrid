@@ -392,8 +392,9 @@ class ExitRelayStampTest {
         assertNull(hear(alice, last))
         assertNull("nor from another radio", hear(alice + 1, last))
         assertNull(hear(STRANGERS, OffgridCodec.encode(partsOf(unsure, attempt = 1).last())))
-        // The node surely did not take this one, so its sender may hear so.
-        assertEquals(ExitRelay.NOT_OPENED, (hear(FRESH, OffgridCodec.encode(partsOf(refused, attempt = 1).last())) as OffgridMessage.Failed).detail)
+        // The node surely did not take this one. Its press had that answer and hears no other, and a new one that nobody opened may hear so.
+        assertNull(hear(FRESH, OffgridCodec.encode(partsOf(refused, attempt = 1).last())))
+        assertEquals(ExitRelay.NOT_OPENED, (hear(FRESH, OffgridCodec.encode(partsOf(refused, attempt = 2).last())) as OffgridMessage.Failed).detail)
     }
 
     @Test
