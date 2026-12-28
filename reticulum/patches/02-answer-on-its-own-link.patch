@@ -1,0 +1,70 @@
+--- a/rns/request_dispatch.go
++++ b/rns/request_dispatch.go
+@@ -116,6 +116,15 @@
+ 	t.requestMu.Lock()
+ 	delete(t.pendingRequests, hex.EncodeToString(requestID))
+ 	t.requestMu.Unlock()
++}
++
++// requestWentOutOn reports whether the request requestID is waiting for its
++// answer and went out on the link linkID.
++func (t *Transport) requestWentOutOn(linkID, requestID []byte) bool {
++	t.requestMu.Lock()
++	defer t.requestMu.Unlock()
++	r := t.pendingRequests[hex.EncodeToString(requestID)]
++	return r != nil && bytesEqual(r.LinkID, linkID)
+ }
+ 
+ func (t *Transport) takePendingRequest(requestID []byte) *RequestReceipt {
+@@ -275,7 +284,7 @@
+ 		logAt(t.logger, LogInfo, "response parse: %v", err)
+ 		return
+ 	}
+-	t.deliverResponse(requestID, response)
++	t.deliverResponse(p.DestHash, requestID, response)
+ }
+ 
+ // deliverResponse routes a decoded response to its receipt. Shared by
+@@ -286,7 +295,14 @@
+ // accepts it as the answer to whatever is currently pending. Matching
+ // on the id is that check — an unmatched response is dropped, never
+ // handed to whichever request happens to be in flight.
+-func (t *Transport) deliverResponse(requestID []byte, response any) {
++func (t *Transport) deliverResponse(linkID, requestID []byte, response any) {
++	// The request id is a hash of what went over the air, so anyone who
++	// heard the request knows it. Only the peer of the link it went out on
++	// may answer; an answer on any other link leaves the receipt waiting.
++	if !t.requestWentOutOn(linkID, requestID) {
++		logAt(t.logger, LogInfo, "response: %v on link %x (id %x)", ErrResponseUnsolicited, linkID[:4], requestID[:4])
++		return
++	}
+ 	receipt := t.takePendingRequest(requestID)
+ 	if receipt == nil {
+ 		logAt(t.logger, LogInfo, "response: %v (id %x)", ErrResponseUnsolicited, requestID[:4])
+@@ -302,7 +318,7 @@
+ // and every non-trivial propagation /get round. The advertisement
+ // carried the request_id in `q`; the assembled body is the same
+ // msgpack([request_id, response]) envelope.
+-func (t *Transport) deliverResourceResponse(requestID, body []byte) {
++func (t *Transport) deliverResourceResponse(linkID, requestID, body []byte) {
+ 	innerID, response, err := ParseResponse(body)
+ 	if err != nil {
+ 		logAt(t.logger, LogInfo, "resource response parse (id %x): %v", requestID[:4], err)
+@@ -314,5 +330,5 @@
+ 		logAt(t.logger, LogInfo, "resource response id mismatch: adv %x, envelope %x", requestID[:4], innerID[:4])
+ 		return
+ 	}
+-	t.deliverResponse(requestID, response)
++	t.deliverResponse(linkID, requestID, response)
+ }
+--- a/rns/resource_receiver.go
++++ b/rns/resource_receiver.go
+@@ -222,7 +222,7 @@
+ 			// advertisement labels it with `q` (request_id) and the `p`
+ 			// is_response flag (§10.4).
+ 			if len(adv.RequestID) == RequestIDLen && byte(adv.Flags)&ResourceFlagIsResponse != 0 {
+-				t.deliverResourceResponse(adv.RequestID, body)
++				t.deliverResourceResponse(link.ID, adv.RequestID, body)
+ 				return
+ 			}
+ 			// The mirror case: a REQUEST too large for one packet (`u`).

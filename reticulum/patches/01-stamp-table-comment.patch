@@ -1,0 +1,13 @@
+--- a/rns/stamps.go
++++ b/rns/stamps.go
+@@ -25,8 +25,8 @@
+ // TAB[f] = floor(2^33 · 2^(f/256))) and checks against a digest at import.
+ // The spec is explicit that a floating-point 2**x approximation is not
+ // good enough: a target one unit off accepts or rejects stamps upstream
+-// treats the other way. stampTab below is copied verbatim from RNS 1.6.2,
+-// and TestStampTabDigest pins it to upstream's TAB_DIGEST.
++// treats the other way. stampTab is computed with whole numbers in
++// stamptab.go, and TestStampTabDigest pins it to upstream's TAB_DIGEST.
+ //
+ // For a whole-number cost c the target is exactly 1 << (256 − c), so
+ // integer-cost stamps are bit-compatible with LXMF ≤ 1.2 in both

@@ -1,0 +1,32 @@
+--- a/rns/transport.go
++++ b/rns/transport.go
+@@ -115,6 +115,9 @@
+ 	initiatorIdentity *Identity
+ 
+ 	linkManager *LinkManager
++
++	// forRadio is set by UseForRadio.
++	forRadio bool
+ 
+ 	// lifetime is the configurable timing for RunLinkSweeper. Lazily
+ 	// initialised to defaults on first read so tests that never start
+@@ -686,6 +689,9 @@
+ 		t.rlog.Limited(LogInfo, "packet-parse", "parse packet: %v", err)
+ 		return
+ 	}
++	if t.isForRadio() && !radioWants(p) {
++		return
++	}
+ 	switch p.PacketType {
+ 	case PacketAnnounce:
+ 		t.handleAnnounce(p)
+@@ -1714,6 +1720,9 @@
+ func (t *Transport) broadcastWithRetransmits(pkt *Packet, label string) {
+ 	if err := t.Broadcast(pkt); err != nil {
+ 		logAt(t.logger, LogWarn, "broadcast %s: %v", label, err)
++		return
++	}
++	if t.isForRadio() {
+ 		return
+ 	}
+ 	// Bound the retransmit fleet. This fires once per inbound
