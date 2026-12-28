@@ -75,7 +75,7 @@ android {
     }
 }
 
-// The app shows both license texts in Settings > About > License, so every
+// The app shows the license texts in Settings > About > License, so every
 // copy of the APK carries them. They are copied from the repo root at build
 // time so there is one source for each.
 abstract class CopyLicensesTask : DefaultTask() {
@@ -95,7 +95,7 @@ abstract class CopyLicensesTask : DefaultTask() {
 }
 
 val copyLicenses = tasks.register<CopyLicensesTask>("copyLicenses") {
-    licenseFiles.from(rootProject.file("LICENSE"), rootProject.file("LICENSE-MIT"))
+    licenseFiles.from(rootProject.file("LICENSE"), rootProject.file("LICENSE-MIT"), rootProject.file("LICENSE-RETICULUM"))
 }
 
 androidComponents {
@@ -161,6 +161,8 @@ dependencies {
     implementation(libs.kable.core)
     implementation(libs.meshtastic.sdk.core)
     implementation(libs.meshtastic.sdk.transport.ble)
+    // Built from the reticulum folder. The Radio library workflow checks that it is the same file.
+    implementation(files("libs/rnslink.aar"))
 
     implementation(project.dependencies.platform(libs.koin.bom))
     implementation(libs.koin.core)

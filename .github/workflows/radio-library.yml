@@ -1,0 +1,101 @@
+# Checks the Reticulum library in app/libs against the source in the reticulum folder. To
+# change the library, change the source, take the file this workflow built and commit both.
+name: Radio library
+
+on:
+  pull_request:
+    paths: ['reticulum/**', 'app/libs/**', '.github/workflows/radio-library.yml']
+  push:
+    branches: [main, 'ci/**']
+    paths: ['reticulum/**', 'app/libs/**', '.github/workflows/radio-library.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radio-library-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: reticulum
+
+jobs:
+  tests:
+    name: Tests of the library
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Get the source and change it
+        run: ./prepare.sh
+
+      - name: Check the modules
+        run: |
+          go mod tidy -diff
+          go mod verify
+
+      - name: Check the format, and vet
+        run: |
+          test -z "$(gofmt -l overlay rnslink | tee /dev/stderr)"
+          go vet ./rnslink
+
+      - name: Nothing in it opens a connection
+        run: |
+          go list -deps ./rnslink > /tmp/deps
+          grep -qx 'github.com/thatSFguy/reticulum-go/rns' /tmp/deps
+          if grep -xE 'net|net/.*|os/exec' /tmp/deps; then exit 1; fi
+
+      - name: Tests of this app's part
+        run: go test -race -count=1 ./rnslink
+
+      - name: Tests of Reticulum itself
+        run: cd build/reticulum-go && go test -count=1 -timeout 20m ./rns
+
+  same-file:
+    name: The file in the app is built from this source
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build
+        run: |
+          ./prepare.sh
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865" ./build.sh
+
+      - name: Keep the built file
+        uses: actions/upload-artifact@v7
+        with:
+          name: rnslink
+          path: reticulum/build/rnslink.aar
+
+      - name: Compare
+        run: |
+          sha256sum build/rnslink.aar ../app/libs/rnslink.aar
+          cmp build/rnslink.aar ../app/libs/rnslink.aar
