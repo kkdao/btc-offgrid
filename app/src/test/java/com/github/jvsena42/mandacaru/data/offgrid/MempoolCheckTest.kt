@@ -82,8 +82,10 @@ class MempoolCheckTest {
 
     @Test
     fun `switched off, nothing is called`() = runTest {
+        assertTrue("before the switch was read", check.isSwitchedOn)
         check.setUseServer(false)
 
+        assertEquals(false, check.isSwitchedOn)
         assertNull(check.test(OffgridNetwork.SIGNET, "00"))
         check.refreshRates(OffgridNetwork.SIGNET)
 

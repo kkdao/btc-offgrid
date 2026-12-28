@@ -35,6 +35,7 @@ class ExitRelayPayerTest {
     private class Server : ExitWeb {
         val known = mutableSetOf<String>()
         var isUp = true
+        override var isSwitchedOn = true
         var tookMs = 0L
         var tests = 0
 
@@ -273,6 +274,22 @@ class ExitRelayPayerTest {
         assertTrue(relay.parts(paid.last(), transaction(seed = 102), attempt = 1) is OffgridMessage.Sent)
         val gone = relay.parts(first, sends[1].second, attempt = 1)
         assertEquals(ExitRelay.NOT_OPENED, (gone as OffgridMessage.Failed).detail)
+    }
+
+    @Test
+    fun `with the server switched off no place is kept for who paid before`() = runTest {
+        val relay = newRelay()
+        relay.send(alice, transaction(seed = 1))
+        nextWindow()
+
+        server.isSwitchedOn = false
+
+        assertFalse(relay.isPayer(alice))
+        assertEquals(ExitRelay.MAX_ATTEMPTS_PER_WINDOW, relay.flood(30))
+        nextWindow()
+        assertEquals(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW, (0 until 30).count { relay.status(STRANGERS + 200 + it) != null })
+        server.isSwitchedOn = true
+        assertTrue("switched on again, its place is back", relay.isPayer(alice))
     }
 
     @Test

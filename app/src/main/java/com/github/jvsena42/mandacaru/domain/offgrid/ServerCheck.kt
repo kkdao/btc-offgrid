@@ -6,6 +6,9 @@ package com.github.jvsena42.mandacaru.domain.offgrid
  * untrusted, so the exit acts on two kinds of answer only and never shows the server's words.
  */
 interface ExitWeb {
+    /** False once the owner switched the server off: no transaction is tested then. */
+    val isSwitchedOn: Boolean get() = true
+
     /**
      * Bitcoin Core's testmempoolaccept for [rawHex] on [network], or null when no server is
      * used (switched off, regtest) or it gave no readable answer.

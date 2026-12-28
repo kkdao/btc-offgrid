@@ -8,15 +8,18 @@ package com.github.jvsena42.mandacaru.domain.offgrid
  *
  * A coin counts once: the same payment from another radio, or another payment of the same coin
  * at a higher fee, earns no place. The last [maxCoins] coins that earned one are remembered.
+ *
+ * While [canPay] says no, because the owner switched the bitcoin server off, nobody can earn a
+ * place, so none is kept for those who did before.
  */
-class Payers(private val max: Int, private val maxCoins: Int = MAX_COINS) {
+class Payers(private val max: Int, private val maxCoins: Int = MAX_COINS, private val canPay: () -> Boolean = { true }) {
     private val radios = LinkedHashSet<Long>()
     private val coins = LinkedHashSet<String>()
 
-    operator fun contains(sender: Long): Boolean = sender in radios
+    operator fun contains(sender: Long): Boolean = sender in radios && canPay()
 
     /** Whether some places are kept back from [sender] now: others paid, and it did not. */
-    fun holdBack(sender: Long): Boolean = radios.isNotEmpty() && sender !in radios
+    fun holdBack(sender: Long): Boolean = radios.isNotEmpty() && sender !in radios && canPay()
 
     /**
      * Notes how a send of [sender] ended: only a new payment, of coins that earned no place

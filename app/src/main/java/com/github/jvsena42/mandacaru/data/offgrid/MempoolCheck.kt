@@ -67,6 +67,8 @@ class MempoolCheck(
     /** The switch as last read or set, for the screen; null before the first read. */
     val isOn: StateFlow<Boolean?> = _isOn.asStateFlow()
 
+    override val isSwitchedOn: Boolean get() = _isOn.value != false
+
     /** Read from storage before every call, so a call never goes out on a value not yet loaded. */
     suspend fun useServer(): Boolean =
         (preferences.getString(PreferenceKeys.OFFGRID_USE_SERVER, "") != OFF).also { _isOn.value = it }

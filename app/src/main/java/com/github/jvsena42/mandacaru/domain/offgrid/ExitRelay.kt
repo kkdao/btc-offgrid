@@ -67,7 +67,7 @@ class ExitRelay(
     private class Attempt(val atMs: Long, val sender: Long, val isText: Boolean, val isPayer: Boolean)
 
     /** The radios whose last send here was a new payment, noted only while stamps are asked for. */
-    private val payers = Payers(if (stamps == null) 0 else MAX_PAYERS)
+    private val payers = Payers(if (stamps == null) 0 else MAX_PAYERS) { web?.isSwitchedOn == true }
 
     /** Whether the last send of [sender] here was a new payment, so that places are kept for it. */
     fun isPayer(sender: Long): Boolean = sender in payers
