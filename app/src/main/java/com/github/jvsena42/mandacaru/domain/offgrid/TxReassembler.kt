@@ -9,6 +9,9 @@ import java.io.ByteArrayOutputStream
  * finish one. A sender holds two so a late part of an earlier press does not end the next
  * one. A transaction is handed on only when its bytes hash back to the session id.
  *
+ * An exit that asks for stamps joins only a press its sender opened with a stamped
+ * [OffgridMessage.Open]: see [open] and the last parameter of [accept].
+ *
  * Not thread safe: call it from one coroutine.
  */
 class TxReassembler(private val nowMs: () -> Long) {
@@ -25,11 +28,14 @@ class TxReassembler(private val nowMs: () -> Long) {
             val network: Int = OffgridNetwork.BITCOIN.code,
         ) : Outcome
 
-        /** The part was refused. Unless the reason is [DropReason.BAD_PART], so was its session. */
+        /**
+         * The part was refused. Unless the reason is [DropReason.BAD_PART] or
+         * [DropReason.NOT_OPENED], so was its session.
+         */
         data class Dropped(val reason: DropReason) : Outcome
     }
 
-    enum class DropReason { BAD_PART, MISMATCH, TOO_LARGE, DAMAGED }
+    enum class DropReason { BAD_PART, MISMATCH, TOO_LARGE, DAMAGED, NOT_OPENED }
 
     /** One press's parts: parts of different presses, or naming different networks, are never joined. */
     private class Session(val id: Int, val attempt: Int, val count: Int, val network: Int, val startedMs: Long) {
@@ -42,11 +48,26 @@ class TxReassembler(private val nowMs: () -> Long) {
     /** Oldest session first. */
     private val sessions = LinkedHashMap<Key, Session>()
 
-    fun accept(sender: Long, part: OffgridMessage.TxPart): Outcome {
+    /**
+     * Makes room for the parts of the press [opening] names, with its part count and network.
+     * A press that already has room keeps what it holds.
+     */
+    fun open(sender: Long, opening: OffgridMessage.Open) {
+        if (opening.count !in 1..OffgridCodec.MAX_PARTS) return
+        dropExpired()
+        sessionFor(Key(sender, opening.sessionId, opening.attempt), opening.count, opening.network)
+    }
+
+    /**
+     * @param onlyOpened when true a part is stored only for a press that [open] made room for,
+     * and any other is dropped with nothing kept.
+     */
+    fun accept(sender: Long, part: OffgridMessage.TxPart, onlyOpened: Boolean = false): Outcome {
         if (!isWellFormed(part)) return Outcome.Dropped(DropReason.BAD_PART)
         dropExpired()
         val key = Key(sender, part.sessionId, part.attempt)
-        val session = sessionFor(key, part)
+        if (onlyOpened && key !in sessions) return Outcome.Dropped(DropReason.NOT_OPENED)
+        val session = sessionFor(key, part.count, part.network)
         val reason = store(session, part)
         if (reason != null) {
             sessions.remove(key)
@@ -76,12 +97,12 @@ class TxReassembler(private val nowMs: () -> Long) {
     }
 
     /** The session of this press; a new one first makes room by dropping the oldest. */
-    private fun sessionFor(key: Key, part: OffgridMessage.TxPart): Session {
+    private fun sessionFor(key: Key, count: Int, network: Int): Session {
         sessions[key]?.let { return it }
         val ofSender = sessions.keys.filter { it.sender == key.sender }
         if (ofSender.size >= MAX_PER_SENDER) sessions.remove(ofSender.first())
         if (sessions.size >= MAX_SESSIONS) sessions.remove(sessions.keys.first())
-        return Session(part.sessionId, part.attempt, part.count, part.network, nowMs()).also { sessions[key] = it }
+        return Session(key.sessionId, key.attempt, count, network, nowMs()).also { sessions[key] = it }
     }
 
     /** Returns why the session must be dropped, or null when the part is stored or a repeat. */

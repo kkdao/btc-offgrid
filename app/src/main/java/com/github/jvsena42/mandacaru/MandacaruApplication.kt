@@ -48,6 +48,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.StampGate
 import com.github.jvsena42.mandacaru.domain.offgrid.reconnectLastRadio
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.DefaultDescriptorQrScanner
@@ -277,14 +278,16 @@ val dataModule = module {
     single {
         val daemon: FlorestaDaemon = get()
         val server: MempoolCheck = get()
+        val link: RadioLink = get()
         ExitRunner(
-            link = get(),
+            link = link,
             relay = ExitRelay(
                 decoder = get(),
                 rpc = get(),
                 runningNode = daemon::runningNode,
                 web = server,
                 feeRates = { server.lastRates },
+                stamps = StampGate(ownId = { link.ownRadio.value?.id }, log = get()),
                 nowMs = SystemClock::elapsedRealtime,
             ),
             log = get(),

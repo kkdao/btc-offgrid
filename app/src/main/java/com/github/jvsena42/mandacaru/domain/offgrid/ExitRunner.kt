@@ -14,7 +14,9 @@ import kotlinx.coroutines.sync.Semaphore
  * Answers are sent on the side so a sender that never acknowledges cannot hold up the next
  * transaction. Answers that only cost airtime ("too many requests", repeats) get at most
  * [MAX_ANSWERS_IN_FLIGHT] places, so strangers cannot queue up work; the first answer to a
- * transaction handed to the node always goes out.
+ * transaction handed to the node always goes out. On an exit that asks for stamps, an answer
+ * to a text was paid for by no stamp, so those wait in [MAX_TEXT_ANSWERS_IN_FLIGHT] place of
+ * their own and leave the others to stamped asks.
  */
 class ExitRunner(
     private val link: RadioLink,
@@ -25,6 +27,7 @@ class ExitRunner(
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
         val extraAnswers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
+        val textAnswers = if (relay.asksForStamps) Semaphore(MAX_TEXT_ANSWERS_IN_FLIGHT) else extraAnswers
         // Text from any Meshtastic app goes through the same loop, so the relay sees one message at a time.
         merge(link.incoming.map { it to false }, link.incomingText.map { it to true }).collect { (message, isText) ->
             val from = radioIdText(message.from)
@@ -37,7 +40,7 @@ class ExitRunner(
                 val answer = relay.answerText(message.from, String(message.bytes, Charsets.UTF_8)) ?: return@collect
                 log.add("Exit: text answer for $from: ${answer.text}")
                 if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
-                if (!answer.isFirst && !extraAnswers.tryAcquire()) {
+                if (!answer.isFirst && !textAnswers.tryAcquire()) {
                     log.add("Exit: too many answers waiting, this one was dropped")
                     return@collect
                 }
@@ -45,7 +48,7 @@ class ExitRunner(
                     try {
                         for (text in answer.texts) logResult(link.sendText(message.from, text.take(MAX_TEXT_CHARS)), from)
                     } finally {
-                        if (!answer.isFirst) extraAnswers.release()
+                        if (!answer.isFirst) textAnswers.release()
                     }
                 }
                 return@collect
@@ -92,14 +95,23 @@ class ExitRunner(
         }
     }
 
-    private fun describe(message: RadioMessage, from: String): String =
-        when (val decoded = OffgridCodec.decode(message.bytes)) {
-            is OffgridMessage.TxPart -> "Exit: part ${decoded.index + 1} of ${decoded.count} from $from"
+    private fun describe(message: RadioMessage, from: String): String {
+        val decoded = OffgridCodec.decode(message.bytes)
+        val isPlainAsk = decoded is OffgridMessage.Ask || decoded is OffgridMessage.StatusAsk || decoded is OffgridMessage.ConfirmAsk
+        // The relay says nothing to it, and the exit's owner should be able to tell why. It is
+        // an app from before stamps, or this app asking once more the way such an exit reads.
+        if (isPlainAsk && relay.asksForStamps) return "Exit: ignored an ask from $from with no stamp"
+        // What the relay reads: the ask inside a stamp, when it asks for stamps at all.
+        val read = if (relay.asksForStamps) (decoded as? OffgridMessage.Stamped)?.ask ?: decoded else decoded
+        return when (val ask = read) {
+            is OffgridMessage.TxPart -> "Exit: part ${ask.index + 1} of ${ask.count} from $from"
+            is OffgridMessage.Open -> "Exit: $from starts a send of ${ask.count} parts"
             is OffgridMessage.Ask -> "Exit: $from asks for its answer"
             is OffgridMessage.StatusAsk -> "Exit: $from asks which network this node runs"
             is OffgridMessage.ConfirmAsk -> "Exit: $from asks whether a transaction is in a block"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
+    }
 
     @OptIn(ExperimentalStdlibApi::class)
     private fun describe(reply: ByteArray): String = when (val decoded = OffgridCodec.decode(reply)) {
@@ -124,6 +136,9 @@ class ExitRunner(
 
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4
+
+        /** On an exit that asks for stamps: how many answers to texts wait at once. */
+        const val MAX_TEXT_ANSWERS_IN_FLIGHT = 1
 
         /** Meshtastic apps show text up to about 200 characters in one message. */
         const val MAX_TEXT_CHARS = 200

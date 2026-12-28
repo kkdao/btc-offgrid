@@ -21,6 +21,12 @@ import java.net.ConnectException
  * the exit as a whole are inside their limits. An exit cannot change a transaction: the
  * exact bytes that were received are the ones broadcast.
  *
+ * A radio id costs nothing to make up, so with [stamps] set the exit does nothing for a
+ * message on its own port from a radio that did no work for it: an ask counts only with a
+ * stamp [StampGate] takes, and a transaction part only for a send such an ask opened.
+ * Anything else there changes no count, keeps no state and gets no answer. A text message
+ * can carry no stamp, so texts still get an answer and a send, from small shares of their own.
+ *
  * Not thread safe: feed it from one coroutine, one message at a time.
  */
 class ExitRelay(
@@ -32,8 +38,16 @@ class ExitRelay(
     private val web: ExitWeb? = null,
     /** The last fee rates the exit fetched, or null for none. */
     private val feeRates: () -> FetchedFeeRates? = { null },
+    /**
+     * Checks the stamp on every ask. With null no stamp is asked for and plain asks are
+     * answered, as an exit from before stamps did: the app always sets one.
+     */
+    private val stamps: StampGate? = null,
     private val nowMs: () -> Long,
 ) {
+    /** Whether this exit ignores an ask with no stamp. */
+    val asksForStamps: Boolean get() = stamps != null
+
     /**
      * How often a sender was answered without anything going to the node. Never what limits
      * it, so losing this record frees nobody.
@@ -43,7 +57,7 @@ class ExitRelay(
         val repeatsMs = ArrayDeque<Long>()
     }
 
-    private class Attempt(val atMs: Long, val sender: Long)
+    private class Attempt(val atMs: Long, val sender: Long, val isText: Boolean)
 
     /**
      * The answer to one press the exit took, kept apart from [senders] so no crowd pushes it
@@ -95,15 +109,17 @@ class ExitRelay(
                 is TextJoiner.Outcome.Refused -> joined.why
                 else -> return null
             }
-            return if (withinRepeats(stateFor(sender))) TextAnswer(reply, false) else null
+            return if (withinRepeats(stateFor(sender), isText = true)) TextAnswer(reply, false) else null
         }
         val state = stateFor(sender)
-        if (!withinLimits(sender)) {
-            return busyAnswer(state, 0, 0)?.let { TextAnswer("$TOO_MANY Try again in a minute.", false) }
+        if (!withinLimits(sender, isText = true)) {
+            return busyAnswer(state, 0, 0, isText = true)?.let { TextAnswer("$TOO_MANY Try again in a minute.", false) }
         }
-        noteAttempt(sender, state, nowMs())
+        noteAttempt(sender, state, nowMs(), isText = true)
         val complete = TxReassembler.Outcome.Complete(TxChunker.sessionIdOf(joined.rawTx), joined.rawTx, 0, joined.network.code)
-        val outcome = broadcast(complete)
+        // A text carries no stamp: while stamps are asked for, the server tests of texts get one
+        // test's time of the window, and the rest of it stays for stamped senders.
+        val outcome = broadcast(complete, keepTestMs = if (stamps != null) MAX_TEST_MS_PER_WINDOW - TEST_TIMEOUT_MS else 0)
         return TextAnswer(textOf(outcome), true, outcome.record)
     }
 
@@ -135,6 +151,9 @@ class ExitRelay(
 
     /** When the exit last answered without handing anything to the node, all senders together. */
     private val extraAnswersMs = ArrayDeque<Long>()
+
+    /** Those of [extraAnswersMs] that answered a text, counted only while stamps are asked for. */
+    private val textAnswersMs = ArrayDeque<Long>()
 
     /**
      * When the exit last repeated an answer for a transaction its node took or may have taken,
@@ -172,23 +191,47 @@ class ExitRelay(
     suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? = answer(sender, bytes)?.bytes
 
     /** As [onMessage], and says which kind of answer it is. */
-    suspend fun answer(sender: Long, bytes: ByteArray): Answer? = when (val message = OffgridCodec.decode(bytes)) {
-        is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
-        is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
-        is OffgridMessage.Ask, is OffgridMessage.TxPart -> txAnswer(sender, message)
-        else -> null
+    suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
+        val decoded = OffgridCodec.decode(bytes)
+        val gate = stamps
+        // With stamps asked for, two things get past here and nothing else: an ask whose stamp
+        // counts, and a transaction part, which is then taken only into a send such an ask opened.
+        val message = when {
+            gate == null || decoded is OffgridMessage.TxPart -> decoded
+            decoded is OffgridMessage.Stamped -> decoded.ask.takeIf { gate.admits(sender, decoded) }
+            else -> null
+        }
+        return when (message) {
+            is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
+            is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
+            is OffgridMessage.Ask, is OffgridMessage.TxPart, is OffgridMessage.Open -> txAnswer(sender, message)
+            else -> null
+        }
     }
 
-    /** The answer to an ask for a transaction's answer, or to one of its parts. */
+    /** The answer to an ask for a transaction's answer, to the opening of a send, or to one of its parts. */
     private suspend fun txAnswer(sender: Long, message: OffgridMessage): Answer? {
-        val network = if (message is OffgridMessage.Ask) message.network else (message as OffgridMessage.TxPart).network
+        val network = when (message) {
+            is OffgridMessage.Ask -> message.network
+            is OffgridMessage.Open -> message.network
+            else -> (message as OffgridMessage.TxPart).network
+        }
         val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
         if (message is OffgridMessage.Ask) return answered?.let { repeated(it, message.attempt) }
+        if (message is OffgridMessage.Open) {
+            // A press already answered, or a transaction already sent, hears that answer while
+            // repeats are left, and opens nothing: its parts are then dropped, so it is not
+            // joined again while the answer is kept.
+            if (answered != null) return repeated(answered, message.attempt)
+            reassembler.open(sender, message)
+            return null
+        }
         val part = message as OffgridMessage.TxPart
         // A part of a press already answered, or of a transaction already sent, never goes near
-        // the joining: a retry or late copy must not start it again or end another one.
-        if (answered != null) return if (part.index == part.count - 1) repeated(answered, part.attempt) else null
-        val complete = reassembler.accept(sender, part) as? TxReassembler.Outcome.Complete ?: return null
+        // the joining: a retry or late copy must not start it again or end another one. With
+        // stamps asked for it hears nothing either: a part carries no stamp, and the sender asks.
+        if (answered != null) return if (stamps == null && part.index == part.count - 1) repeated(answered, part.attempt) else null
+        val complete = reassembler.accept(sender, part, onlyOpened = stamps != null) as? TxReassembler.Outcome.Complete ?: return null
         val state = stateFor(sender)
         if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId, complete.attempt)?.let { Answer(it, false) }
         val takenMs = nowMs()
@@ -318,11 +361,11 @@ class ExitRelay(
      * Takes one of the sender's own few answers and one shared one, or neither when either is
      * spent. The shared one comes from [nodeRepeatsMs] when [ofNode], else from [extraAnswersMs].
      */
-    private fun withinRepeats(state: SenderState, ofNode: Boolean = false): Boolean {
+    private fun withinRepeats(state: SenderState, ofNode: Boolean = false, isText: Boolean = false): Boolean {
         val now = nowMs()
         pruneRepeats(state, now)
         if (state.repeatsMs.size >= MAX_REPEATED_ANSWERS_PER_WINDOW) return false
-        if (!(if (ofNode) withinNodeRepeats() else withinExtraAnswers())) return false
+        if (!(if (ofNode) withinNodeRepeats() else withinExtraAnswers(isText))) return false
         state.repeatsMs.addLast(now)
         return true
     }
@@ -341,28 +384,40 @@ class ExitRelay(
             senders[sender] = it
         }
 
-    private fun withinLimits(sender: Long): Boolean {
+    /**
+     * A send typed as text carries no stamp. So while stamps are asked for, texts get only
+     * [MAX_TEXT_ATTEMPTS_PER_WINDOW] of the window's places, and the rest stay for stamped senders.
+     */
+    private fun withinLimits(sender: Long, isText: Boolean = false): Boolean {
         val now = nowMs()
         while (recentAttempts.isNotEmpty() && now - recentAttempts.first().atMs >= WINDOW_MS) {
             recentAttempts.removeFirst()
         }
         val senderIsFree = recentAttempts.none { it.sender == sender }
-        return senderIsFree && recentAttempts.size < MAX_ATTEMPTS_PER_WINDOW
+        val textsAreFull = isText && stamps != null && recentAttempts.count { it.isText } >= MAX_TEXT_ATTEMPTS_PER_WINDOW
+        return senderIsFree && !textsAreFull && recentAttempts.size < MAX_ATTEMPTS_PER_WINDOW
     }
 
-    private fun noteAttempt(sender: Long, state: SenderState, takenMs: Long) {
+    private fun noteAttempt(sender: Long, state: SenderState, takenMs: Long, isText: Boolean = false) {
         state.toldBusy = false
-        recentAttempts.addLast(Attempt(takenMs, sender))
+        recentAttempts.addLast(Attempt(takenMs, sender, isText))
     }
 
     /**
      * "Too many requests" and repeated answers cost airtime and hand nothing to the node. A new
      * radio id gets a fresh sender record, so they are also limited for all senders together.
      */
-    private fun withinExtraAnswers(): Boolean {
+    private fun withinExtraAnswers(isText: Boolean = false): Boolean {
         val now = nowMs()
         pruneExtraAnswers(now)
         if (extraAnswersMs.size >= MAX_EXTRA_ANSWERS_PER_WINDOW) return false
+        // An answer to a text was paid for by no stamp: while stamps are asked for, texts get
+        // only a few of these, and the rest stay for stamped senders.
+        if (isText && stamps != null) {
+            while (textAnswersMs.isNotEmpty() && now - textAnswersMs.first() >= WINDOW_MS) textAnswersMs.removeFirst()
+            if (textAnswersMs.size >= MAX_TEXT_ANSWERS_PER_WINDOW) return false
+            textAnswersMs.addLast(now)
+        }
         extraAnswersMs.addLast(now)
         return true
     }
@@ -377,8 +432,8 @@ class ExitRelay(
     }
 
     /** One "too many requests" per sender and window, so the exit cannot be made to chatter. */
-    private fun busyAnswer(state: SenderState, sessionId: Int, attempt: Int): ByteArray? {
-        if (state.toldBusy || !withinExtraAnswers()) return null
+    private fun busyAnswer(state: SenderState, sessionId: Int, attempt: Int, isText: Boolean = false): ByteArray? {
+        if (state.toldBusy || !withinExtraAnswers(isText)) return null
         state.toldBusy = true
         return OffgridCodec.encode(
             OffgridMessage.Failed(sessionId, RelayError.TOO_MANY_REQUESTS, "Try again in a minute.", attempt),
@@ -391,17 +446,17 @@ class ExitRelay(
      */
     private class Outcome(val message: OffgridMessage, val record: Record? = null)
 
-    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete): Outcome {
+    private suspend fun broadcast(complete: TxReassembler.Outcome.Complete, keepTestMs: Long = 0): Outcome {
         val node = runningNode() ?: return Outcome(OffgridMessage.Failed(complete.sessionId, RelayError.NODE_NOT_READY, ""))
         val network = OffgridNetwork.fromName(node.network)
         if (network == null || complete.network != network.code) {
             return Outcome(OffgridMessage.Failed(complete.sessionId, RelayError.WRONG_NETWORK, node.network.lowercase()))
         }
-        return handOn(complete, node, network)
+        return handOn(complete, node, network, keepTestMs)
     }
 
     @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun handOn(complete: TxReassembler.Outcome.Complete, node: RunningNode, network: OffgridNetwork): Outcome {
+    private suspend fun handOn(complete: TxReassembler.Outcome.Complete, node: RunningNode, network: OffgridNetwork, keepTestMs: Long): Outcome {
         val sessionId = complete.sessionId
         val rawHex = complete.rawTx.toHexString()
         if (isPsbt(complete.rawTx)) {
@@ -418,7 +473,7 @@ class ExitRelay(
         }
         val txid = txidBytes(decoded.txid)
             ?: return Outcome(OffgridMessage.Failed(sessionId, RelayError.UNKNOWN, "No txid."))
-        val verdict = ServerCheck.verdict(serverTest(network, rawHex))
+        val verdict = ServerCheck.verdict(serverTest(network, rawHex, keepTestMs))
         if (verdict is CheckVerdict.Stop) {
             return Outcome(
                 OffgridMessage.Failed(sessionId, RelayError.REJECTED_BY_NODE, verdict.phrase),
@@ -436,9 +491,9 @@ class ExitRelay(
      * the last window already took [MAX_TEST_MS_PER_WINDOW], so a slow server cannot hold up the
      * exit's one message at a time.
      */
-    private suspend fun serverTest(network: OffgridNetwork, rawHex: String): TestAnswer? {
+    private suspend fun serverTest(network: OffgridNetwork, rawHex: String, keepMs: Long): TestAnswer? {
         val server = web ?: return null
-        return timedWeb { server.test(network, rawHex) }
+        return timedWeb(keepMs) { server.test(network, rawHex) }
     }
 
     /**
@@ -511,6 +566,9 @@ class ExitRelay(
 
         /** All senders together get this many per window. */
         const val MAX_ATTEMPTS_PER_WINDOW = 10
+
+        /** Of those, how many may be sends typed as text, while stamps are asked for. */
+        const val MAX_TEXT_ATTEMPTS_PER_WINDOW = 3
         const val MAX_TRACKED_SENDERS = 64
 
         /**
@@ -529,6 +587,9 @@ class ExitRelay(
          * send and the note beside it, which have a count of their own.
          */
         const val MAX_EXTRA_ANSWERS_PER_WINDOW = 10
+
+        /** Of those, how many may answer a text, while stamps are asked for. */
+        const val MAX_TEXT_ANSWERS_PER_WINDOW = 3
 
         /**
          * Repeats of "sent" and "could not tell", and the server note beside a repeated "sent",
