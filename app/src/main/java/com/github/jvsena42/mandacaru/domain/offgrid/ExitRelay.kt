@@ -185,6 +185,12 @@ class ExitRelay(
     /** Outlives [kept]: a last part that comes again hours later is not told its send failed. */
     private val maybeSent = MaybeSent()
 
+    /** One press of a sender: its session id, attempt and network. */
+    private data class Press(val sender: Long, val sessionId: Int, val attempt: Int, val network: Int)
+
+    /** The presses told "not sent" because nobody opened them, for as long as an opening of theirs can still count. */
+    private val toldNotOpened = LastAdded<Press>(MAX_TOLD_NOT_OPENED)
+
     /**
      * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
      * every other answer ("too many requests", a repeat) only costs airtime. [extra] is sent
@@ -245,7 +251,7 @@ class ExitRelay(
             // repeats are left, and opens nothing: its parts are then dropped, so it is not
             // joined again while the answer is kept.
             if (answered != null) return repeated(answered, message.attempt)
-            reassembler.open(sender, message)
+            if (Press(sender, message.sessionId, message.attempt, network) !in toldNotOpened) reassembler.open(sender, message)
             return null
         }
         val part = message as OffgridMessage.TxPart
@@ -279,7 +285,7 @@ class ExitRelay(
      * would otherwise be left to think it may have been sent. So would one whose stamp did not
      * count. Nothing paid for it, so it takes one of the few answers kept for texts, and is left
      * out when those are gone. A press that was told so stays not sent: the answer is kept, and
-     * an opening that comes after it opens nothing. A transaction the node may have taken, from
+     * an opening that comes after it opens nothing, however late it comes. A transaction the node may have taken, from
      * whichever press or radio, gets no such answer.
      */
     private fun notOpenedAnswer(sender: Long, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
@@ -288,6 +294,7 @@ class ExitRelay(
         if (!withinExtraAnswers(sender, isText = true)) return null
         val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
         kept.addLast(Kept(sender, part.sessionId, part.attempt, part.network, answer, nowMs()))
+        toldNotOpened.add(Press(sender, part.sessionId, part.attempt, part.network))
         return Answer(OffgridCodec.encode(answer), false, isUnpaid = true)
     }
 
@@ -643,6 +650,12 @@ class ExitRelay(
 
         /** Of those, how many may answer a text, while stamps are asked for. */
         const val MAX_TEXT_ANSWERS_PER_WINDOW = 3
+
+        /**
+         * A stamp counts from a day before its time to a day after it, so for two days at most.
+         * This many "not sent" answers take longer than that, so none is forgotten too early.
+         */
+        const val MAX_TOLD_NOT_OPENED = MAX_TEXT_ANSWERS_PER_WINDOW * (2 * Stamps.MAX_CLOCK_GAP_S * 1000 / WINDOW_MS + 1).toInt()
 
         /**
          * Repeats of "sent" and "could not tell", and the server note beside a repeated "sent",

@@ -320,10 +320,32 @@ class ExitRelayStampTest {
     }
 
     @Test
+    fun `a send told it was not sent stays so for as long as its opening can count`() = runTest {
+        val tx = ByteArray(100) { it.toByte() }
+        val part = OffgridCodec.encode(partsOf(tx, attempt = 1).single())
+        assertEquals(ExitRelay.NOT_OPENED, (hear(alice, part) as OffgridMessage.Failed).detail)
+        // Two days, less a minute, of as many others told the same as the exit ever tells.
+        val minutes = 2 * DAY_MS / ExitRelay.WINDOW_MS - 1
+        var told = 0
+        repeat(minutes.toInt()) { minute ->
+            now += ExitRelay.WINDOW_MS
+            repeat(ExitRelay.MAX_TEXT_ANSWERS_PER_WINDOW) { if (hear(STRANGERS + 3L * minute + it, part) != null) told++ }
+        }
+        assertEquals(minutes * ExitRelay.MAX_TEXT_ANSWERS_PER_WINDOW, told.toLong())
+        now += ExitRelay.WINDOW_MS - 1
+
+        assertNull(hear(alice, stamped(alice, openingOf(tx, attempt = 1))))
+        hear(alice, part)
+
+        assertTrue(rpc.sentRawTransactions.isEmpty())
+        assertTrue("another press sends it", send(alice, tx, attempt = 2) is OffgridMessage.Sent)
+    }
+
+    @Test
     fun `a last part that comes again after its answer was let go is not told it was not sent`() = runTest {
         val last = OffgridCodec.encode(partsOf(rawTx, attempt = 1).last())
         send(alice, rawTx, attempt = 1)
-        val unsure = transaction(seed = 1)
+        val unsure = transaction(seed = 3)
         rpc.sendRawTransactionResult = Result.failure(java.net.SocketTimeoutException("timeout"))
         assertEquals(RelayError.OUTCOME_UNKNOWN, (send(STRANGERS, unsure, attempt = 1) as OffgridMessage.Failed).error)
         val refused = transaction(seed = 2)
@@ -340,16 +362,21 @@ class ExitRelayStampTest {
     }
 
     @Test
-    fun `what may have been sent stays so after a later refusal, and the oldest is let go`() = runTest {
-        val refusal = OffgridMessage.Failed(1, RelayError.REJECTED_BY_NODE, "")
+    fun `a sure refusal changes nothing in what may have been sent, and the oldest is let go`() = runTest {
         val maybeSent = MaybeSent(max = 2)
+        suspend fun hand(id: Int, error: RelayError) = maybeSent.during(id, 0) { OffgridMessage.Failed(id, error, "") }
         maybeSent.during(1, 0) { OffgridMessage.Sent(1, ByteArray(OffgridCodec.TXID_BYTES)) }
-        maybeSent.during(1, 0) { refusal }
-        assertTrue(maybeSent.has(1, 0))
+        hand(2, RelayError.OUTCOME_UNKNOWN)
         assertFalse("on that network only", maybeSent.has(1, 1))
 
-        listOf(2, 3).forEach { maybeSent.during(it, 0) { OffgridMessage.Failed(it, RelayError.OUTCOME_UNKNOWN, "") } }
-        assertEquals(listOf(false, true, true), (1..3).map { maybeSent.has(it, 0) })
+        // Neither a refused one that is new nor a refused second send of one that is held.
+        hand(3, RelayError.REJECTED_BY_NODE)
+        hand(1, RelayError.REJECTED_BY_NODE)
+        assertEquals(listOf(true, true, false), (1..3).map { maybeSent.has(it, 0) })
+
+        // A call that was cut short may have been sent. It takes the place of the oldest, still 1.
+        runCatching { maybeSent.during(4, 0) { throw kotlinx.coroutines.CancellationException("cut short") } }
+        assertEquals(listOf(false, true, false, true), (1..4).map { maybeSent.has(it, 0) })
     }
 
     // --- a transaction is still never handed on twice ---
