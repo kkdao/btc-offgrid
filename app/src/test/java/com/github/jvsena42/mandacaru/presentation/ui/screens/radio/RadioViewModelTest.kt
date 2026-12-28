@@ -1030,12 +1030,22 @@ class RadioViewModelTest {
         idle()
         assertTrue(state.nameMessage, state.nameMessage.contains("did not confirm the name \"Hilltop btc exit\": it may have it, or still the earlier name"))
 
-        // A call that throws counts the same: the name may have left.
-        link.onRename = { error("link dropped") }
+        // A call that throws counts the same: the name may have left. The radio gave its name
+        // again first: nothing is known of it after a write.
+        link.ownRadio.value = link.ownRadio.value?.copy(nameRead = "Hilltop", isNameAnswered = true)
+        var threw = false
+        link.onRename = {
+            threw = true
+            error("link dropped")
+        }
         viewModel.onAction(RadioAction.OnClickNameAsExit)
         idle()
+        // The words of the try before are gone, so the ones read below are this try's.
+        assertEquals("", state.nameMessage)
         viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
         idle()
+        assertTrue(threw)
+        assertEquals(2, link.nameWrites.size)
         assertTrue(state.nameMessage, state.nameMessage.contains("did not confirm"))
         assertFalse(state.isSettingName)
     }
