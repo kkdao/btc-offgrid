@@ -31,7 +31,8 @@ import java.net.ConnectException
  * A stamp is little work for a computer, so one with a radio can still make many radio ids
  * and a stamp for each. What it cannot make for nothing is a new payment. So part of every
  * limit is kept for [payers]: radios whose last send here was a payment the bitcoin server
- * had not seen before and would take. Such a radio keeps its place only by another one.
+ * had not seen before and would take. Such a radio keeps its place only by another one, of
+ * coins that earned no place here yet.
  *
  * Not thread safe: feed it from one coroutine, one message at a time.
  */
@@ -132,7 +133,7 @@ class ExitRelay(
         // A text carries no stamp: while stamps are asked for, the server tests of texts get one
         // test's time of the window, and the rest of it stays for stamped senders.
         val outcome = broadcast(complete, keepTestMs = if (stamps != null) MAX_TEST_MS_PER_WINDOW - TEST_TIMEOUT_MS else 0)
-        payers.note(sender, outcome.isNewPayment)
+        payers.note(sender, outcome.newlyPaid)
         return TextAnswer(textOf(outcome), true, outcome.record)
     }
 
@@ -256,7 +257,7 @@ class ExitRelay(
         kept.addLast(entry)
         // While places are kept for others, one whole server test of the window is kept too.
         val outcome = broadcast(complete, keepTestMs = if (payers.holdBack(sender)) TEST_TIMEOUT_MS else 0)
-        payers.note(sender, outcome.isNewPayment)
+        payers.note(sender, outcome.newlyPaid)
         entry.answer = outcome.message
         // A send tells its sender what the server test said, beside the answer.
         entry.note = outcome.record?.takeIf { !it.stopped && outcome.message is OffgridMessage.Sent }?.let { CheckNote.fromPhrase(it.note) }
@@ -469,9 +470,9 @@ class ExitRelay(
      * Refused when no node runs or it runs another network than the sender meant: a node with
      * no UTXO set would return a txid for it all the same. Otherwise handed to that same node.
      */
-    private class Outcome(val message: OffgridMessage, val record: Record? = null) {
-        /** The server tested it, did not know it yet and would take it, and the node took it. */
-        val isNewPayment: Boolean get() = message is OffgridMessage.Sent && record?.note?.isEmpty() == true
+    private class Outcome(val message: OffgridMessage, val record: Record? = null, private val coins: List<String> = emptyList()) {
+        /** The coins it spends when the server tested it, did not know it yet and would take it, and the node took it. */
+        val newlyPaid: List<String>? get() = coins.takeIf { message is OffgridMessage.Sent && record?.note?.isEmpty() == true }
     }
 
     private suspend fun broadcast(complete: TxReassembler.Outcome.Complete, keepTestMs: Long = 0): Outcome {
@@ -510,7 +511,7 @@ class ExitRelay(
         }
         val note = (verdict as CheckVerdict.GoOn).note
         return Outcome(nodeAnswer(node, rawHex, sessionId, decoded.txid, txid)).let { outcome ->
-            if (outcome.message is OffgridMessage.Sent) Outcome(outcome.message, Record(decoded.txid.lowercase(), false, note)) else outcome
+            if (outcome.message is OffgridMessage.Sent) Outcome(outcome.message, Record(decoded.txid.lowercase(), false, note), decoded.coins) else outcome
         }
     }
 

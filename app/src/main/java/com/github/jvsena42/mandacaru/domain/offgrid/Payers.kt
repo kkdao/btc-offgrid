@@ -5,21 +5,34 @@ package com.github.jvsena42.mandacaru.domain.offgrid
  * memory only. While it is empty nothing is kept back from anybody, so an exit that uses no
  * bitcoin server, which can tell no new payment from an old one, gives every sender every place.
  * It keeps the last [max] of them, and none at all with zero.
+ *
+ * A coin counts once: the same payment from another radio, or another payment of the same coin
+ * at a higher fee, earns no place. The last [maxCoins] coins that earned one are remembered.
  */
-class Payers(private val max: Int) {
+class Payers(private val max: Int, private val maxCoins: Int = MAX_COINS) {
     private val radios = LinkedHashSet<Long>()
+    private val coins = LinkedHashSet<String>()
 
     operator fun contains(sender: Long): Boolean = sender in radios
 
     /** Whether some places are kept back from [sender] now: others paid, and it did not. */
     fun holdBack(sender: Long): Boolean = radios.isNotEmpty() && sender !in radios
 
-    /** Notes how a send of [sender] ended: only a new payment keeps places for its next one. */
-    fun note(sender: Long, isNewPayment: Boolean) {
+    /**
+     * Notes how a send of [sender] ended: only a new payment, of coins that earned no place
+     * yet, keeps places for its next one. [paid] is the coins of a new payment, else null.
+     */
+    fun note(sender: Long, paid: List<String>?) {
         radios.remove(sender)
-        if (!isNewPayment || max == 0) return
+        if (paid == null || max == 0 || paid.any { it in coins }) return
+        coins.addAll(paid)
+        while (coins.size > maxCoins) coins.remove(coins.first())
         if (radios.size >= max) radios.remove(radios.first())
         radios.add(sender)
+    }
+
+    private companion object {
+        const val MAX_COINS = 1024
     }
 }
 

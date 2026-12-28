@@ -55,8 +55,14 @@ class ExitRelayPayerTest {
     }
     private val decoder = object : TransactionDecoder {
         override fun decode(payload: ByteArray, transport: ScanTransport): Result<DecodedTransaction> =
-            Result.success(decoded(payload.toHexString()))
+            Result.success(decoded(payload.toHexString()).copy(coins = coinsOf(payload.toHexString())))
     }
+
+    /** What each transaction spends: a coin of its own, unless [sameCoin] holds it. */
+    private val sameCoin = mutableSetOf<String>()
+
+    private fun coinsOf(rawHex: String) = listOf(if (rawHex in sameCoin) "shared:0" else "$rawHex:0", "$rawHex:1")
+
     private val stamper = Stamper(BITS, { WALL_MS }, EmptyCoroutineContext)
     private val alice = 0xA11CEL
     private var attempts = 0
@@ -139,6 +145,42 @@ class ExitRelayPayerTest {
     }
 
     @Test
+    fun `one payment sent from several radios before the server has seen it earns one place`() = runTest {
+        val relay = newRelay()
+
+        repeat(4) { assertTrue(relay.send(STRANGERS + it, transaction(seed = 1)) is OffgridMessage.Sent) }
+
+        assertEquals(listOf(true, false, false, false), List(4) { relay.isPayer(STRANGERS + it) })
+    }
+
+    @Test
+    fun `another payment of a coin that earned a place earns none`() = runTest {
+        val relay = newRelay()
+        val payments = List(3) { transaction(seed = 1 + it) }
+        sameCoin += payments.map { it.toHexString() }
+
+        payments.forEachIndexed { i, tx -> assertTrue(relay.send(STRANGERS + i, tx) is OffgridMessage.Sent) }
+
+        assertEquals(listOf(true, false, false), List(3) { relay.isPayer(STRANGERS + it) })
+        nextWindow()
+        assertTrue(relay.send(STRANGERS + 1, transaction(seed = 9)) is OffgridMessage.Sent)
+        assertTrue("a payment of another coin still earns one", relay.isPayer(STRANGERS + 1))
+    }
+
+    @Test
+    fun `the coins remembered are the last ones that earned a place`() {
+        val payers = Payers(max = 4, maxCoins = 2)
+        payers.note(1, listOf("a"))
+        payers.note(2, listOf("b"))
+        payers.note(3, listOf("c"))
+
+        payers.note(4, listOf("b"))
+        assertFalse(4L in payers)
+        payers.note(4, listOf("a"))
+        assertTrue("the oldest one was let go", 4L in payers)
+    }
+
+    @Test
     fun `a send the server did not test keeps no place`() = runTest {
         val relay = newRelay()
         server.isUp = false
@@ -149,7 +191,7 @@ class ExitRelayPayerTest {
     }
 
     @Test
-    fun `a new payment the node refused keeps no place`() = runTest {
+    fun `a new payment the node gave no answer to keeps no place`() = runTest {
         val relay = newRelay()
         rpc.sendRawTransactionResult = Result.failure(java.net.SocketTimeoutException("timeout"))
 
