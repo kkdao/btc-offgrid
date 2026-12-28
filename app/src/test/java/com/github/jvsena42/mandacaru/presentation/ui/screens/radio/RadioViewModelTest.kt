@@ -542,6 +542,41 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a new key that can't be saved drops nothing the exit said and asks nobody`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        idle()
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(first.attempt, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60)))
+        }
+        idle()
+        val said = checker.last.value
+        assertEquals(EXIT, said?.exitId)
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        idle()
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        idle()
+        prefs.failReads = false
+
+        assertEquals(1, link.sent.size)
+        assertEquals(EXIT, rates.last.value?.exitId)
+        assertEquals(said, checker.last.value)
+        assertEquals("08", state.changedExitKey)
+        assertTrue(state.logLines.last(), state.logLines.last().contains("couldn't save the new key"))
+    }
+
+    @Test
     fun `an exit whose key can't be saved is not picked`() {
         val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)
