@@ -72,6 +72,14 @@ class ExitNameTest {
     }
 
     @Test
+    fun `a name that draws nothing is neither tagged nor left behind when the tag comes off`() {
+        // The Hangul filler is a letter that draws as a blank.
+        assertNull(ExitName.tagged("\u3164"))
+        assertNull(ExitName.untagged("\u3164 btc exit", saved = null))
+        assertNull(ExitName.untagged(" btc exit", saved = null))
+    }
+
+    @Test
     fun `a name without the tag has nothing to take off`() {
         assertNull(ExitName.untagged("Meshtastic 3ae1", saved = "Meshtastic 3ae1"))
         assertNull(ExitName.untagged("btc exit", saved = null))

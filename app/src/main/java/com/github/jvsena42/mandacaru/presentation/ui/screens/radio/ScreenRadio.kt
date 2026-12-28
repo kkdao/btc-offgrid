@@ -143,13 +143,17 @@ fun ScreenRadioContent(
         if (!isSentListAsked) return@LaunchedEffect
         // Whether the phone is an exit is read from storage a moment after the tab opens. A phone
         // that is no exit by then has no list, and the ask is let go, not kept for later.
-        val hasList = withTimeoutOrNull(SENT_LIST_WAIT_MS) { snapshotFlow { isExit }.first { it } } != null
-        if (hasList) {
-            // The list is drawn in the frame after the one that learned the phone is an exit.
-            withFrameNanos { }
-            sentList.bringIntoView()
+        try {
+            val hasList = withTimeoutOrNull(SENT_LIST_WAIT_MS) { snapshotFlow { isExit }.first { it } } != null
+            if (hasList) {
+                // The list is drawn in the frame after the one that learned the phone is an exit.
+                withFrameNanos { }
+                sentList.bringIntoView()
+            }
+        } finally {
+            // Also when a touch stops the scroll half way: the next notice asks anew.
+            currentOnSentListShown()
         }
-        currentOnSentListShown()
     }
     Box(
         modifier = modifier
@@ -336,7 +340,7 @@ private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioA
         TerminalButton(
             text = stringResource(if (isOpen) R.string.radio_region_close else R.string.radio_region_change),
             onClick = { isOpen = !isOpen },
-            isEnabled = !uiState.isSettingRegion,
+            isEnabled = !uiState.isWritingSetting,
             modifier = Modifier.testTag("radio_region_change"),
         )
         if (!isOpen) return@Column
@@ -361,7 +365,9 @@ private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioA
                 query = ""
                 onAction(RadioAction.OnPickRegion(own.id, choice.region))
             }
-            PanelRow(onClick = onPick, tag = "radio_region_item", isLit = choice.region == own.region) {
+            // Not tappable while another setting is on its way: the tap would close the list and write nothing.
+            val onTap = onPick.takeIf { !uiState.isWritingSetting }
+            PanelRow(onClick = onTap, tag = "radio_region_item", isLit = choice.region == own.region) {
                 Column {
                     Text(choice.country, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
                     Text(RadioRegions.describe(choice.region), color = TerminalColors.Text, style = MaterialTheme.typography.bodyMedium)
@@ -414,8 +420,10 @@ private fun ExitNamePanel(own: OwnRadio, uiState: RadioUiState, onAction: (Radio
                     )
                 }
             }
-            // No name from the radio, and no message that already says why: nothing to work a new name out from.
-            name == null -> if (uiState.isExit && uiState.nameMessage.isEmpty()) {
+            // Asked, and the radio gave no name: said where a name button would be, on an exit and
+            // on any phone whose radio looks named as an exit. Nothing is said while the answer is
+            // out or after a write, when the name is simply not known yet.
+            name == null -> if (own.isNameAnswered && (uiState.isExit || ExitName.isTagged(own.name))) {
                 TerminalHint(stringResource(R.string.radio_name_not_read), modifier = Modifier.testTag("radio_name_not_read"))
             }
             ExitName.isTagged(name) -> {
@@ -452,6 +460,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
             TerminalButton(
                 text = stringResource(R.string.radio_pairing_new),
                 onClick = { onAction(RadioAction.OnClickNewPairingCode) },
+                isEnabled = !uiState.isWritingSetting,
                 modifier = Modifier.testTag("radio_pairing_new"),
             )
             return@Column
@@ -467,7 +476,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
                 text = stringResource(R.string.radio_pairing_confirm),
                 onClick = { onAction(RadioAction.OnConfirmPairingCode(radioId, offer)) },
                 kind = TerminalButtonKind.SOLID,
-                isEnabled = !uiState.isSettingPairingCode,
+                isEnabled = !uiState.isWritingSetting,
                 modifier = Modifier.testTag("radio_pairing_confirm"),
             )
             TerminalButton(

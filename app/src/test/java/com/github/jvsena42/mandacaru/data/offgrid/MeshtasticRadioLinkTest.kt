@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
@@ -252,6 +253,67 @@ class MeshtasticRadioLinkTest {
         assertEquals(before.newBuilder().long_name("").build(), after.newBuilder().long_name("").build())
         val unset = org.meshtastic.proto.User.Builder().long_name("Hill").build()
         assertEquals(null, MeshtasticRadioLink.withLongName(unset, "Hill btc exit").is_unmessagable)
+    }
+
+    /** Runs the steps of a rename against a radio that answers [owner], and notes what was written and noted. */
+    private class Rename(val owner: org.meshtastic.proto.User?, val isStillConnected: Boolean = true, val confirms: Boolean = true) {
+        val written = mutableListOf<org.meshtastic.proto.User>()
+        val noted = mutableListOf<OwnName>()
+
+        /** Both kinds in the order they happened. */
+        val events = mutableListOf<String>()
+        suspend fun run(from: String, to: String) = RenameSteps(
+            read = { owner },
+            isStillConnected = { isStillConnected },
+            write = { written.add(it); events.add("write"); confirms },
+            onName = { noted.add(it); events.add("name $it") },
+        ).rename(from, to)
+    }
+
+    private fun ownerNamed(name: String) = org.meshtastic.proto.User.Builder().id("!a1b2c3d4").long_name(name).short_name("3ae1").build()
+
+    @Test
+    fun `a radio that gives no owner record is not written to`() = runTest {
+        val rename = Rename(owner = null)
+
+        assertEquals(RadioNameResult.NotSent, rename.run("Hilltop", "Hilltop btc exit"))
+        assertTrue(rename.written.isEmpty())
+        assertTrue(rename.noted.isEmpty())
+    }
+
+    @Test
+    fun `a radio whose name is not the one shown is not written to, and its name is noted`() = runTest {
+        val rename = Rename(ownerNamed("Valley\nroad"))
+
+        assertEquals(RadioNameResult.Differs("Valley road"), rename.run("Hilltop", "Hilltop btc exit"))
+        assertTrue(rename.written.isEmpty())
+        assertEquals(listOf(OwnName("Valley road", isAnswered = true)), rename.noted)
+    }
+
+    @Test
+    fun `another radio connected during the read is not written to`() = runTest {
+        val rename = Rename(ownerNamed("Hilltop"), isStillConnected = false)
+
+        assertEquals(RadioNameResult.NotSent, rename.run("Hilltop", "Hilltop btc exit"))
+        assertTrue(rename.written.isEmpty())
+
+        // Nor is the name it gave kept for the tab, when it is another one than shown.
+        val other = Rename(ownerNamed("Valley"), isStillConnected = false)
+        assertEquals(RadioNameResult.NotSent, other.run("Hilltop", "Hilltop btc exit"))
+        assertTrue(other.events.isEmpty())
+    }
+
+    @Test
+    fun `the record goes back with the new name only, and the name counts as unknown from before the write`() = runTest {
+        val confirmed = Rename(ownerNamed("Hilltop"))
+        assertEquals(RadioNameResult.Sent, confirmed.run("Hilltop", "Hilltop btc exit"))
+        assertEquals(listOf(ownerNamed("Hilltop btc exit")), confirmed.written)
+        assertEquals(listOf("name ${OwnName.UNKNOWN}", "write"), confirmed.events)
+
+        val unconfirmed = Rename(ownerNamed("Hilltop"), confirms = false)
+        assertEquals(RadioNameResult.NotConfirmed, unconfirmed.run("Hilltop", "Hilltop btc exit"))
+        assertEquals(1, unconfirmed.written.size)
+        assertEquals(listOf(OwnName.UNKNOWN), unconfirmed.noted)
     }
 
     @Test

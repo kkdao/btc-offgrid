@@ -18,26 +18,27 @@ object ExitName {
 
     /**
      * [name] with the tag at its end, cut on a whole character so that all of it fits in what a
-     * radio keeps. Null when [name] already ends in the tag, or has nothing to put the tag behind.
+     * radio keeps. Null when [name] already ends in the tag, or has nothing that draws to put the tag behind.
      */
     fun tagged(name: String): String? {
         if (isTagged(name)) return null
         val room = RADIO_NAME_MAX_BYTES - EXIT_NAME_TAG.toByteArray(Charsets.UTF_8).size
         val base = cut(name.trim(), room).trimEnd()
-        return if (base.isEmpty()) null else base + EXIT_NAME_TAG
+        // A base that draws nothing would read back as no name once the tag is off again.
+        return if (cleanRadioName(base) == null) null else base + EXIT_NAME_TAG
     }
 
     /**
      * The name to write when the tag is taken off [name]. [saved] is the name kept for this radio
      * before it was tagged, and is put back only when [name] is still what tagging it gives:
      * a radio renamed since, by anyone, just loses the tag. Null when [name] has no tag, or
-     * nothing would be left.
+     * nothing that draws would be left.
      */
     fun untagged(name: String, saved: String?): String? {
         if (!isTagged(name)) return null
         val shown = name.trimEnd()
         if (saved != null && tagged(saved) == shown) return saved
-        return shown.removeSuffix(EXIT_NAME_TAG).trim().ifEmpty { null }
+        return shown.removeSuffix(EXIT_NAME_TAG).trim().takeIf { cleanRadioName(it) != null }
     }
 
     /** Whether [name] is one worth keeping to put back: not tagged, not blank, not longer than a radio's name can be. */

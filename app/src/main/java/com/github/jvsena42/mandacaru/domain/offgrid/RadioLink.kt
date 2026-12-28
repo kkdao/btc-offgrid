@@ -143,6 +143,12 @@ data class OwnRadio(
      * none, or after a write of the name, until the next connection reads it again.
      */
     val nameRead: String? = null,
+    /**
+     * The asking for [nameRead] on this connection is over. False while the answer is still out,
+     * and after a write of the name: nothing is known about the name then, which is not the
+     * same as a radio that was asked and gave none.
+     */
+    val isNameAnswered: Boolean = false,
 )
 
 /**
@@ -174,20 +180,32 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
 /** What a radio's name ends in when its owner named it as an exit, for any sender to find. */
 const val EXIT_NAME_TAG = " btc exit"
 
-private val BIDI_CONTROLS = setOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029') +
-    ('\u202A'..'\u202E') + ('\u2066'..'\u2069')
+private val BIDI_CONTROLS = setOf('\u061C', '\u200E', '\u200F') + ('\u202A'..'\u202E') + ('\u2066'..'\u2069')
+
+/** The two line breaks that are not control characters. */
+private val LINE_BREAKS = setOf('\u2028', '\u2029')
+
+/** Letters that draw as a blank: the Hangul fillers and the empty braille cell. */
+private val BLANK_LETTERS = setOf(0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)
+
+/** A space of any kind, a format character (also one above U+FFFF) or a blank letter. */
+private fun isBlank(codePoint: Int): Boolean =
+    Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) ||
+        Character.getType(codePoint) == Character.FORMAT.toInt() || codePoint in BLANK_LETTERS
 
 /**
  * A name a radio gave for itself, safe to show on one line and to log: a control character or
  * line break becomes a space, and the characters that turn the reading direction are left out.
- * Null when nothing is left, so the caller shows the radio's id or address in its place.
+ * Null when the name is only spaces, format characters and the blank letters listed above, so
+ * the caller shows the radio's id or address in its place. A name of other marks that a font
+ * happens to draw as nothing is not caught.
  */
 fun cleanRadioName(raw: String?): String? =
     raw?.filterNot { it in BIDI_CONTROLS }
-        ?.map { if (it.isISOControl()) ' ' else it }
+        ?.map { if (it.isISOControl() || it in LINE_BREAKS) ' ' else it }
         ?.joinToString("")
         ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+        ?.takeIf { name -> name.codePoints().anyMatch { !isBlank(it) } }
 
 /**
  * [hasKey] is false until this radio has learned the other radio's public key. [lastHeard] is

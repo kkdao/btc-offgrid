@@ -1,13 +1,23 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
@@ -36,7 +46,7 @@ class ScreenRadioTest {
 
     private fun connected(name: String?, isExit: Boolean) = RadioUiState(
         radioState = RadioState.Connected,
-        ownRadio = OwnRadio(RADIO, "Meshtastic 3ae1", "PH_915", Pairing.OWN_CODE, nameRead = name),
+        ownRadio = OwnRadio(RADIO, "Meshtastic 3ae1", "PH_915", Pairing.OWN_CODE, nameRead = name, isNameAnswered = true),
         isExit = isExit,
     )
 
@@ -77,7 +87,9 @@ class ScreenRadioTest {
     fun anExitPhoneCanNameItsRadioAndIsShownTheNameFirst() {
         show(connected("Meshtastic 3ae1", isExit = true))
 
-        composeRule.onNodeWithTag("radio_own_name").assertTextContains("Meshtastic 3ae1 !a1b2c3d4", substring = true)
+        // The name line is a label and a value: the value holds the name and the id.
+        val nameValue = hasText("Meshtastic 3ae1 !a1b2c3d4") and hasAnyAncestor(hasTestTag("radio_own_name"))
+        composeRule.onNode(nameValue, useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("radio_name_take_off").assertDoesNotExist()
         composeRule.onNodeWithTag("radio_name_as_exit").performScrollTo().performClick()
 
@@ -121,12 +133,39 @@ class ScreenRadioTest {
     }
 
     @Test
-    fun anExitWhoseRadioGaveNoNameIsToldWhyThereIsNoButton() {
-        show(connected(name = null, isExit = true))
+    fun anExitWhoseRadioGaveNoNameIsToldWhyThereIsNoButton_alsoBesideAnOlderMessage() {
+        show(connected(name = null, isExit = true).copy(nameMessage = "The name was sent to radio !a1b2c3d4, which restarts now."))
 
         composeRule.onNodeWithTag("radio_name_not_read").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("radio_name_as_exit").assertDoesNotExist()
         composeRule.onNodeWithTag("radio_name_take_off").assertDoesNotExist()
+    }
+
+    @Test
+    fun whileTheNameIsNotKnownYetNothingIsSaidAboutIt() {
+        // Connected a moment ago, or a name was just written: the radio has not answered yet.
+        val asking = connected(name = null, isExit = true)
+        show(asking.copy(ownRadio = asking.ownRadio?.copy(isNameAnswered = false)))
+
+        composeRule.onNodeWithTag("radio_name_not_read").assertDoesNotExist()
+        composeRule.onNodeWithTag("radio_name_as_exit").assertDoesNotExist()
+        composeRule.onNodeWithTag("radio_name_take_off").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSenderWhoseRadioLooksNamedButGaveNoNameIsToldToo() {
+        val sender = connected(name = null, isExit = false)
+        show(sender.copy(ownRadio = sender.ownRadio?.copy(name = "Meshtastic 3ae1 btc exit")))
+
+        composeRule.onNodeWithTag("radio_name_not_read").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radio_name_take_off").assertDoesNotExist()
+    }
+
+    @Test
+    fun aPlainSenderWhoseRadioGaveNoNameIsToldNothing() {
+        show(connected(name = null, isExit = false))
+
+        composeRule.onNodeWithTag("radio_name_not_read").assertDoesNotExist()
     }
 
     @Test
@@ -149,21 +188,91 @@ class ScreenRadioTest {
     }
 
     @Test
-    fun aPhoneThatIsNoExitLetsTheAskGo_andNeverScrollsForItLater() {
+    fun aPhoneThatIsNoExitGivesTheAskBack_andDoesNotScrollWhenItBecomesAnExitLater() {
         var shown = 0
+        var isAsked by mutableStateOf(true)
+        var isExit by mutableStateOf(false)
+        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
         composeRule.setContent {
             ScreenRadioContent(
-                uiState = connected("Meshtastic 3ae1", isExit = false),
+                uiState = connected("Meshtastic 3ae1", isExit = isExit).copy(nodes = heard),
                 onAction = {},
                 restartApplication = {},
-                isSentListAsked = true,
-                onSentListShown = { shown++ },
+                isSentListAsked = isAsked,
+                onSentListShown = { shown++; isAsked = false },
             )
         }
 
         // Five seconds to learn the phone is an exit, then the ask is given back unanswered.
         composeRule.waitUntil(timeoutMillis = 10_000) { shown == 1 }
-        composeRule.onNodeWithTag("radio_exit_sends_empty").assertDoesNotExist()
+        isExit = true
+        composeRule.waitForIdle()
+
+        // The list is there now, below thirty radios, and nothing scrolled to it.
+        composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsNotDisplayed()
+        assertEquals(1, shown)
+    }
+
+    @Test
+    fun anAskLeftWhenTheTabGoesAwayIsGivenBack() {
+        var shown = 0
+        var isShown by mutableStateOf(true)
+        composeRule.setContent {
+            if (isShown) {
+                ScreenRadioContent(
+                    uiState = connected("Meshtastic 3ae1", isExit = false),
+                    onAction = {},
+                    restartApplication = {},
+                    isSentListAsked = true,
+                    onSentListShown = { shown++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, shown)
+
+        // Gone while it still waits to learn the role, the same way out a touch during the scroll takes.
+        isShown = false
+        composeRule.waitForIdle()
+
+        assertEquals(1, shown)
+    }
+
+    @Test
+    fun aRegionCannotBeTappedWhileAnotherSettingIsOnItsWay() {
+        var state by mutableStateOf(connected("Meshtastic 3ae1", isExit = true).copy(regions = listOf("JP", "PH_915")))
+        composeRule.setContent { ScreenRadioContent(uiState = state, onAction = { actions.add(it) }, restartApplication = {}) }
+        composeRule.onNodeWithTag("radio_region_change").performScrollTo().performClick()
+        composeRule.onNodeWithTag("radio_region_search").performScrollTo().performTextInput("Japan")
+        composeRule.onNodeWithTag("radio_region_item").performScrollTo().assertHasClickAction()
+
+        state = state.copy(isSettingName = true)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("radio_region_item").assertHasNoClickAction()
+    }
+
+    @Test
+    fun aPhoneThatLearnsItIsAnExitAMomentAfterTheTabOpensStillScrolls() {
+        var shown = 0
+        var isAsked by mutableStateOf(true)
+        // As on a real start: the role is read from storage after the first frame.
+        var isExit by mutableStateOf(false)
+        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
+        composeRule.setContent {
+            ScreenRadioContent(
+                uiState = connected("Meshtastic 3ae1", isExit = isExit).copy(nodes = heard),
+                onAction = {},
+                restartApplication = {},
+                isSentListAsked = isAsked,
+                onSentListShown = { shown++; isAsked = false },
+            )
+        }
+        composeRule.waitForIdle()
+        isExit = true
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { shown == 1 }
+        composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsDisplayed()
     }
 
     private companion object {

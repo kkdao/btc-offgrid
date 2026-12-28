@@ -45,6 +45,8 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString
@@ -108,8 +110,11 @@ class MeshtasticRadioLink(
 
     private val _nodes = MutableStateFlow<List<RadioNode>>(emptyList())
 
-    /** The connected radio's name as it answered on this connection; null when not read or written since. */
-    private val ownName = MutableStateFlow<String?>(null)
+    /** The connected radio's name as it answered on this connection, or that nothing is known of it now. */
+    private val ownName = MutableStateFlow(OwnName.UNKNOWN)
+
+    /** One question about the name at a time: the read at a connection never crosses a rename. */
+    private val nameLock = Mutex()
     override val nodes: StateFlow<List<RadioNode>> = _nodes.asStateFlow()
 
     private val _incoming = MutableSharedFlow<RadioMessage>(
@@ -232,17 +237,14 @@ class MeshtasticRadioLink(
      * The owner record the radio answered with goes back whole, with only the long name replaced.
      * After a write that may have left, the name counts as not read until the next connection.
      */
-    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult {
-        val current = connectedTo(radioId) ?: return RadioNameResult.NotSent
-        val answer = runSuspendCatching { current.admin.getOwner() }.getOrNull()
-        val owner = (answer as? AdminResult.Success)?.value ?: return RadioNameResult.NotSent
-        val name = cleanRadioName(owner.long_name).orEmpty()
-        if (name != from) return RadioNameResult.Differs(name)
-        // The read took time: another radio may be the connected one by now.
-        if (connectedTo(radioId) !== current) return RadioNameResult.NotSent
-        ownName.value = null
-        val result = runSuspendCatching { current.admin.setOwner(withLongName(owner, to)) }.getOrNull()
-        return if (result is AdminResult.Success) RadioNameResult.Sent else RadioNameResult.NotConfirmed
+    override suspend fun rename(radioId: Long, from: String, to: String): RadioNameResult = nameLock.withLock {
+        val current = connectedTo(radioId) ?: return@withLock RadioNameResult.NotSent
+        RenameSteps(
+            read = { (runSuspendCatching { current.admin.getOwner() }.getOrNull() as? AdminResult.Success)?.value },
+            isStillConnected = { connectedTo(radioId) === current },
+            write = { runSuspendCatching { current.admin.setOwner(it) }.getOrNull() is AdminResult.Success },
+            onName = { ownName.value = it },
+        ).rename(from, to)
     }
 
     /** The client, while it is connected to the radio [radioId]. */
@@ -339,11 +341,11 @@ class MeshtasticRadioLink(
         launch {
             current.connection.collectLatest { state ->
                 bluetooth.value = null
-                ownName.value = null
+                ownName.value = OwnName.UNKNOWN
                 if (state is ConnectionState.Connected) {
                     bluetooth.value = readBluetooth(current)
                     // The radio's name, the same way: its own answer, one question after the other.
-                    ownName.value = readName(current)
+                    nameLock.withLock { ownName.value = OwnName(readName(current), isAnswered = true) }
                 }
             }
         }
@@ -393,10 +395,11 @@ class MeshtasticRadioLink(
     }
 
     /** [bluetooth] and [nameRead] are the radio's own answers on this connection, never the library's copy. */
-    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?, nameRead: String?): OwnRadio? {
+    private fun toOwnRadio(node: NodeInfo?, config: ConfigBundle?, bluetooth: BluetoothConfig?, nameRead: OwnName): OwnRadio? {
         node ?: return null
         return OwnRadio(
-            nameRead = nameRead,
+            nameRead = nameRead.name,
+            isNameAnswered = nameRead.isAnswered,
             id = unsigned(node.num),
             name = nameOf(node),
             region = regionOf(config?.configs?.firstNotNullOfOrNull { it.lora }),
@@ -611,5 +614,47 @@ class MeshtasticRadioLink(
                 key = packet.public_key.hex(),
             )
         }
+    }
+}
+
+/**
+ * What is known of the connected radio's own name: [name] as it answered, cleaned, and whether
+ * the asking is over. [UNKNOWN] while the answer is out and after a write of the name.
+ */
+internal data class OwnName(val name: String?, val isAnswered: Boolean) {
+    companion object {
+        val UNKNOWN = OwnName(null, isAnswered = false)
+    }
+}
+
+/**
+ * The steps of a rename, in the one order that is safe. [read] asks the radio for its owner
+ * record, null when it gave none. [isStillConnected] says whether that radio is still the one
+ * connected. [write] sends an owner record and says whether the radio confirmed. [onName] is
+ * told what is known of the radio's name from then on.
+ */
+internal class RenameSteps(
+    private val read: suspend () -> User?,
+    private val isStillConnected: () -> Boolean,
+    private val write: suspend (User) -> Boolean,
+    private val onName: (OwnName) -> Unit,
+) {
+    /**
+     * Writes [to] in place of [from]. Nothing is written when the radio gives no record. The
+     * read took time, so its answer is used only when that radio is still the connected one:
+     * otherwise nothing is noted or written. A name other than [from] is noted and not written
+     * over. From the write on nothing is known of the name until the next connection reads it.
+     */
+    suspend fun rename(from: String, to: String): RadioNameResult {
+        val owner = read() ?: return RadioNameResult.NotSent
+        if (!isStillConnected()) return RadioNameResult.NotSent
+        val name = cleanRadioName(owner.long_name)
+        if (name != from) {
+            // A fresh answer from the radio: the tab shows it from now on.
+            onName(OwnName(name, isAnswered = true))
+            return RadioNameResult.Differs(name.orEmpty())
+        }
+        onName(OwnName.UNKNOWN)
+        return if (write(MeshtasticRadioLink.withLongName(owner, to))) RadioNameResult.Sent else RadioNameResult.NotConfirmed
     }
 }

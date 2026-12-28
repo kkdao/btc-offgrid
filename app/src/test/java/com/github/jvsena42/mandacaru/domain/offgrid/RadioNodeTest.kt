@@ -92,4 +92,18 @@ class RadioNodeTest {
         // A cleaned name can still end in the tag.
         assertTrue(RadioNode(1, cleanRadioName("Hill\ntop btc exit")!!, true).isNamedExit)
     }
+
+    @Test
+    fun `a line break of any kind becomes a space, and a name that draws nothing counts as no name`() {
+        assertEquals("Hill top", cleanRadioName("Hill\u2028top"))
+        assertEquals("Hill top", cleanRadioName("Hill\u2029top"))
+        // Characters with no width of their own, alone or with spaces: nothing to show.
+        assertEquals(null, cleanRadioName("\u200B"))
+        assertEquals(null, cleanRadioName(" \u200B\uFEFF \u2060"))
+        // The blank letters, and a format character from above U+FFFF.
+        assertEquals(null, cleanRadioName("\u3164\u115F\u1160\uFFA0\u2800"))
+        assertEquals(null, cleanRadioName("\uDB40\uDC01 \u00A0"))
+        // Inside a name they stay, as in a joined sign.
+        assertEquals("a\u200Db", cleanRadioName("a\u200Db"))
+    }
 }

@@ -313,7 +313,7 @@
     <string name="radio_name_cancel">cancel</string>
     <string name="radio_named_exit">This radio is named as an exit. Senders in reach list it first.</string>
     <string name="radio_name_take_off">take the exit name off</string>
-    <string name="radio_name_not_read">The radio did not give its name, so it cannot be named as an exit now. Connect again to read it.</string>
+    <string name="radio_name_not_read">The radio did not give its name, so its exit name cannot be changed here now. Connect again to read it.</string>
     <string name="radio_role_title">this phone</string>
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>

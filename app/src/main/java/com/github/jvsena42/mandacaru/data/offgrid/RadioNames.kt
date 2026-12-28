@@ -16,8 +16,8 @@ class RadioNames(private val preferences: PreferencesDataSource) {
 
     private val lock = Mutex()
 
-    /** The name kept for the radio [id], or null when none is kept or it cannot be read. */
-    suspend fun saved(id: Long): String? = lock.withLock { runSuspendCatching { read()[id] }.getOrNull() }
+    /** The name kept for the radio [id], or null when none is kept. Throws when the kept names cannot be read. */
+    suspend fun saved(id: Long): String? = lock.withLock { read()[id] }
 
     /**
      * Keeps [name] for the radio [id]. True only when it then reads back as written: the caller

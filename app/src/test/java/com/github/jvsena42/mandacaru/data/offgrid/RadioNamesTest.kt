@@ -49,7 +49,8 @@ class RadioNamesTest {
         prefs.failReads = true
 
         assertFalse(names.save(0xA1L, "Hilltop"))
-        assertNull(names.saved(0xA1L))
+        // Not "none kept": the caller must not take a failed read for a radio with no kept name.
+        assertTrue(runCatching { names.saved(0xA1L) }.isFailure)
         assertNull(prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
     }
 

@@ -52,7 +52,7 @@ data class RadioUiState(
     /** What this exit's node took from other phones since the app started, newest first. */
     val exitSends: List<ExitSends.Sent> = emptyList(),
 ) {
-    /** One write to the radio at a time: a name is not offered or written while another setting is on its way. */
+    /** One write to the radio at a time: no name, region or pairing code is offered or written while another is on its way. */
     val isWritingSetting: Boolean get() = isSettingName || isSettingRegion || isSettingPairingCode
 }
 

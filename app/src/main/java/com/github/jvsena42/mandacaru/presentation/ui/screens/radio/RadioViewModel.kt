@@ -139,7 +139,8 @@ class RadioViewModel(
             isSettingRegion = local.isSettingRegion,
             regionMessage = local.regionMessage,
             // Like a pairing code: an offer shows only beside the radio it was made for.
-            nameOffer = local.nameOffer?.takeIf { it.radioId == radio.ownRadio?.id },
+            // Naming is an exit's to do: the offer goes with the role. Taking the name off is anyone's.
+            nameOffer = local.nameOffer?.takeIf { it.radioId == radio.ownRadio?.id && (it.isTakeOff || chosen.isExit) },
             isSettingName = local.isSettingName,
             nameMessage = local.nameMessage,
             isCheckingExit = local.isCheckingExit,
@@ -246,9 +247,9 @@ class RadioViewModel(
         }
     }
 
-    /** Sets the region the user picked; one write at a time. */
+    /** Sets the region the user picked; one write to the radio at a time, whatever the setting. */
     private fun setRegion(radioId: Long, region: String) {
-        if (local.value.isSettingRegion) return
+        if (isWritingSetting(local.value)) return
         val address = local.value.connectedAddress
         local.update { it.copy(isSettingRegion = true, regionMessage = "") }
         viewModelScope.launch {
@@ -279,17 +280,33 @@ class RadioViewModel(
     private fun offerName(isTakeOff: Boolean) {
         val own = link.ownRadio.value ?: return
         val from = own.nameRead ?: return
+        if (!isTakeOff && !settings.exitMode.value) return
         if (isWritingSetting(local.value) || local.value.nameOffer?.radioId == own.id) return
+        val address = local.value.connectedAddress
         viewModelScope.launch {
-            val offer = nameOfferOf(own.id, from, isTakeOff, local.value.connectedAddress) ?: return@launch
-            // Still that radio, and nothing started meanwhile.
-            if (link.ownRadio.value?.id != own.id || isWritingSetting(local.value)) return@launch
-            local.update { it.copy(nameOffer = offer, nameMessage = "") }
+            val offer = runSuspendCatching { nameOfferOf(own.id, from, isTakeOff, address) }
+            // Shown only while the user stays with that radio, like a pairing result, and with nothing started meanwhile.
+            if (link.ownRadio.value?.id != own.id || address != local.value.connectedAddress || isWritingSetting(local.value)) return@launch
+            val found = offer.getOrNull()
+            val message = when {
+                // The name to put back could not be read: no other name is offered in its place.
+                offer.isFailure -> KEPT_NAME_UNREADABLE
+                found != null -> ""
+                // The exit name is there, and nothing that draws is in front of it.
+                isTakeOff && ExitName.isTagged(from) -> NOTHING_LEFT_OF_NAME
+                else -> return@launch
+            }
+            local.update { it.copy(nameOffer = found, nameMessage = message) }
         }
     }
 
-    /** The offer for a radio that gave [from] as its name; null when there is nothing to write for it. */
+    /**
+     * The offer for a radio that gave [from] as its name; null when there is nothing to write
+     * for it. Throws when the name kept for it cannot be read.
+     */
     private suspend fun nameOfferOf(radioId: Long, from: String, isTakeOff: Boolean, address: String?): RadioNameOffer? {
+        // Nothing to take off: the kept name is not read for it.
+        if (isTakeOff && !ExitName.isTagged(from)) return null
         val to = if (isTakeOff) ExitName.untagged(from, names?.saved(radioId)) else ExitName.tagged(from)
         return to?.let { RadioNameOffer(radioId, from, it, isTakeOff, address) }
     }
@@ -304,6 +321,7 @@ class RadioViewModel(
         val offer = local.value.nameOffer?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
         // An offer left from a radio that is not the connected one any more was not on screen.
         if (link.ownRadio.value?.id != offer.radioId || isWritingSetting(local.value)) return
+        if (!offer.isTakeOff && !settings.exitMode.value) return
         local.update { it.copy(isSettingName = true) }
         viewModelScope.launch {
             val isKept = offer.isTakeOff || runSuspendCatching { names?.save(offer.radioId, offer.from) }.getOrNull() == true
@@ -313,9 +331,17 @@ class RadioViewModel(
                 runSuspendCatching { link.rename(offer.radioId, offer.from, offer.to) }.getOrDefault(RadioNameResult.NotConfirmed)
             }
             // The radio has another name than the one shown: the user is shown what that one would become.
-            val again = (result as? RadioNameResult.Differs)?.let { nameOfferOf(offer.radioId, it.name, offer.isTakeOff, offer.address) }
-            log.add("Radio: name ${offer.to} for ${radioIdText(offer.radioId)} ${nameResultText(result)}")
-            val text = nameMessage(result, offer, again)
+            var isKeptUnreadable = false
+            val again = (result as? RadioNameResult.Differs)?.let {
+                runSuspendCatching { nameOfferOf(offer.radioId, it.name, offer.isTakeOff, offer.address) }.getOrElse {
+                    isKeptUnreadable = true
+                    null
+                }
+            }
+            val keptText = if (isKeptUnreadable) ", and the name kept for it could not be read" else ""
+            log.add("Radio: name ${offer.to} for ${radioIdText(offer.radioId)} ${nameResultText(result)}$keptText")
+            // No new offer because the kept name could not be read: said, not left as "no offer".
+            val text = nameMessage(result, offer, again) + if (isKeptUnreadable) " $KEPT_NAME_UNREADABLE" else ""
             local.update { now ->
                 // Shown only while the user stays with that radio, like a pairing result.
                 val isSameRadio = offer.address == now.connectedAddress
@@ -328,7 +354,8 @@ class RadioViewModel(
         RadioNameResult.Sent -> "sent"
         RadioNameResult.NotSent -> "not sent, the radio was not connected or did not give its name"
         RadioNameResult.NotConfirmed -> "not confirmed by the radio"
-        is RadioNameResult.Differs -> "not sent, the radio's name is now ${result.name}"
+        is RadioNameResult.Differs ->
+            if (result.name.isEmpty()) "not sent, the radio now gives no name" else "not sent, the radio's name is now ${result.name}"
         null -> "not sent, its old name could not be kept on this phone"
     }
 
@@ -339,7 +366,7 @@ class RadioViewModel(
     private fun setPairingCode(shownRadioId: Long, shownCode: Int) {
         // Only the code on screen, for the radio on screen, when the user tapped is ever set.
         val offer = local.value.pairingOffer?.takeIf { it.radioId == shownRadioId && it.code == shownCode } ?: return
-        if (local.value.isSettingPairingCode) return
+        if (isWritingSetting(local.value)) return
         local.update { it.copy(isSettingPairingCode = true) }
         viewModelScope.launch {
             val result = runSuspendCatching { link.setPairingCode(offer.radioId, offer.code) }
@@ -365,7 +392,7 @@ class RadioViewModel(
      */
     private fun offerPairingCode() {
         val radioId = link.ownRadio.value?.id ?: return
-        if (local.value.pairingOffer?.radioId == radioId || local.value.isSettingPairingCode) return
+        if (local.value.pairingOffer?.radioId == radioId || isWritingSetting(local.value)) return
         local.update { it.copy(pairingOffer = PairingOffer(radioId, newPairingCode(), it.connectedAddress), pairingResult = null) }
     }
 
@@ -468,15 +495,29 @@ class RadioViewModel(
                 RadioNameResult.NotConfirmed ->
                     "Radio $radio did not confirm the name \"${offer.to}\": it may have it, or still the earlier name. " +
                         "Connect again to read it."
-                is RadioNameResult.Differs -> when {
-                    again != null -> "Radio $radio now gives the name \"${result.name}\", so nothing was sent. Read the new name below."
-                    offer.isTakeOff -> "The exit name is already off radio $radio. Nothing was sent."
-                    ExitName.isTagged(result.name) -> "Radio $radio is already named as an exit. Nothing was sent."
-                    else -> "Radio $radio now gives a name the exit name cannot be added to. Nothing was sent."
+                is RadioNameResult.Differs -> {
+                    val isTagged = ExitName.isTagged(result.name)
+                    val gives = if (result.name.isEmpty()) {
+                        "Radio $radio now gives no name, so nothing was sent."
+                    } else {
+                        "Radio $radio now gives the name \"${result.name}\", so nothing was sent."
+                    }
+                    when {
+                        again != null -> "$gives Read the new name below."
+                        offer.isTakeOff && !isTagged -> "The exit name is already off radio $radio. Nothing was sent."
+                        !offer.isTakeOff && isTagged -> "Radio $radio is already named as an exit. Nothing was sent."
+                        else -> gives
+                    }
                 }
                 null -> "The radio's old name could not be kept on this phone, so nothing was sent to radio $radio. Try again."
             }
         }
+
+        const val NOTHING_LEFT_OF_NAME =
+            "Nothing would be left of this radio's name without the exit part. Give it a name in the Meshtastic app first."
+
+        const val KEPT_NAME_UNREADABLE =
+            "The name kept for this radio could not be read on this phone, so no name is offered. Try again."
 
         const val SCAN_MS = 20_000L
         private const val STOP_TIMEOUT_MS = 5_000L

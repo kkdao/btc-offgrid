@@ -309,6 +309,9 @@ class RadioViewModelTest {
 
     @Test
     fun `a second pick stops the first check and gets its own answer`() {
+        val checker = ExitChecker(link, settings, log)
+        viewModel = RadioViewModel(link, settings, log, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
         link.state.value = RadioState.Connected
         link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true), RadioNode(OTHER_EXIT, "Other exit", hasKey = true))
 
@@ -329,6 +332,11 @@ class RadioViewModelTest {
         // The first exit answers late, for the ask that was stopped: it is not taken for the new pick.
         scope.launch { link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.SIGNET.code))) }
         dispatcher.scheduler.runCurrent()
+        // Long enough for the first ask to end with that answer, had it not been stopped: it wrote nothing.
+        dispatcher.scheduler.advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS)
+        dispatcher.scheduler.runCurrent()
+        assertNull(checker.last.value)
+        assertEquals(0, state.logLines.count { it.contains("Sender: exit check") })
         assertTrue(state.isCheckingExit)
         assertEquals("", state.exitCheckText)
 
@@ -340,6 +348,9 @@ class RadioViewModelTest {
         assertFalse(state.isCheckingExit)
         assertEquals(OTHER_EXIT, state.exitId)
         assertTrue(state.exitCheckText, state.exitCheckText.contains("runs on bitcoin (mainnet)"))
+        // One check ended, the second pick's.
+        assertEquals(OTHER_EXIT, checker.last.value?.exitId)
+        assertEquals(1, state.logLines.count { it.contains("Sender: exit check") })
     }
 
     @Test
@@ -684,6 +695,208 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
         idle()
         assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `no region or pairing code is written while a name is on its way`() {
+        exitWithRadioNamed("Hilltop")
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, nameRead = "Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onRename = { gate.await(); RadioNameResult.Sent }
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isSettingName)
+
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(link.regionWrites.isEmpty())
+        assertNull(state.pairingCodeOffer)
+        gate.complete(Unit)
+        idle()
+        assertFalse(state.isWritingSetting)
+    }
+
+    @Test
+    fun `a code or name already offered is not confirmed while another write is on its way`() {
+        exitWithRadioNamed("Hilltop")
+        link.ownRadio.value = OwnRadio(RADIO, "T1000-E", "JP", Pairing.DEFAULT_CODE, nameRead = "Hilltop")
+        viewModel.onAction(RadioAction.OnClickNewPairingCode)
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val code = requireNotNull(state.pairingCodeOffer)
+        assertNotNull(state.nameOffer)
+
+        // The name is on its way: the code that was offered before is not written.
+        val nameGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onRename = { nameGate.await(); RadioNameResult.NotConfirmed }
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnConfirmPairingCode(RADIO, code))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(link.pairingCodes.isEmpty())
+        nameGate.complete(Unit)
+        idle()
+
+        // A region is on its way: the name that was offered before is not written.
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertNotNull(state.nameOffer)
+        link.nameWrites.clear()
+        val regionGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        link.onSetRegion = { regionGate.await(); RadioSettingResult.SENT }
+        viewModel.onAction(RadioAction.OnPickRegion(RADIO, "JP"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(link.nameWrites.isEmpty())
+        assertFalse(state.isSettingName)
+        regionGate.complete(Unit)
+        idle()
+    }
+
+    @Test
+    fun `a kept name that cannot be read when the radio gives another name is said too`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        assertEquals("Hilltop", state.nameOffer?.to)
+        // Named again from another phone since, and the kept names cannot be read now.
+        link.nameOnRadio = "Valley btc exit"
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop"))
+        idle()
+        prefs.failReads = false
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+        assertTrue(state.nameMessage, state.nameMessage.contains("now gives the name \"Valley btc exit\", so nothing was sent."))
+        assertTrue(state.nameMessage, state.nameMessage.endsWith(RadioViewModel.KEPT_NAME_UNREADABLE))
+        assertTrue(state.logLines.any { it.endsWith(", and the name kept for it could not be read") })
+    }
+
+    @Test
+    fun `an exit name found already off is said so alone, the kept name is not read for it`() {
+        exitWithRadioNamed("Valley btc exit")
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        link.nameOnRadio = "Valley"
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Valley"))
+        idle()
+        prefs.failReads = false
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertEquals("The exit name is already off radio !a1b2c3d4. Nothing was sent.", state.nameMessage)
+        assertTrue(state.logLines.any { it.endsWith("not sent, the radio's name is now Valley") })
+    }
+
+    @Test
+    fun `a kept name that cannot be read is not said about another radio connected meanwhile`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        // Another radio is the connected one before the read ends.
+        link.ownRadio.value = OwnRadio(OTHER_RADIO, "Other", "JP", nameRead = "Other")
+        idle()
+        prefs.failReads = false
+
+        assertEquals("", state.nameMessage)
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `an exit name with nothing that draws in front of it is not taken off without a word`() {
+        // Named by hand in another app: a blank letter, then the exit part.
+        exitWithRadioNamed("\u3164 btc exit")
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+
+        assertNull(state.nameOffer)
+        assertEquals(RadioViewModel.NOTHING_LEFT_OF_NAME, state.nameMessage)
+        assertTrue(link.nameWrites.isEmpty())
+    }
+
+    @Test
+    fun `a kept name that cannot be read is not said once the user went to another radio`() {
+        exitWithRadioNamed("Hilltop btc exit")
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        // Tapped before the read ends. The link still gives the first radio as its own for a moment.
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("Other", "AA:BB", -60)))
+        assertEquals(RADIO, link.ownRadio.value?.id)
+        idle()
+        prefs.failReads = false
+
+        assertEquals("", state.nameMessage)
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `a radio that gives no name at all at the write is said so in plain words`() {
+        val offer = RadioNameOffer(RADIO, "Hilltop", "Hilltop btc exit", isTakeOff = false)
+        val text = RadioViewModel.nameMessage(RadioNameResult.Differs(""), offer)
+        assertTrue(text, text.contains("now gives no name, so nothing was sent."))
+        // The log says the same, with no empty name at its end.
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        link.onRename = { RadioNameResult.Differs("") }
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        idle()
+        assertTrue(state.logLines.any { it.endsWith("not sent, the radio now gives no name") })
+        assertFalse(text, text.contains("\"\""))
+    }
+
+    @Test
+    fun `naming is an exit's to do, also for an offer made before the role was turned off`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertNotNull(state.nameOffer)
+
+        settings.setExitMode(false)
+        idle()
+        assertNull(state.nameOffer)
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        viewModel.onAction(RadioAction.OnCancelName)
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertNull(state.nameOffer)
+        // No offer was made behind the screen either: none shows when the role comes back.
+        settings.setExitMode(true)
+        idle()
+        assertNull(state.nameOffer)
+    }
+
+    @Test
+    fun `a kept name that cannot be read is not taken for none kept`() {
+        exitWithRadioNamed("Hilltop station btc exit")
+        prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES] = "$RADIO Hilltop station number one"
+        prefs.failReads = true
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        prefs.failReads = false
+
+        // Not offered the cut name in place of the full one it could not read.
+        assertNull(state.nameOffer)
+        assertEquals(RadioViewModel.KEPT_NAME_UNREADABLE, state.nameMessage)
+
+        viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
+        idle()
+        assertEquals("Hilltop station number one", state.nameOffer?.to)
+        assertEquals("", state.nameMessage)
     }
 
     @Test
