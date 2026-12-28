@@ -4,6 +4,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.feeRateTenths
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -36,6 +38,17 @@ class ExitFeeRatesTest {
         assertEquals(15, exitRateOffer(heard(fetchedAtMs = now - EXIT_RATES_MAX_AGE_MS + 1), now)!!.halfHourTenths)
         assertNull(exitRateOffer(heard(fetchedAtMs = now - EXIT_RATES_MAX_AGE_MS), now))
         assertNull(exitRateOffer(null, now))
+    }
+
+    @Test
+    fun `a half hour rate above 50 sat per vB is offered with a warning`() {
+        assertEquals(500, EXIT_RATE_WARN_TENTHS)
+        assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = 15), now)!!.isHigh)
+        assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = EXIT_RATE_WARN_TENTHS), now)!!.isHigh)
+        assertTrue(exitRateOffer(heard(fast = 3_000, halfHour = EXIT_RATE_WARN_TENTHS + 1), now)!!.isHigh)
+        assertTrue(exitRateOffer(heard(fast = 3_000, halfHour = EXIT_RATE_CAP_TENTHS), now)!!.isHigh)
+        // A rate that is hidden has nothing to warn about.
+        assertFalse(exitRateOffer(heard(fast = 3_000, halfHour = EXIT_RATE_CAP_TENTHS + 1), now)!!.isHigh)
     }
 
     @Test

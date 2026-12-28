@@ -456,6 +456,7 @@
     <string name="send_fee_share">The fee is %1$d%% of the amount. That is normal for a small send: the fee follows the transaction\'s size, not the amount.</string>
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
     <string name="send_exit_rate_use">use it</string>
+    <string name="send_exit_rate_high">That is a high rate. An exit can name any rate, so use it only if you trust this exit.</string>
     <string name="send_ask_exit">Ask the exit for fee rates</string>
     <string name="send_pick_exit_for_rates">No fee rate from an exit yet. Connect your radio and pick an exit on the Radio tab, then ask it here.</string>
     <string name="radio_own_server">Your own server (optional)</string>

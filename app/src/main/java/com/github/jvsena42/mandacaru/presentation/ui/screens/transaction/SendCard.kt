@@ -921,6 +921,14 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
             ) { Text(stringResource(R.string.send_exit_rate_use)) }
         }
     }
+    if (offer.isHigh) {
+        Text(
+            stringResource(R.string.send_exit_rate_high),
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("send_exit_rate_high"),
+        )
+    }
     val typed = feeRateTenths(uiState.feeRate)
     val minimum = offer.minimumTenths
     if (typed != null && minimum != null && typed < minimum) {
