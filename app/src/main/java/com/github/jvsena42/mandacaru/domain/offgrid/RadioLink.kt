@@ -30,6 +30,12 @@ interface RadioLink {
      */
     val incomingFromExit: Flow<RadioMessage> get() = incoming
 
+    /**
+     * What makes the stamps for the asks a sender sends over this link, see [Stamps]. Null for
+     * a link whose asks carry none, which no exit that asks for stamps answers.
+     */
+    val stamper: Stamper? get() = null
+
     /** Direct text messages to this radio, as any Meshtastic app sends them. None by default. */
     val incomingText: Flow<RadioMessage> get() = emptyFlow()
 

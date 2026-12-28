@@ -14,6 +14,7 @@ fun radioStepText(step: Step): String = when (step) {
         val again = if (step.attempt > 1) ", try ${step.attempt}" else ""
         "Sending part ${step.index + 1} of ${step.count}$again"
     }
+    is Step.OpeningAgain -> "The exit radio has not confirmed the start of the send, try ${step.attempt}"
     is Step.PartDelivered -> "Part ${step.index + 1} of ${step.count} reached the exit radio"
     is Step.PartFailed -> "Part ${step.index + 1} of ${step.count} was not confirmed (${step.failure.reason})"
     Step.WaitingForExit -> "Waiting for the exit's answer"
@@ -29,6 +30,7 @@ fun radioStepText(step: Step): String = when (step) {
  */
 fun radioStepFraction(step: Step, now: Float?): Float? = when (step) {
     is Step.SendingPart -> step.index.toFloat() / step.count
+    is Step.OpeningAgain -> 0f
     is Step.PartDelivered -> (step.index + 1).toFloat() / step.count
     is Step.PartFailed -> step.index.toFloat() / step.count
     Step.WaitingForExit, Step.AskingAgain -> null

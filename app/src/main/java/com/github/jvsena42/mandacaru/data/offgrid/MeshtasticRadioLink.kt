@@ -17,6 +17,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.domain.offgrid.Stamper
 import com.github.jvsena42.mandacaru.domain.offgrid.cleanRadioName
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import kotlinx.coroutines.CompletableDeferred
@@ -129,6 +130,9 @@ class MeshtasticRadioLink(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     override val incomingText: Flow<RadioMessage> = _incomingText.asSharedFlow()
+
+    /** An ask sent over a real radio goes with a stamp first. */
+    override val stamper: Stamper = Stamper()
 
     /** Radios seen by the last scans, by Bluetooth address: connecting needs the scan's own record. */
     private val found = ConcurrentHashMap<String, DiscoveredRadio>()

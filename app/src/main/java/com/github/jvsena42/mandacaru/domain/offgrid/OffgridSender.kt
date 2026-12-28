@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -25,6 +26,13 @@ import kotlin.random.Random
  * only when the answer was encrypted to this radio's own key, comes from the exit the
  * transaction went to, names this transaction's session id, and carries the transaction id
  * this phone computed itself. A radio id alone proves nothing: anyone can write one.
+ *
+ * With a [stamper], an ask goes first with a stamp (see [Stamps]) and a send starts with a
+ * stamped [OffgridMessage.Open], since an exit that asks for stamps ignores anything else. An
+ * exit from before stamps drops both unread, takes the parts as it always did and answers
+ * only a plain ask, so that one follows when a stamped ask stays unanswered. A stamp is made
+ * for the connected radio's id: while that is not known nothing is sent, and the send or ask
+ * ends as not connected.
  */
 class OffgridSender(
     private val link: RadioLink,
@@ -33,9 +41,14 @@ class OffgridSender(
     private val maxMessageBytes: Int = TxChunker.MESH_MESSAGE_BYTES,
     private val resultTimeoutMs: Long = RESULT_TIMEOUT_MS,
     private val newAttempt: () -> Int = { Random.nextInt(OffgridCodec.ATTEMPTS) },
+    /** Makes the stamps. With null none is sent, as before stamps: the app's own link always gives one. */
+    private val stamper: Stamper? = link.stamper,
 ) {
     sealed interface Step {
         data class SendingPart(val index: Int, val count: Int, val attempt: Int) : Step
+
+        /** The stamped opening of a send was not acknowledged and goes out again, as try [attempt]. */
+        data class OpeningAgain(val attempt: Int) : Step
         data class PartDelivered(val index: Int, val count: Int) : Step
         data class PartFailed(val index: Int, val count: Int, val failure: SendResult.Failed) : Step
         data object WaitingForExit : Step
@@ -198,13 +211,15 @@ class OffgridSender(
                     }
                 }
             }
-            val (sent, early) = sendOrHear(exit, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)), status)
+            val ask = OffgridMessage.StatusAsk(attempt)
+            val first = firstAsk(exit, ask)
+            val (sent, early) = if (first == null) NO_RADIO to null else sendOrHear(exit, first.bytes, status)
             // A status already heard counts even when the ask's acknowledgement was lost.
             if (sent is SendResult.Failed) yield()
             val heard = early ?: if (sent is SendResult.Failed && !status.isCompleted) {
                 null
             } else {
-                withTimeoutOrNull(resultTimeoutMs) { status.await() }
+                awaitOrAskPlain(exit, ask.takeIf { first?.isStamped == true }, status)
             }
             val result = when {
                 heard != null -> {
@@ -240,6 +255,52 @@ class OffgridSender(
         return sending.await() to null
     }
 
+    /** What goes out first for an ask. */
+    private class FirstAsk(val bytes: ByteArray, val isStamped: Boolean)
+
+    /**
+     * The first message for [ask]: with a stamp when stamps are made, plain when not. Null when
+     * a stamp is called for and this radio's id is not known to make it for. The plain ask
+     * alone would leave an exit that asks for stamps silent, and the user waiting on it.
+     */
+    private suspend fun firstAsk(exit: Long, ask: OffgridMessage): FirstAsk? {
+        if (stamper == null) return FirstAsk(OffgridCodec.encode(ask), false)
+        return stamped(exit, ask)?.let { FirstAsk(it, true) }
+    }
+
+    /**
+     * [ask] with a stamp for [exit], as the bytes to send. Null when no stamps are made, or
+     * this radio's id is not known to make one for.
+     */
+    private suspend fun stamped(exit: Long, ask: OffgridMessage): ByteArray? {
+        val maker = stamper ?: return null
+        while (true) {
+            val own = link.ownRadio.value?.id ?: return null
+            val message = maker.stamp(exit, own, ask)
+            // The work took a while, and the stamp counts for one radio id only: it is used
+            // when that radio is still the one connected, and made again when it is not.
+            if (link.ownRadio.value?.id == own) return OffgridCodec.encode(message)
+        }
+    }
+
+    /**
+     * Waits for [answer] once an ask was sent. When that ask was stamped, [plain] is the same
+     * ask without a stamp: an exit from before stamps answers only that one, so it follows when
+     * nothing was heard for [PLAIN_ASK_AFTER_MS]. An exit that asks for stamps ignores it. The
+     * wait ends when it did before stamps, so an exit from before them has that much less of
+     * it to answer in.
+     */
+    private suspend fun <T : Any> awaitOrAskPlain(exit: Long, plain: OffgridMessage?, answer: Deferred<T>): T? {
+        if (plain == null) return withTimeoutOrNull(resultTimeoutMs) { answer.await() }
+        return coroutineScope {
+            val asking = launch {
+                delay(PLAIN_ASK_AFTER_MS)
+                link.send(exit, OffgridCodec.encode(plain))
+            }
+            withTimeoutOrNull(resultTimeoutMs) { answer.await() }.also { asking.cancel() }
+        }
+    }
+
     /** What the exit said about a transaction asked with [askConfirmation]. */
     sealed interface ConfirmStatus {
         data class Answered(val state: TxState, val height: Int) : ConfirmStatus
@@ -265,13 +326,15 @@ class OffgridSender(
                     if (heard.attempt == attempt && heard.txid.contentEquals(txid)) reply.complete(heard)
                 }
             }
-            val (sent, early) = sendOrHear(exit, OffgridCodec.encode(OffgridMessage.ConfirmAsk(attempt, network.code, txid)), reply)
+            val ask = OffgridMessage.ConfirmAsk(attempt, network.code, txid)
+            val first = firstAsk(exit, ask)
+            val (sent, early) = if (first == null) NO_RADIO to null else sendOrHear(exit, first.bytes, reply)
             // An answer already heard counts even when the ask's acknowledgement was lost.
             if (sent is SendResult.Failed) yield()
             val heard = early ?: if (sent is SendResult.Failed && !reply.isCompleted) {
                 null
             } else {
-                withTimeoutOrNull(resultTimeoutMs) { reply.await() }
+                awaitOrAskPlain(exit, ask.takeIf { first?.isStamped == true }, reply)
             }
             val result = when {
                 heard != null -> ConfirmStatus.Answered(heard.state, heard.height)
@@ -308,6 +371,15 @@ class OffgridSender(
         parts: List<OffgridMessage.TxPart>,
         onStep: (Step) -> Unit,
     ): Report.PartNotDelivered? {
+        val first = parts.first()
+        if (stamper != null) {
+            // An exit that asks for stamps joins only a send opened with one. No part has left
+            // the phone when the opening cannot be made or fails, and the report says so: the
+            // send is one that left nothing, whatever became of the opening.
+            val opening = stamped(exit, OffgridMessage.Open(first.sessionId, first.count, first.attempt, first.network))
+                ?: return Report.PartNotDelivered(0, first.count, NO_RADIO, mayHaveArrived = false)
+            sendOpening(exit, opening, onStep)?.let { return Report.PartNotDelivered(0, first.count, it, mayHaveArrived = false) }
+        }
         for (part in parts) {
             val undelivered = deliver(exit, part, onStep) ?: continue
             return Report.PartNotDelivered(part.index, part.count, undelivered.failure, undelivered.mayHaveArrived)
@@ -316,6 +388,23 @@ class OffgridSender(
     }
 
     private class Undelivered(val failure: SendResult.Failed, val mayHaveArrived: Boolean)
+
+    /** Sends the stamped [opening] of a send, tried again like a part. Returns the last failure, or null once it was acknowledged. */
+    private suspend fun sendOpening(exit: Long, opening: ByteArray, onStep: (Step) -> Unit): SendResult.Failed? {
+        var failure = SendResult.Failed(SendFailureReason.OTHER)
+        repeat(MAX_TRIES_PER_PART) { tried ->
+            // The first try shows nothing new. A later one comes after a wait the user has seen.
+            if (tried > 0) onStep(Step.OpeningAgain(tried + 1))
+            when (val result = link.send(exit, opening)) {
+                SendResult.Delivered -> return null
+                is SendResult.Failed -> {
+                    failure = result
+                    if (result.reason in NO_RETRY) return result
+                }
+            }
+        }
+        return failure
+    }
 
     /**
      * Returns null when the part was acknowledged, else the last failure and whether any try
@@ -360,17 +449,20 @@ class OffgridSender(
         onStep(Step.WaitingForExit)
         withTimeoutOrNull(resultTimeoutMs) { answer() }?.let { return it }
         onStep(Step.AskingAgain)
+        // Every part was confirmed by now. With no radio id to make a stamp for, the plain ask
+        // is all there is: the link refuses it when no radio is connected, as before stamps.
+        val stamped = stamped(exit, ask)
         // An answer heard while the ask waits for its acknowledgement ends the wait at once;
         // otherwise the full wait for the answer starts once the ask is acknowledged, as before.
         return coroutineScope {
             val reply = async { answer() }
-            val asking = launch { link.send(exit, OffgridCodec.encode(ask)) }
+            val asking = launch { link.send(exit, stamped ?: OffgridCodec.encode(ask)) }
             val early = select {
                 reply.onAwait { it }
                 asking.onJoin { null }
             }
             asking.cancel()
-            (early ?: withTimeoutOrNull(resultTimeoutMs) { reply.await() }).also { reply.cancel() }
+            (early ?: awaitOrAskPlain(exit, ask.takeIf { stamped != null }, reply)).also { reply.cancel() }
         }
     }
 
@@ -380,6 +472,16 @@ class OffgridSender(
 
         /** How long fee rates are waited for once the status is in: they leave side by side. */
         const val FEE_RATES_WAIT_MS = 5 * 1000L
+
+        /**
+         * How long a stamped ask may stay unanswered before the plain one follows it. An exit
+         * that knows stamps has usually answered by then on a direct link, and ignores the
+         * plain one when it has not. One from before stamps answers only the plain one.
+         */
+        const val PLAIN_ASK_AFTER_MS = 15 * 1000L
+
+        /** What an ask or a send ends with when no stamp could be made, with nothing sent. */
+        private val NO_RADIO = SendResult.Failed(SendFailureReason.NOT_CONNECTED)
 
         /** Trying again cannot help these. */
         private val NO_RETRY = setOf(
