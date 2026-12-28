@@ -188,8 +188,12 @@ class ExitRelay(
     /** One press of a sender: its session id, attempt and network. */
     private data class Press(val sender: Long, val sessionId: Int, val attempt: Int, val network: Int)
 
-    /** The presses told "not sent" because nobody opened them, for as long as an opening of theirs can still count. */
-    private val toldNotOpened = LastAdded<Press>(MAX_TOLD_NOT_OPENED)
+    /**
+     * The presses handed on, told "too many requests" or told that nobody opened them. None is
+     * opened again, so what its sender heard about it stays true, long after the answer in
+     * [kept] and the used stamp were let go.
+     */
+    private val ended = LastAdded<Press>(MAX_ENDED)
 
     /**
      * What to send back. [isFirst] marks the first answer to a transaction handed to the node;
@@ -239,11 +243,8 @@ class ExitRelay(
 
     /** The answer to an ask for a transaction's answer, to the opening of a send, or to one of its parts. */
     private suspend fun txAnswer(sender: Long, message: OffgridMessage): Answer? {
-        val network = when (message) {
-            is OffgridMessage.Ask -> message.network
-            is OffgridMessage.Open -> message.network
-            else -> (message as OffgridMessage.TxPart).network
-        }
+        val network = networkOf(message)
+        val press = Press(sender, message.sessionId, message.attempt, network)
         val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
         if (message is OffgridMessage.Ask) return answered?.let { repeated(it, message.attempt) }
         if (message is OffgridMessage.Open) {
@@ -251,7 +252,7 @@ class ExitRelay(
             // repeats are left, and opens nothing: its parts are then dropped, so it is not
             // joined again while the answer is kept.
             if (answered != null) return repeated(answered, message.attempt)
-            if (Press(sender, message.sessionId, message.attempt, network) !in toldNotOpened) reassembler.open(sender, message)
+            if (press !in ended) reassembler.open(sender, message)
             return null
         }
         val part = message as OffgridMessage.TxPart
@@ -262,7 +263,10 @@ class ExitRelay(
         val joined = reassembler.accept(sender, part, onlyOpened = stamps != null)
         val complete = joined as? TxReassembler.Outcome.Complete ?: return notOpenedAnswer(sender, part, joined)
         val state = stateFor(sender)
-        if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId, complete.attempt)?.let { Answer(it, false) }
+        if (!withinLimits(sender)) {
+            return busyAnswer(state, complete.sessionId, complete.attempt)?.let { Answer(it, false) }?.also { ended.add(press) }
+        }
+        ended.add(press)
         val takenMs = nowMs()
         noteAttempt(sender, state, takenMs)
         // "Not known" until the node answers, so a call cut short never leaves an older answer
@@ -294,7 +298,7 @@ class ExitRelay(
         if (!withinExtraAnswers(sender, isText = true)) return null
         val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
         kept.addLast(Kept(sender, part.sessionId, part.attempt, part.network, answer, nowMs()))
-        toldNotOpened.add(Press(sender, part.sessionId, part.attempt, part.network))
+        ended.add(Press(sender, part.sessionId, part.attempt, part.network))
         return Answer(OffgridCodec.encode(answer), false, isUnpaid = true)
     }
 
@@ -652,10 +656,12 @@ class ExitRelay(
         const val MAX_TEXT_ANSWERS_PER_WINDOW = 3
 
         /**
-         * A stamp counts from a day before its time to a day after it, so for two days at most.
-         * This many "not sent" answers take longer than that, so none is forgotten too early.
+         * How many ended presses are remembered. A stamp counts from a day before its time to a
+         * day after it, so one that counts now stops within two days, and a press can end only
+         * by one of the sends or of the shared answers of a window: this many take over two days.
          */
-        const val MAX_TOLD_NOT_OPENED = MAX_TEXT_ANSWERS_PER_WINDOW * (2 * Stamps.MAX_CLOCK_GAP_S * 1000 / WINDOW_MS + 1).toInt()
+        const val MAX_ENDED =
+            (MAX_ATTEMPTS_PER_WINDOW + MAX_EXTRA_ANSWERS_PER_WINDOW) * (2 * Stamps.MAX_CLOCK_GAP_S * 1000 / WINDOW_MS + 1).toInt()
 
         /**
          * Repeats of "sent" and "could not tell", and the server note beside a repeated "sent",
@@ -676,4 +682,11 @@ class ExitRelay(
 
         private val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
     }
+}
+
+/** The network an ask for an answer, an opening or a part names. */
+private fun networkOf(message: OffgridMessage): Int = when (message) {
+    is OffgridMessage.Ask -> message.network
+    is OffgridMessage.Open -> message.network
+    else -> (message as OffgridMessage.TxPart).network
 }

@@ -342,6 +342,41 @@ class ExitRelayStampTest {
     }
 
     @Test
+    fun `a send told busy or refused stays so when its used stamp was forgotten`() = runTest {
+        // This gate remembers one stamp, so the next one frees the last one to be used again.
+        val relay = ExitRelay(decoder, rpc, node, stamps = StampGate({ EXIT }, { wallMs }, BITS, maxUsed = 1)) { now }
+        suspend fun whole(sender: Long, tx: ByteArray, opening: ByteArray): OffgridMessage? {
+            var reply = relay.onMessage(sender, opening)
+            for (part in partsOf(tx, attempt = 1)) reply = relay.onMessage(sender, OffgridCodec.encode(part))
+            return reply?.let(OffgridCodec::decode)
+        }
+        val busy = transaction(seed = 4)
+        val refused = transaction(seed = 5)
+        val openings = listOf(rawTx, busy, refused).map { stamped(alice, openingOf(it, attempt = 1)) }
+        assertTrue(whole(alice, rawTx, openings[0]) is OffgridMessage.Sent)
+        assertEquals(RelayError.TOO_MANY_REQUESTS, (whole(alice, busy, openings[1]) as OffgridMessage.Failed).error)
+        now += ExitRelay.WINDOW_MS
+        val works = rpc.sendRawTransactionResult
+        rpc.sendRawTransactionResult = Result.failure(java.net.ConnectException("refused"))
+        assertEquals(RelayError.NODE_NOT_READY, (whole(alice, refused, openings[2]) as OffgridMessage.Failed).error)
+        rpc.sendRawTransactionResult = works
+        val handedOn = rpc.sentRawTransactions.size
+        now += ExitRelay.KEEP_ANSWER_MS + 1
+
+        whole(alice, busy, openings[1])
+        now += ExitRelay.WINDOW_MS
+        whole(alice, refused, openings[2])
+
+        assertEquals(handedOn, rpc.sentRawTransactions.size)
+    }
+
+    @Test
+    fun `the ended presses remembered are more than two days of them`() {
+        val aWindow = ExitRelay.MAX_ATTEMPTS_PER_WINDOW + ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW
+        assertTrue(ExitRelay.MAX_ENDED > aWindow * (2 * DAY_MS / ExitRelay.WINDOW_MS))
+    }
+
+    @Test
     fun `a last part that comes again after its answer was let go is not told it was not sent`() = runTest {
         val last = OffgridCodec.encode(partsOf(rawTx, attempt = 1).last())
         send(alice, rawTx, attempt = 1)
