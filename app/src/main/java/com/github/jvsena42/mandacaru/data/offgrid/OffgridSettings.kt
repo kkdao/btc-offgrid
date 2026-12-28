@@ -5,6 +5,7 @@ import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,8 @@ import kotlinx.coroutines.launch
  * - The exit a sender sends to, as a radio id.
  * - The Bluetooth address of the radio last picked, connected to again when the app starts.
  *
+ * The exit and the address are kept apart for each [RadioKind]; these are the ones of [kind].
+ *
  * An exit needs its node, so exit and sender only are never on together.
  *
  * The stored values are read and written by one worker, in the order the calls were made, and
@@ -32,7 +35,17 @@ import kotlinx.coroutines.launch
 class OffgridSettings(
     private val preferences: PreferencesDataSource,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    kind: RadioKind = RadioKind.MESHTASTIC,
 ) {
+    private val exitIdKey = when (kind) {
+        RadioKind.MESHTASTIC -> PreferenceKeys.OFFGRID_EXIT_ID
+        RadioKind.RETICULUM -> PreferenceKeys.OFFGRID_RETICULUM_EXIT_ID
+    }
+    private val addressKey = when (kind) {
+        RadioKind.MESHTASTIC -> PreferenceKeys.OFFGRID_RADIO_ADDRESS
+        RadioKind.RETICULUM -> PreferenceKeys.OFFGRID_RETICULUM_RADIO_ADDRESS
+    }
+
     private val _exitMode = MutableStateFlow(false)
     val exitMode: StateFlow<Boolean> = _exitMode.asStateFlow()
 
@@ -79,7 +92,7 @@ class OffgridSettings(
         startedSenderOnly.complete(startedOff)
         val senderOnly = read.getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
-        val exitId = RadioId.fromStored(preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, ""))
+        val exitId = RadioId.fromStored(preferences.getString(exitIdKey, ""))
         synchronized(lock) {
             // Each stored value is taken unless that same value was chosen meanwhile.
             if (!isSenderOnlyChosen) _senderOnly.value = senderOnly
@@ -128,11 +141,11 @@ class OffgridSettings(
 
     /** The Bluetooth address of the radio last picked on the Radio tab, null after a disconnect. */
     suspend fun radioAddress(): String? =
-        preferences.getString(PreferenceKeys.OFFGRID_RADIO_ADDRESS, "").ifEmpty { null }
+        preferences.getString(addressKey, "").ifEmpty { null }
 
     fun setRadioAddress(address: String?) {
         synchronized(lock) {
-            store { preferences.setString(PreferenceKeys.OFFGRID_RADIO_ADDRESS, address.orEmpty()) }
+            store { preferences.setString(addressKey, address.orEmpty()) }
         }
     }
 
@@ -140,7 +153,7 @@ class OffgridSettings(
         synchronized(lock) {
             isExitIdChosen = true
             _exitId.value = id
-            store { preferences.setString(PreferenceKeys.OFFGRID_EXIT_ID, id?.stored().orEmpty()) }
+            store { preferences.setString(exitIdKey, id?.stored().orEmpty()) }
         }
     }
 

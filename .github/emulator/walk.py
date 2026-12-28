@@ -224,6 +224,45 @@ def check_radio_tab():
             stop(f'"{words}" shows with no radio connected')
 
 
+def scroll_to(words):
+    """Finds words anywhere on a long tab, from its top."""
+    width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    for _ in range(6):
+        shell(f"input swipe {width // 2} {height // 3} {width // 2} {height * 3 // 4} 200")
+    time.sleep(1)
+    for _ in range(10):
+        if find(words):
+            return
+        shell(f"input swipe {width // 2} {height * 2 // 3} {width // 2} {height * 5 // 12} 300")
+        time.sleep(1)
+    stop(f'"{words}" is nowhere on the tab')
+
+
+def check_radio_kind():
+    """The other kind of radio is picked, applies after the restart, and back."""
+    for kind in ("Reticulum", "Meshtastic"):
+        scroll_to(kind)
+        tap(kind)
+        scroll_to("The new choice applies after a restart.")
+        scroll_to("restart the app now")
+        keep("new-pick-" + kind.lower())
+        before = app_process()
+        tap("restart the app now")
+        end = time.time() + 60
+        while app_process() in ("", before):
+            if time.time() > end:
+                stop(f"the app didn't restart with {kind}")
+            time.sleep(1)
+        open_app()
+        time.sleep(5)
+        tap("Radio", kind="TextView")
+        wait_for("radio", kind="TextView")
+        keep("new-with-" + kind.lower())
+        scroll_to(kind)
+        if find("The new choice applies after a restart."):
+            stop(f"{kind} was picked and is not in use after the restart")
+
+
 def main():
     shell("svc wifi enable; svc data enable; settings put global airplane_mode_on 0")
     adb("uninstall", PACKAGE)
@@ -249,8 +288,9 @@ def main():
     # Before the Radio tab is scrolled: an opened tab is known by its title at the top.
     check_tab_asked()
     check_radio_tab()
+    check_radio_kind()
     check_no_crash()
-    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for")
+    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for, the kind of radio changed and changed back")
 
 
 main()

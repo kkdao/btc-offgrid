@@ -24,6 +24,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -50,6 +51,19 @@ class ScreenRadioTest {
         ownRadio = OwnRadio(RADIO, "Meshtastic 3ae1", "PH_915", Pairing.OWN_CODE, nameRead = name, isNameAnswered = true),
         isExit = isExit,
     )
+
+    @Test
+    fun theOtherKindOfRadioIsPickedHere_andARestartIsOfferedOnlyThen() {
+        var state by mutableStateOf(connected("Meshtastic 3ae1", isExit = false))
+        composeRule.setContent { ScreenRadioContent(uiState = state, onAction = { actions.add(it) }, restartApplication = {}) }
+        composeRule.onNodeWithTag("radio_kind_restart").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("radio_kind_reticulum").performScrollTo().performClick()
+        assertEquals(listOf<RadioAction>(RadioAction.OnPickKind(RadioKind.RETICULUM)), actions)
+
+        state = state.copy(chosenKind = RadioKind.RETICULUM)
+        composeRule.onNodeWithTag("radio_kind_restart").performScrollTo().assertIsDisplayed()
+    }
 
     @Test
     fun aSenderSeesRadiosNamedAsExitsFirst() {

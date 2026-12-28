@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 
 sealed interface RadioAction {
     data object OnClickScan : RadioAction
@@ -9,14 +10,22 @@ sealed interface RadioAction {
     /** Ask the picked exit which network its node runs. */
     data object OnClickCheckExit : RadioAction
     data object OnBluetoothPermissionDenied : RadioAction
+
+    /** What the phone's Location switch means for a scan. */
+    sealed interface Location : RadioAction
+
     /** Scan was tapped on Android 10 or 11 with Location off, where a scan finds nothing. */
-    data object OnLocationOff : RadioAction
+    data object OnLocationOff : Location
+
     /** Location is on again, for example after the user came back from its settings. */
-    data object OnLocationOn : RadioAction
+    data object OnLocationOn : Location
     data class OnClickFoundRadio(val radio: FoundRadio) : RadioAction
     data object OnClickDisconnect : RadioAction
     data class OnToggleExit(val isExit: Boolean) : RadioAction
     data class OnToggleSenderOnly(val isSenderOnly: Boolean) : RadioAction
+
+    /** Use radios of [kind] from the next start of the app on. */
+    data class OnPickKind(val kind: RadioKind) : RadioAction
     data class OnToggleServer(val isOn: Boolean) : RadioAction
 
     /** Use the server at [address] instead of mempool.space; empty goes back to mempool.space. */

@@ -38,6 +38,10 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
 
     /** The proof of work this phone's announces carry as an exit, made for that key. */
     OFFGRID_RETICULUM_STAMP(stringPreferencesKey("OFFGRID_RETICULUM_STAMP")),
+
+    /** As OFFGRID_EXIT_ID and OFFGRID_RADIO_ADDRESS, for Reticulum, so each kind of radio finds its own again. */
+    OFFGRID_RETICULUM_EXIT_ID(stringPreferencesKey("OFFGRID_RETICULUM_EXIT_ID")),
+    OFFGRID_RETICULUM_RADIO_ADDRESS(stringPreferencesKey("OFFGRID_RETICULUM_RADIO_ADDRESS")),
     OFFGRID_RETICULUM_REGION(stringPreferencesKey("OFFGRID_RETICULUM_REGION")),
 
     /** The exits heard on Reticulum: "id key linkCost lastHeard" lines, the last one heard first. */

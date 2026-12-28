@@ -1,6 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
@@ -47,6 +49,7 @@ class RadioViewModel(
     private val checker: ExitChecker = ExitChecker(link, settings, log),
     private val exitKeys: ExitKeys? = null,
     private val names: RadioNames? = null,
+    private val choice: RadioChoice? = null,
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
@@ -84,6 +87,7 @@ class RadioViewModel(
         val ownServerMessage: String = "",
         /** The last exit check, for the exit it names. */
         val exitCheck: ExitCheck? = null,
+        val chosenKind: RadioKind = RadioKind.MESHTASTIC,
     )
 
     private val local = MutableStateFlow(Local())
@@ -128,12 +132,15 @@ class RadioViewModel(
         exitKeys?.let { viewModelScope.launch { runSuspendCatching { it.load() } } }
         // The send form can ask the exit too: both show the one ask and its result.
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
+        choice?.let { viewModelScope.launch { it.chosen.collect { kind -> local.update { it.copy(chosenKind = kind) } } } }
         viewModelScope.launch { checker.last.collect { check -> local.update { it.copy(exitCheck = check) } } }
     }
 
     val uiState: StateFlow<RadioUiState> = combine(radio, chosen, log.lines, local, sends.list) { radio, chosen, lines, local, sent ->
         radio.copy(
             exitSends = sent,
+            kind = choice?.inUse ?: RadioKind.MESHTASTIC,
+            chosenKind = local.chosenKind,
             isExit = chosen.isExit,
             isSenderOnly = chosen.isSenderOnly,
             exitId = chosen.exitId,
@@ -182,8 +189,7 @@ class RadioViewModel(
                 local.update {
                     it.copy(scanMessage = "Without the Bluetooth permission the app cannot find a radio.", isLocationOff = false)
                 }
-            RadioAction.OnLocationOff -> local.update { it.copy(isLocationOff = true, scanMessage = "") }
-            RadioAction.OnLocationOn -> local.update { it.copy(isLocationOff = false) }
+            is RadioAction.Location -> onLocationAction(action)
             is RadioAction.OnClickFoundRadio -> connect(action.radio)
             RadioAction.OnClickDisconnect -> {
                 local.update { it.copy(pairingOffer = null, nameOffer = null) }
@@ -196,6 +202,7 @@ class RadioViewModel(
                 settings.setSenderOnly(action.isSenderOnly)
                 local.update { it.copy(needsRestart = true) }
             }
+            is RadioAction.OnPickKind -> pickKind(action.kind)
             is RadioAction.OnToggleServer -> setUseServer(action.isOn)
             is RadioAction.OnSaveOwnServer -> saveOwnServer(action.address)
             is RadioAction.OnPickExit -> pickExit(action.radioId)
@@ -206,6 +213,17 @@ class RadioViewModel(
             is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
             is RadioAction.Name -> onNameAction(action)
         }
+    }
+
+    private fun onLocationAction(action: RadioAction.Location) {
+        when (action) {
+            RadioAction.OnLocationOff -> local.update { it.copy(isLocationOff = true, scanMessage = "") }
+            RadioAction.OnLocationOn -> local.update { it.copy(isLocationOff = false) }
+        }
+    }
+
+    private fun pickKind(kind: RadioKind) {
+        if (choice?.choose(kind) == false) log.add("Radio: the choice of radio could not be kept. Try again.")
     }
 
     private fun toggleExit(isExit: Boolean) {

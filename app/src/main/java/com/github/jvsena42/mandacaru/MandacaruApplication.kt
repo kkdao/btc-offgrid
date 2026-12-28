@@ -31,6 +31,11 @@ import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.PhoneSecretBox
+import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
+import com.github.jvsena42.mandacaru.data.offgrid.ReticulumRadioLink
+import com.github.jvsena42.mandacaru.data.offgrid.ReticulumState
+import com.github.jvsena42.mandacaru.data.offgrid.RnsLibrary
 import com.github.jvsena42.mandacaru.data.tor.Socks5TorProxyProbe
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
 import com.github.jvsena42.mandacaru.data.update.AppUpdateRepositoryImpl
@@ -46,6 +51,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.StampGate
@@ -84,6 +90,8 @@ private const val GEOIP_DATABASE_FILE = "dbip-country.mmdb"
 private const val OFFLINE_WALLETS_DIR = "offline-wallets"
 private const val PENDING_SEND_FILE = "pending-send.json"
 private const val MILLIS_PER_SECOND = 1000L
+private const val RADIO_CHOICE_FILE = "radio-choice"
+private const val RADIO_CHOICE = "kind"
 
 val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "floresta",
@@ -212,6 +220,7 @@ val presentationModule = module {
             checker = get(),
             exitKeys = get(),
             names = get(),
+            choice = get(),
         )
     }
 }
@@ -268,10 +277,29 @@ val dataModule = module {
     single { ExitSends() }
     single { OfflineWalletStore(dir = File(androidContext().filesDir, OFFLINE_WALLETS_DIR), tried = get<PendingSend>().tried) }
     single { PendingSend(File(File(androidContext().filesDir, OFFLINE_WALLETS_DIR), PENDING_SEND_FILE)) }
-    single { OffgridSettings(preferences = get()) }
+    single {
+        val stored = androidContext().getSharedPreferences(RADIO_CHOICE_FILE, Context.MODE_PRIVATE)
+        RadioChoice(
+            read = { stored.getString(RADIO_CHOICE, null) },
+            write = { stored.edit().putString(RADIO_CHOICE, it).commit() },
+        )
+    }
+    single { OffgridSettings(preferences = get(), kind = get<RadioChoice>().inUse) }
     single { ExitKeys(preferences = get()) }
     single { RadioNames(preferences = get()) }
-    single<RadioLink> { MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check, isOtherKey = get<ExitKeys>()::isOther) }
+    single<RadioLink> {
+        when (get<RadioChoice>().inUse) {
+            RadioKind.MESHTASTIC ->
+                MeshtasticRadioLink(log = get(), checkKey = get<ExitKeys>()::check, isOtherKey = get<ExitKeys>()::isOther)
+            RadioKind.RETICULUM -> ReticulumRadioLink(
+                log = get(),
+                kept = ReticulumState(preferences = get(), box = PhoneSecretBox()),
+                library = RnsLibrary(),
+                isExit = get<OffgridSettings>().exitMode,
+                pickedExit = get<OffgridSettings>().exitId,
+            )
+        }
+    }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }
     single { ExitChecker(link = get(), settings = get(), log = get(), exitRates = get()) }

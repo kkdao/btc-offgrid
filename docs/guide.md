@@ -124,6 +124,37 @@ yours.
 </details>
 
 <details>
+<summary><b>🧪 Reticulum radios, new</b></summary>
+
+> [!WARNING]
+> Not tried on a real radio yet, only on a computer.
+
+The app can also use [Reticulum](https://reticulum.network), another radio
+network. Both phones must use the same kind: a Meshtastic radio and a Reticulum
+radio never hear each other.
+
+1. **Put the RNode firmware on both radios**, from a computer with Python:
+   `pip install rns --upgrade`, then `rnodeconf --autoinstall`, and pick
+   LilyGo T-Echo. It replaces Meshtastic and its settings. Its makers call it
+   experimental on the T-Echo.
+2. **Pick it on both phones**: Radio tab, under **radio network** tap
+   **Reticulum**, then **restart the app now**.
+3. **Connect each phone to its radio**: hold the radio's button for 5 to 10
+   seconds and let go. While its screen shows a code, tap **scan for radios**,
+   tap yours and type the code.
+4. **Set the region** on each phone with **change region**. The radio stays off
+   until you do. So far only the Philippines and Japan are in the list.
+5. **Turn on the exit** as above. The first time, it needs a while to get ready.
+   The log on the Radio tab says **announced itself** when senders can hear it.
+6. **Pick the exit on the sender.** Its name starts with the first 8 letters of
+   the id that the exit phone shows next to its radio's name.
+
+To go back, tap **Meshtastic** under **radio network**, and put Meshtastic on
+the radios again with [flasher.meshtastic.org](https://flasher.meshtastic.org).
+
+</details>
+
+<details>
 <summary><b>🚧 Limits</b></summary>
 
 - The exit needs internet and must be within radio reach. Its internet can be

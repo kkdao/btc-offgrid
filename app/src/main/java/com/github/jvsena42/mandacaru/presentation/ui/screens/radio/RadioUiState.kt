@@ -5,12 +5,17 @@ import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 
 @Stable
 data class RadioUiState(
     val radioState: RadioState = RadioState.Disconnected,
+    /** The kind of radio this run of the app uses. */
+    val kind: RadioKind = RadioKind.MESHTASTIC,
+    /** The kind the next start of the app uses. */
+    val chosenKind: RadioKind = kind,
     val ownRadio: OwnRadio? = null,
     val isScanning: Boolean = false,
     val foundRadios: List<FoundRadio> = emptyList(),

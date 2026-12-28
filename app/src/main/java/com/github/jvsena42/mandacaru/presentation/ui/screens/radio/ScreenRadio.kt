@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import android.Manifest
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import android.content.Context
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -176,6 +177,7 @@ fun ScreenRadioContent(
             }
             LinkPanel(uiState = uiState, onAction = onAction)
             RolePanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
+            KindPanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
             ExitPanel(uiState = uiState, onAction = onAction)
             if (uiState.isExit) {
                 Box(modifier = Modifier.bringIntoViewRequester(sentList)) { ExitSendsPanel(sends = uiState.exitSends) }
@@ -278,7 +280,8 @@ private fun LinkPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
         }
         // Android asks for a code only when pairing a radio picked from this list.
         if (uiState.foundRadios.isNotEmpty() && !isConnected) {
-            TerminalHint(stringResource(R.string.radio_pin_note), modifier = Modifier.testTag("radio_pin_note"))
+            val note = if (uiState.kind == RadioKind.RETICULUM) R.string.radio_pin_note_reticulum else R.string.radio_pin_note
+            TerminalHint(stringResource(note), modifier = Modifier.testTag("radio_pin_note"))
         }
     }
 }
@@ -358,7 +361,8 @@ private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioA
         if (query.isBlank()) return@Column
         val choices = RadioRegions.choices(query, uiState.regions)
         if (choices.isEmpty()) {
-            TerminalHint(stringResource(R.string.radio_region_no_match), modifier = Modifier.testTag("radio_region_no_match"))
+            val text = if (uiState.kind == RadioKind.RETICULUM) R.string.radio_region_no_match_reticulum else R.string.radio_region_no_match
+            TerminalHint(stringResource(text), modifier = Modifier.testTag("radio_region_no_match"))
         }
         choices.forEach { choice ->
             val onPick = {
@@ -492,7 +496,7 @@ private fun PairingCodePanel(uiState: RadioUiState, onAction: (RadioAction) -> U
 
 /** A tappable line inside a panel: a darker box with a thin border. */
 @Composable
-private fun PanelRow(onClick: (() -> Unit)?, tag: String, isLit: Boolean = false, content: @Composable RowScope.() -> Unit) {
+internal fun PanelRow(onClick: (() -> Unit)?, tag: String, isLit: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val shape = MaterialTheme.shapes.small
     Row(
         modifier = Modifier
@@ -608,7 +612,12 @@ private fun OwnServerRow(uiState: RadioUiState, onAction: (RadioAction) -> Unit)
 private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
     // An exit picks no exit: it only shows whom its radio has heard.
     val title = if (uiState.isExit) R.string.radio_heard_title else R.string.radio_exit_picker_title
-    val hint = if (uiState.isExit) R.string.radio_heard_hint else R.string.radio_exit_picker_hint
+    val isReticulum = uiState.kind == RadioKind.RETICULUM
+    val hint = when {
+        !uiState.isExit -> R.string.radio_exit_picker_hint
+        isReticulum -> R.string.radio_heard_hint_reticulum
+        else -> R.string.radio_heard_hint
+    }
     TerminalPanel(title = stringResource(title)) {
         TerminalHint(stringResource(hint))
         val nowSeconds by produceState(System.currentTimeMillis() / MILLIS_PER_SECOND) {
@@ -623,6 +632,8 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             // A radio that is not connected has no list to show yet.
             val empty = when {
                 uiState.radioState !is RadioState.Connected -> R.string.radio_no_nodes_unlinked
+                isReticulum && uiState.isExit -> R.string.radio_no_nodes_reticulum_exit
+                isReticulum -> R.string.radio_no_nodes_reticulum
                 uiState.nodes.isNotEmpty() -> R.string.radio_no_nodes_recent
                 else -> R.string.radio_no_nodes
             }

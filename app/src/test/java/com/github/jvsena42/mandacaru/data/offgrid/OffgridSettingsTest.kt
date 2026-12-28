@@ -2,6 +2,8 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +60,28 @@ class OffgridSettingsTest {
         settings().setRadioAddress(null)
 
         assertNull(settings().radioAddress())
+    }
+
+    @Test
+    fun `each kind of radio has its own exit and radio, and finds them again`() = runTest {
+        fun reticulum() = OffgridSettings(prefs, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), RadioKind.RETICULUM)
+        settings().apply {
+            setExitId(EXIT)
+            setRadioAddress(ADDRESS)
+        }
+        assertNull(reticulum().exitId.value)
+        assertNull(reticulum().radioAddress())
+
+        val phone = RadioId.reticulum("ab".repeat(16))
+        reticulum().apply {
+            setExitId(phone)
+            setRadioAddress("AA:BB:CC:DD:EE:02")
+        }
+
+        assertEquals(phone, reticulum().exitId.value)
+        assertEquals("AA:BB:CC:DD:EE:02", reticulum().radioAddress())
+        assertEquals(EXIT, settings().exitId.value)
+        assertEquals(ADDRESS, settings().radioAddress())
     }
 
     @Test

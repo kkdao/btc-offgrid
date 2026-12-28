@@ -5,12 +5,14 @@ import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
@@ -77,6 +79,26 @@ class RadioViewModelTest {
 
     private fun idle() = dispatcher.scheduler.advanceUntilIdle()
     private val state get() = viewModel.uiState.value
+
+    @Test
+    fun `another kind of radio is only used after a restart, and one that can't be kept is said`() {
+        var canKeep = true
+        val choice = RadioChoice(read = { null }, write = { canKeep })
+        val model = RadioViewModel(link, settings, log, choice = choice)
+        scope.launch { model.uiState.collect {} }
+        idle()
+        assertEquals(RadioKind.MESHTASTIC to RadioKind.MESHTASTIC, model.uiState.value.run { kind to chosenKind })
+
+        model.onAction(RadioAction.OnPickKind(RadioKind.RETICULUM))
+        idle()
+        assertEquals(RadioKind.MESHTASTIC to RadioKind.RETICULUM, model.uiState.value.run { kind to chosenKind })
+
+        canKeep = false
+        model.onAction(RadioAction.OnPickKind(RadioKind.MESHTASTIC))
+        idle()
+        assertEquals(RadioKind.RETICULUM, model.uiState.value.chosenKind)
+        assertTrue(log.lines.value.last().contains("could not be kept"))
+    }
 
     @Test
     fun `checking the picked exit shows the network its node runs`() {

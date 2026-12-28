@@ -59,9 +59,8 @@ class ReticulumState(private val preferences: PreferencesDataSource, private val
         preferences.getString(PreferenceKeys.OFFGRID_RETICULUM_EXITS, "").lines().mapNotNull { line ->
             val parts = line.split(' ')
             if (parts.size != FIELDS) return@mapNotNull null
-            val (id, key, cost, heard) = parts
-            val linkCost = cost.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null
-            heard.toLongOrNull()?.let { KnownExit(id, key, linkCost, it) }
+            val linkCost = parts[COST].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null
+            parts[HEARD].toLongOrNull()?.let { KnownExit(parts[0], parts[1], linkCost, it) }
         }
 
     suspend fun setExits(exits: List<KnownExit>) = preferences.setString(
@@ -71,5 +70,7 @@ class ReticulumState(private val preferences: PreferencesDataSource, private val
 
     private companion object {
         const val FIELDS = 4
+        const val COST = 2
+        const val HEARD = 3
     }
 }

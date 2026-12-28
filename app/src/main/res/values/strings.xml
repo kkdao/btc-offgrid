@@ -281,6 +281,7 @@
     <string name="radio_unnamed">Radio with no name</string>
     <string name="radio_found_signal">%1$s, signal %2$d dBm</string>
     <string name="radio_pin_note">When Android asks for a pairing code, type the code on the radio\'s screen, or the code you set for it here. A radio with no screen starts with 123456.</string>
+    <string name="radio_pin_note_reticulum">Hold the button on the radio for 5 to 10 seconds and let go. Its screen then shows a pairing code for about half a minute. Tap the radio here and type that code when Android asks for it.</string>
     <string name="radio_state_disconnected">Not connected</string>
     <string name="radio_state_connecting">Connecting…</string>
     <string name="radio_state_connected">Connected</string>
@@ -294,6 +295,7 @@
     <string name="radio_region_hint">Type the country you are in now and tap its first line. Its second line is only for a radio made for that band, as its box says. Using another country\'s region may be against the law. The radio may restart.</string>
     <string name="radio_region_search">Country you are in now</string>
     <string name="radio_region_no_match">No country matches. Check the spelling: the list has the countries Meshtastic names a region for.</string>
+    <string name="radio_region_no_match_reticulum">No country matches. So far this app sets up Reticulum radios for the Philippines and Japan only.</string>
     <string name="radio_field_pairing">pairing</string>
     <string name="radio_field_battery">battery</string>
     <string name="radio_battery_low">The radio\'s battery is low. Charge it before sending.</string>
@@ -314,6 +316,13 @@
     <string name="radio_named_exit">This radio is named as an exit. Senders in reach list it first.</string>
     <string name="radio_name_take_off">take the exit name off</string>
     <string name="radio_name_not_read">The radio did not give its name, so its exit name cannot be changed here now. Connect again to read it.</string>
+    <string name="radio_kind_title">radio network</string>
+    <string name="radio_kind_hint">Both phones must use the same one: the two never hear each other.</string>
+    <string name="radio_kind_meshtastic">Meshtastic</string>
+    <string name="radio_kind_meshtastic_hint">For a radio with Meshtastic firmware, as most are sold.</string>
+    <string name="radio_kind_reticulum">Reticulum</string>
+    <string name="radio_kind_reticulum_hint">For a radio with RNode firmware. New, and not tried on a real radio yet.</string>
+    <string name="radio_kind_restart">The new choice applies after a restart.</string>
     <string name="radio_role_title">this phone</string>
     <string name="radio_exit_switch">This phone is an exit</string>
     <string name="radio_exit_hint">Keep it on with internet. It broadcasts the transactions other phones send it by radio.</string>
@@ -331,6 +340,7 @@
     <string name="radio_exit_checking">asking the exit…</string>
     <string name="radio_heard_title">radios heard</string>
     <string name="radio_heard_hint">Radios this radio has heard, directly or through other radios.</string>
+    <string name="radio_heard_hint_reticulum">Phones that wrote to this exit since its radio connected.</string>
     <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the exit to send through.</string>
     <string name="radio_named_exits_title">radios named as exits</string>
     <string name="radio_named_exits_hint">Their name ends in \"btc exit\". Any radio can take that name, so read what the check says after you pick one.</string>
@@ -338,6 +348,8 @@
     <string name="radio_other_radios_title">other radios</string>
     <string name="radio_says_exit">says exit</string>
     <string name="radio_no_nodes">No other radio heard yet. Leave both radios switched on near each other for a minute.</string>
+    <string name="radio_no_nodes_reticulum">No exit heard yet. An exit announces itself when its radio connects and every 15 minutes after that. Leave both radios switched on near each other.</string>
+    <string name="radio_no_nodes_reticulum_exit">No phone wrote to this exit yet.</string>
     <string name="radio_no_nodes_recent">No radio heard in the last day. Leave both radios switched on near each other for a minute.</string>
     <string name="radio_no_nodes_unlinked">Connect a radio to see the radios it has heard.</string>
     <string name="radio_key_known">key known</string>
