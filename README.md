@@ -51,6 +51,9 @@ broadcasts the transaction and answers with its id. That phone is the
   server to test the transaction, and stops a bad signature or an absurd fee.
 - **Ask the exit by radio** for fee rates, and whether your send is in a
   block.
+- **Use an exit someone else runs.** An exit answers any sender in reach, and
+  its owner can name its radio so you find it first in your list. Then you
+  need only one phone and one radio.
 
 ## What you need
 
@@ -86,9 +89,13 @@ broadcasts the transaction and answers with its id. That phone is the
    on the Wallet tab until your coins are read. Tap **Read the coins again**
    right before you go offline.
 4. **Pick a role.** On the phone with internet, turn on **This phone is an
-   exit** and tap **let it run at night**.
+   exit** and tap **let it run at night**. To let any sender in reach find
+   it, tap **name this radio as an exit**. The radio restarts once.
 5. **Pick the exit.** On the sender's Radio tab, choose it under **exit to
-   send to**, and wait until both phones show **key known**.
+   send to**. Radios named as exits come first. Wait until both phones show
+   **key known**, then tap **check this exit** and read what it answers.
+   With someone else's exit you see only your own phone, so go by the
+   answer.
 6. **Send.** Wallet tab, **Send with no internet**. Build it, sign it on your
    signing device, scan it back, and tap **send by radio**.
 
@@ -103,6 +110,11 @@ More detail, and a safe first test on signet, are in the
 
 - Someone at the end needs internet, and the exit has to be within radio
   reach. How far that is has not been tested yet.
+- The exit's internet can be any kind, satellite such as Starlink included.
+  That has not been tested yet.
+- Any radio can name itself an exit, and an exit can say "sent" without
+  sending. Read what **check this exit** answers, and check the transaction
+  id once you are back online.
 - Your wallet needs internet to see your coins, so read them again right
   before you go offline.
 - The app never starts a whole payment again by itself. If no exit answers,

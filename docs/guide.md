@@ -21,10 +21,13 @@ transaction. &nbsp; 🌐 **Exit**: the phone with internet.
    descriptor**, **Scan QR**, and scan your signer's public key. On the Wallet
    tab, wait until your coins are read.
 5. **Set up the exit**, the phone with internet: Radio tab, turn on **This
-   phone is an exit** and tap **let it run at night**.
+   phone is an exit** and tap **let it run at night**. To let any sender in
+   reach find it, tap **name this radio as an exit**, read the new name and
+   tap **rename the radio**. The radio restarts once.
 6. **Let the radios meet**: leave both on near each other. On the sender, pick
-   the exit under **exit to send to**. Wait until both phones show **key
-   known**, then tap **check this exit**.
+   the exit under **exit to send to**. Radios named as exits come first. The
+   app asks the exit at once which network it runs. Wait until both phones
+   show **key known**, then tap **check this exit** and read what it answers.
 
 <table>
 <tr>
@@ -123,7 +126,10 @@ yours.
 <details>
 <summary><b>🚧 Limits</b></summary>
 
-- The exit needs internet and must be within radio reach.
+- The exit needs internet and must be within radio reach. Its internet can be
+  any kind, satellite such as Starlink included, which has not been tested yet.
+- Any radio can name itself an exit. With someone else's exit, go by what
+  **check this exit** answers.
 - Coins you get or spend elsewhere only show after you read them again, online.
 - Change from a send can't be spent until a block has it.
 - Single key wallets only. For multisig, build and sign elsewhere, then use
@@ -138,10 +144,9 @@ yours.
 | | |
 |---|---|
 | ✅ Works on signet | Built on the phone, signed by QR, sent over two T-Echo radios and [confirmed](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca) |
-| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, its fee rates, block answers and server test, speed it up, fees under 1 sat/vB |
+| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, its fee rates, block answers and server test, speed it up, fees under 1 sat/vB, naming a radio as an exit and the list of named exits |
 | ❓ Not yet | Distance, passing through other radios, any radio other than the T-Echo |
 
 ## 🗺️ Next
 
-Finding exits by themselves, USB radios, a range check, and hearing by radio when
-your payment confirms.
+USB radios, a range check, and hearing by radio when your payment confirms.
