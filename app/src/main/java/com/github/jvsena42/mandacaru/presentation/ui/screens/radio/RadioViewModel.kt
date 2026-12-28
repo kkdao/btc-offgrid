@@ -228,8 +228,9 @@ class RadioViewModel(
             val isTrusted = runSuspendCatching { keys.trust(radioId, key) }.isSuccess
             val radio = radioIdText(radioId)
             log.add(if (isTrusted) "Sender: new key accepted for $radio" else "Sender: couldn't save the new key for $radio")
-            // The check made when it was picked said the key had changed: asked again with the new key.
-            if (isTrusted && settings.exitId.value == radioId) checker.check()
+            // What this exit said under its earlier key is dropped, a check of it that still runs
+            // is stopped, and when it is the picked exit it is asked again, now with the new key.
+            if (isTrusted) checker.keyAccepted(radioId)
         }
     }
 

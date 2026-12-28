@@ -442,6 +442,106 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a key accepted while the exit's check still runs stops that check and asks again`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val checker = ExitChecker(link, settings, log)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        idle()
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        // The exit answers under the key kept for it, and the check waits for its fee rates.
+        scope.launch { link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code))) }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isCheckingExit)
+
+        // The radio gives another key now, and the user accepts it while that check still runs.
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        dispatcher.scheduler.runCurrent()
+        assertEquals("08", state.changedExitKey)
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        dispatcher.scheduler.runCurrent()
+
+        assertEquals(listOf(EXIT, EXIT), link.sent.map { it.first })
+        val second = OffgridCodec.decode(link.sent.last().second) as OffgridMessage.StatusAsk
+        // Long enough for the first ask to end with its answer, had it not been stopped: it wrote nothing.
+        dispatcher.scheduler.advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS)
+        dispatcher.scheduler.runCurrent()
+        assertNull(checker.last.value)
+        assertEquals(0, state.logLines.count { it.contains("Sender: exit check") })
+        assertTrue(state.isCheckingExit)
+        assertEquals("", state.exitCheckText)
+
+        // What is shown is the answer to the ask made after the key was accepted.
+        scope.launch { link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(second.attempt, OffgridMessage.Status.NO_NODE))) }
+        dispatcher.scheduler.runCurrent()
+        dispatcher.scheduler.advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(state.isCheckingExit)
+        assertFalse(state.exitCheckText, state.exitCheckText.contains("runs on bitcoin (mainnet)"))
+        assertEquals(1, state.logLines.count { it.contains("Sender: exit check") })
+    }
+
+    @Test
+    fun `accepting a new key drops the answer and the fee rates heard under the earlier one`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        idle()
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(first.attempt, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60)))
+        }
+        dispatcher.scheduler.runCurrent()
+        assertEquals(EXIT, rates.last.value?.exitId)
+        assertEquals(EXIT, checker.last.value?.exitId)
+
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        dispatcher.scheduler.runCurrent()
+
+        // The exit is asked again and has not answered: nothing it said before is left.
+        assertEquals(2, link.sent.size)
+        assertNull(rates.last.value)
+        assertNull(checker.last.value)
+        assertEquals("", state.exitCheckText)
+    }
+
+    @Test
+    fun `a key accepted for an exit that is no longer the picked one drops its rates and asks nobody`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"), RadioNode(OTHER_EXIT, "Other exit", hasKey = false))
+        idle()
+        rates.put(EXIT, OffgridNetwork.BITCOIN, OffgridMessage.FeeRates(1, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60))
+        viewModel.onAction(RadioAction.OnPickExit(OTHER_EXIT))
+        idle()
+        val asked = link.sent.size
+
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        idle()
+
+        assertNull(rates.last.value)
+        assertEquals(asked, link.sent.size)
+        assertEquals(OTHER_EXIT, state.exitId)
+    }
+
+    @Test
     fun `an exit whose key can't be saved is not picked`() {
         val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)

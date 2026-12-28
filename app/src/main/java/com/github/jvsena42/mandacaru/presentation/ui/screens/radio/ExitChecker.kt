@@ -50,12 +50,31 @@ class ExitChecker(
      * after another, and each pick gets its own answer.
      */
     suspend fun check() {
-        val exit = settings.exitId.value ?: return
+        start(settings.exitId.value ?: return, isNewKey = false)
+    }
+
+    /**
+     * The user accepted a new key for [exit]. An ask to it that still runs is stopped and has
+     * ended first, and what it said before, its last check and its fee rates, is dropped: all
+     * of that was heard under the earlier key. When it is the picked exit it is then asked
+     * again, and this returns when that ask has ended.
+     */
+    suspend fun keyAccepted(exit: Long) = start(exit, isNewKey = true)
+
+    private suspend fun start(exit: Long, isNewKey: Boolean) {
         coroutineScope {
             val mine = gate.withLock {
                 val old = running?.takeIf { it.job.isActive }
-                if (old?.exit == exit) return@withLock null
-                old?.job?.cancelAndJoin()
+                if (!isNewKey && old?.exit == exit) return@withLock null
+                // Only the picked exit is asked. A plain check is always for the picked one.
+                val isPicked = !isNewKey || settings.exitId.value == exit
+                if (old != null && (old.exit == exit || isPicked)) old.job.cancelAndJoin()
+                if (isNewKey) {
+                    // After the stopped ask has ended: it can no longer put back what is dropped here.
+                    exitRates?.clear(exit)
+                    if (_last.value?.exitId == exit) _last.value = null
+                }
+                if (!isPicked) return@withLock null
                 launch(start = CoroutineStart.LAZY) { ask(exit) }.also { running = Running(exit, it) }
             }
             mine?.start()
