@@ -938,6 +938,14 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("send_exit_rate_below_minimum"),
         )
+        if (offer.isMinimumHigh) {
+            Text(
+                stringResource(R.string.send_exit_minimum_high),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("send_exit_minimum_high"),
+            )
+        }
     }
 }
 

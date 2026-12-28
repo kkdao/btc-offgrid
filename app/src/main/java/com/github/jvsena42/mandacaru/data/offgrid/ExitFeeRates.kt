@@ -75,6 +75,9 @@ data class ExitRateOffer(
 ) {
     /** The half hour rate is one the form warns about: the user should not take it on the exit's word alone. */
     val isHigh: Boolean get() = halfHourTenths != null && halfHourTenths > EXIT_RATE_WARN_TENTHS
+
+    /** The same for the minimum: a typed rate below it is not pushed up on the exit's word alone. */
+    val isMinimumHigh: Boolean get() = minimumTenths != null && minimumTenths > EXIT_RATE_WARN_TENTHS
 }
 
 /** Rates older than this, counted from when the exit fetched them, are not offered. */
@@ -87,11 +90,12 @@ const val EXIT_RATES_MAX_AGE_MS = 30 * 60 * 1000L
 const val EXIT_RATE_CAP_TENTHS = 2_000
 
 /**
- * Above this, in tenths (50 sat/vB), an exit's rate is offered with a warning. Real rates have
- * been higher in busy weeks, so it is not hidden, but an exit someone else runs can name any
- * rate up to the cap.
+ * Above this, in tenths (10 sat/vB), an exit's rate is shown with a warning, and so is a typed
+ * rate below an exit's minimum. Honest rates have been higher in busy weeks, so it is not
+ * hidden, but a sender with no internet cannot tell, and an exit someone else runs can name
+ * any rate up to the cap.
  */
-const val EXIT_RATE_WARN_TENTHS = 500
+const val EXIT_RATE_WARN_TENTHS = 100
 
 /** Null when nothing is left to show: no rates, too old, or both values out of bounds. */
 fun exitRateOffer(heard: ExitFeeRates.Heard?, nowMs: Long): ExitRateOffer? {
