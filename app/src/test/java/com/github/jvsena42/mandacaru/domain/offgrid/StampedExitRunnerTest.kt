@@ -151,15 +151,15 @@ class StampedExitRunnerTest {
     }
 
     @Test
-    fun `a sender whose clock is two days off gets no answer`() = runTest {
+    fun `a sender whose clock is two days off is told its send was not sent`() = runTest {
         start(newExit())
         senderWallMs = WALL_MS + 2 * DAY_MS
 
         assertEquals(OffgridSender.ExitStatus.NoAnswer, newSender.askStatus(EXIT))
-        assertEquals(Report.NoAnswer, newSender.send(EXIT, rawTx, txid))
+        assertEquals("nothing for the check", 0, exitRadio.sent.size)
+        assertEquals(Report.ExitRefused(RelayError.NOT_A_TRANSACTION, ExitRelay.NOT_OPENED), newSender.send(EXIT, rawTx, txid))
 
         assertTrue(rpc.sentRawTransactions.isEmpty())
-        assertTrue("the exit sent nothing at all", exitRadio.sent.isEmpty())
         val lines = log.lines.value
         assertTrue(lines.toString(), lines.any { it.contains("ignored an ask from !00005e4d, its stamp is more than a day from this phone's clock") })
     }
@@ -167,7 +167,7 @@ class StampedExitRunnerTest {
     // --- an app from before stamps on one side ---
 
     @Test
-    fun `an old sender gets no answer from an exit that asks for stamps, and nothing reaches the node`() = runTest {
+    fun `an old sender hears at once from an exit that asks for stamps that its send was not sent`() = runTest {
         start(newExit())
 
         val status = oldSender.askStatus(EXIT)
@@ -177,10 +177,9 @@ class StampedExitRunnerTest {
 
         assertEquals(OffgridSender.ExitStatus.NoAnswer, status)
         assertEquals(OffgridSender.ConfirmStatus.NoAnswer, block)
-        assertEquals(Report.NoAnswer, report)
-        assertEquals("the old app waits twice two minutes for a send's answer", 2 * OffgridSender.RESULT_TIMEOUT_MS, currentTime - started)
+        assertEquals(Report.ExitRefused(RelayError.NOT_A_TRANSACTION, ExitRelay.NOT_OPENED), report)
+        assertEquals("with no wait", started, currentTime)
         assertTrue(rpc.sentRawTransactions.isEmpty())
-        assertTrue("the exit sent nothing at all", exitRadio.sent.isEmpty())
         val lines = log.lines.value
         assertTrue(lines.toString(), lines.any { it.endsWith("ignored an ask from !00005e4d with no stamp") })
     }

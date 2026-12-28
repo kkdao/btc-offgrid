@@ -24,7 +24,8 @@ import java.net.ConnectException
  * A radio id costs nothing to make up, so with [stamps] set the exit does nothing for a
  * message on its own port from a radio that did no work for it: an ask counts only with a
  * stamp [StampGate] takes, and a transaction part only for a send such an ask opened.
- * Anything else there changes no count, keeps no state and gets no answer. A text message
+ * Anything else there keeps no state and gets no answer, but for the last part of a send
+ * nobody opened, which hears a few times a window that it was not sent. A text message
  * can carry no stamp, so texts still get an answer and a send, from small shares of their own.
  *
  * A stamp is little work for a computer, so one with a radio can still make many radio ids
@@ -243,7 +244,8 @@ class ExitRelay(
         // the joining: a retry or late copy must not start it again or end another one. With
         // stamps asked for it hears nothing either: a part carries no stamp, and the sender asks.
         if (answered != null) return if (stamps == null && part.index == part.count - 1) repeated(answered, part.attempt) else null
-        val complete = reassembler.accept(sender, part, onlyOpened = stamps != null) as? TxReassembler.Outcome.Complete ?: return null
+        val joined = reassembler.accept(sender, part, onlyOpened = stamps != null)
+        val complete = joined as? TxReassembler.Outcome.Complete ?: return notOpenedAnswer(sender, part, joined)
         val state = stateFor(sender)
         if (!withinLimits(sender)) return busyAnswer(state, complete.sessionId, complete.attempt)?.let { Answer(it, false) }
         val takenMs = nowMs()
@@ -260,6 +262,20 @@ class ExitRelay(
         entry.note = outcome.record?.takeIf { !it.stopped && outcome.message is OffgridMessage.Sent }?.let { CheckNote.fromPhrase(it.note) }
         val checked = entry.note?.let { OffgridCodec.encode(OffgridMessage.Checked(complete.sessionId, it, complete.attempt)) }
         return Answer(OffgridCodec.encode(entry.answer.forAttempt(complete.attempt)), true, extra = checked, record = outcome.record)
+    }
+
+    /**
+     * The answer when [joined] is not whole: only the last part of a send no stamp opened gets
+     * one. An app from before stamps sends that way, has every part confirmed by the radio, and
+     * would otherwise be left to think it may have been sent. So would one whose stamp did not
+     * count. Nothing paid for it, so it takes one of the few answers kept for texts, keeps no
+     * record of the sender, and is left out when those are gone.
+     */
+    private fun notOpenedAnswer(sender: Long, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
+        if (joined != TxReassembler.Outcome.Dropped(TxReassembler.DropReason.NOT_OPENED)) return null
+        if (part.index != part.count - 1 || !withinExtraAnswers(sender, isText = true)) return null
+        val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
+        return Answer(OffgridCodec.encode(answer), false)
     }
 
     /**
@@ -590,6 +606,9 @@ class ExitRelay(
 
         /** How many radios places are kept for. One more takes the place of the one that paid longest ago. */
         const val MAX_PAYERS = 64
+
+        /** An older app shows this after "it could not read the transaction". */
+        const val NOT_OPENED = "Send it again. If that fails, update the app and check the date on the sending phone."
         const val MAX_TRACKED_SENDERS = 64
 
         /**

@@ -62,6 +62,20 @@ class ExitRelayStampTest {
         return reply
     }
 
+    /** How many times the exit said "not sent" to the last part of a send nobody opened. */
+    private var toldNotSent = 0
+
+    /** The parts of a send nobody opened: the exit takes none, and says at most that it was not sent. */
+    private suspend fun assertPartsNotTaken(sender: Long, tx: ByteArray, attempt: Int) {
+        val before = rpc.sentRawTransactions.size
+        val reply = partsOnly(sender, tx, attempt)
+        if (reply != null) {
+            assertEquals(ExitRelay.NOT_OPENED, (reply as OffgridMessage.Failed).detail)
+            toldNotSent++
+        }
+        assertEquals(before, rpc.sentRawTransactions.size)
+    }
+
     /** A whole stamped send: the opening, then every part. */
     private suspend fun send(sender: Long, tx: ByteArray, attempt: Int): OffgridMessage? {
         assertNull(hear(sender, stamped(sender, openingOf(tx, attempt))))
@@ -73,9 +87,10 @@ class ExitRelayStampTest {
     /**
      * Uses up every count the exit keeps, with stamped asks from radios not seen before: all
      * ten sends of the window reach the node and the eleventh does not, and all ten shared
-     * answers go out and the eleventh does not. Anything ignored before took none of them.
+     * answers go out and the eleventh does not. Anything ignored before took none of them, but
+     * for the [spent] times a send nobody opened was told "not sent" in this window.
      */
-    private suspend fun assertEveryCountIsWhole() {
+    private suspend fun assertEveryCountIsWhole(spent: Int = 0) {
         val before = rpc.sentRawTransactions.size
         repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW) {
             assertTrue("send ${it + 1}", send(FRESH + it, transaction(seed = 100 + it), attempt = 1) is OffgridMessage.Sent)
@@ -84,7 +99,7 @@ class ExitRelayStampTest {
         // The eleventh is told "too many", which takes the first of the shared answers.
         val over = send(FRESH + 50, transaction(seed = 150), attempt = 1)
         assertEquals(RelayError.TOO_MANY_REQUESTS, (over as OffgridMessage.Failed).error)
-        repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW - 1) {
+        repeat(ExitRelay.MAX_EXTRA_ANSWERS_PER_WINDOW - 1 - spent) {
             assertTrue("answer ${it + 2}", statusAsk(FRESH + 60 + it, attempt = 1) is OffgridMessage.Status)
         }
         assertNull(statusAsk(FRESH + 90, attempt = 1))
@@ -136,10 +151,11 @@ class ExitRelayStampTest {
     }
 
     @Test
-    fun `parts of a send nobody opened reach no node, get no answer and use up nothing`() = runTest {
-        repeat(20) { assertNull(partsOnly(STRANGERS + it, transaction(seed = it), attempt = 1)) }
+    fun `parts of a send nobody opened reach no node, and three a window hear they were not sent`() = runTest {
+        repeat(20) { assertPartsNotTaken(STRANGERS + it, transaction(seed = it), attempt = 1) }
         // Alice's own send of the window is still hers, though parts under her id came first.
-        assertNull(partsOnly(alice, rawTx, attempt = 1))
+        assertPartsNotTaken(alice, rawTx, attempt = 1)
+        assertEquals(ExitRelay.MAX_TEXT_ANSWERS_PER_WINDOW, toldNotSent)
 
         assertTrue(rpc.sentRawTransactions.isEmpty())
         assertTrue(send(alice, rawTx, attempt = 2) is OffgridMessage.Sent)
@@ -171,7 +187,7 @@ class ExitRelayStampTest {
         // More radios than the exit keeps records for.
         repeat(2 * ExitRelay.MAX_TRACKED_SENDERS) {
             assertNull(relay.answer(STRANGERS + it, OffgridCodec.encode(OffgridMessage.StatusAsk(1))))
-            assertNull(partsOnly(STRANGERS + it, transaction(seed = it), attempt = 1))
+            assertPartsNotTaken(STRANGERS + it, transaction(seed = it), attempt = 1)
         }
 
         // Her record is still there: a fresh one would give her three more.
@@ -183,7 +199,7 @@ class ExitRelayStampTest {
         val bob = 0xB0BL
         assertNull(hear(alice, stamped(alice, openingOf(rawTx, attempt = 1))))
 
-        assertNull(partsOnly(bob, rawTx, attempt = 1))
+        assertPartsNotTaken(bob, rawTx, attempt = 1)
 
         assertTrue(rpc.sentRawTransactions.isEmpty())
         assertTrue(partsOnly(alice, rawTx, attempt = 1) is OffgridMessage.Sent)
@@ -196,6 +212,7 @@ class ExitRelayStampTest {
         assertNull(hear(alice, OffgridCodec.encode(parts.first())))
 
         assertNull(hear(alice, stamped(alice, openingOf(rawTx, attempt = 1))))
+        // The opening made room, so these are held; the exit waits for the one it dropped.
         for (part in parts.drop(1)) assertNull(hear(alice, OffgridCodec.encode(part)))
 
         assertTrue("the first part was dropped, so the send never became whole", rpc.sentRawTransactions.isEmpty())
@@ -207,10 +224,10 @@ class ExitRelayStampTest {
     private suspend fun assertIgnored(openings: List<ByteArray>, tx: ByteArray = rawTx, sender: Long = alice) {
         for (opening in openings) {
             assertNull(relay.answer(sender, opening))
-            assertNull(partsOnly(sender, tx, attempt = 1))
+            assertPartsNotTaken(sender, tx, attempt = 1)
         }
         assertTrue(rpc.sentRawTransactions.isEmpty())
-        assertEveryCountIsWhole()
+        assertEveryCountIsWhole(spent = toldNotSent)
     }
 
     @Test
