@@ -16,6 +16,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.domain.offgrid.cleanRadioName
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -130,7 +131,7 @@ class MeshtasticRadioLink(
 
     override fun scan(): Flow<FoundRadio> = BleScanner.scan().map { radio ->
         found[radio.address] = radio
-        FoundRadio(name = radio.name, address = radio.address, rssi = radio.rssi)
+        FoundRadio(name = cleanRadioName(radio.name), address = radio.address, rssi = radio.rssi)
     }
 
     override suspend fun connect(radio: FoundRadio) = requests.run {
@@ -377,7 +378,7 @@ class MeshtasticRadioLink(
     )
 
     private fun nameOf(node: NodeInfo): String =
-        node.user?.long_name?.takeIf { it.isNotBlank() } ?: radioIdText(unsigned(node.num))
+        cleanRadioName(node.user?.long_name) ?: radioIdText(unsigned(node.num))
 
     private fun toSendResult(error: Throwable): SendResult.Failed = when (error) {
         is MeshtasticException.NotConnected -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)

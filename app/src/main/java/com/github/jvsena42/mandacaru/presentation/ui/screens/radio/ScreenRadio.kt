@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -407,6 +408,8 @@ private fun FoundRadioRow(radio: FoundRadio, onClick: () -> Unit) {
                 radio.name ?: stringResource(R.string.radio_unnamed),
                 color = TerminalColors.TextBright,
                 style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 radio.rssi?.let { stringResource(R.string.radio_found_signal, radio.address, it) } ?: radio.address,
@@ -576,7 +579,13 @@ private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onCl
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(node.name, color = TerminalColors.TextBright, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                node.name,
+                color = TerminalColors.TextBright,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             val heard = node.heardText(nowSeconds)
             Text(
                 listOfNotNull(radioIdText(node.id), heard).joinToString("  "),

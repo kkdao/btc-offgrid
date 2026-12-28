@@ -158,6 +158,21 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
     }
 }
 
+private val BIDI_CONTROLS = setOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029') +
+    ('\u202A'..'\u202E') + ('\u2066'..'\u2069')
+
+/**
+ * A name a radio gave for itself, safe to show on one line and to log: a control character or
+ * line break becomes a space, and the characters that turn the reading direction are left out.
+ * Null when nothing is left, so the caller shows the radio's id or address in its place.
+ */
+fun cleanRadioName(raw: String?): String? =
+    raw?.filterNot { it in BIDI_CONTROLS }
+        ?.map { if (it.isISOControl()) ' ' else it }
+        ?.joinToString("")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
 /**
  * [hasKey] is false until this radio has learned the other radio's public key. [lastHeard] is
  * when this radio last heard it, in seconds since 1970, by this radio's clock; null when unknown.

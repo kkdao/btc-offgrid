@@ -63,4 +63,15 @@ class RadioNodeTest {
     private companion object {
         const val NOW = 1_800_000_000L
     }
+
+    @Test
+    fun `a radio's own name loses what could draw a second line or turn the text around`() {
+        assertEquals("Exit !0000beef key known", cleanRadioName("Exit\n!0000beef\tkey known"))
+        assertEquals("abc", cleanRadioName("a\u202Eb\u2066c\u0000"))
+        assertEquals("Hilltop", cleanRadioName("  Hilltop \r\n"))
+        // Nothing left: the caller shows the id in its place.
+        assertNull(cleanRadioName("\n\u0007\u2028"))
+        assertNull(cleanRadioName("   "))
+        assertNull(cleanRadioName(null))
+    }
 }
