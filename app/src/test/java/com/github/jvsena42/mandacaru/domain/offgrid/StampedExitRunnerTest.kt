@@ -270,6 +270,25 @@ class StampedExitRunnerTest {
         assertEquals("two text answers and the fifth stamped ask's", 3, dropped)
     }
 
+    @Test
+    fun `answers to parts nobody opened wait in the texts' one place, and stamped asks keep all four`() = runTest {
+        backgroundScope.launch { newExit().run() }
+        runCurrent()
+        exitRadio.onSend = { _, _ -> awaitCancellation() }
+        val stamper = Stamper(BITS, { WALL_MS }, EmptyCoroutineContext)
+        val last = OffgridCodec.encode(TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, 1).last())
+
+        repeat(ExitRelay.MAX_TEXT_ANSWERS_PER_WINDOW) { exitRadio.receive(STRANGERS + it, last) }
+        runCurrent()
+        assertEquals("one waits, the others were dropped", 1, exitRadio.answered.size)
+        repeat(ExitRunner.MAX_ANSWERS_IN_FLIGHT) {
+            exitRadio.receive(FRESH + it, OffgridCodec.encode(stamper.stamp(EXIT, FRESH + it, OffgridMessage.StatusAsk(1))))
+        }
+        runCurrent()
+
+        assertEquals("every stamped ask got a place", 1 + ExitRunner.MAX_ANSWERS_IN_FLIGHT, exitRadio.answered.size)
+    }
+
     private companion object {
         const val STRANGERS = 0x1000L
         const val FRESH = 0x2000L

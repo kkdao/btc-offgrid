@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.Semaphore
  * transaction. Answers that only cost airtime ("too many requests", repeats) get at most
  * [MAX_ANSWERS_IN_FLIGHT] places, so strangers cannot queue up work; the first answer to a
  * transaction handed to the node always goes out. On an exit that asks for stamps, an answer
- * to a text was paid for by no stamp, so those wait in [MAX_TEXT_ANSWERS_IN_FLIGHT] place of
+ * to a text or to parts nobody opened was paid for by no stamp, so those wait in [MAX_TEXT_ANSWERS_IN_FLIGHT] place of
  * their own and leave the others to stamped asks. A radio the relay keeps places for has
  * [MAX_PAYER_ANSWERS_IN_FLIGHT] more to itself, so answers waiting on others don't cost it its own.
  */
@@ -64,7 +64,11 @@ class ExitRunner(
             if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
             // A first answer is never dropped: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
-            val places = listOfNotNull(payerAnswers.takeIf { relay.isPayer(message.from) }, extraAnswers)
+            val places = when {
+                answer.isUnpaid -> listOf(textAnswers)
+                relay.isPayer(message.from) -> listOf(payerAnswers, extraAnswers)
+                else -> listOf(extraAnswers)
+            }
             val place = if (answer.isFirst) null else places.firstOrNull { it.tryAcquire() }
             if (!answer.isFirst && place == null) {
                 log.add("Exit: too many answers waiting, this one was dropped")

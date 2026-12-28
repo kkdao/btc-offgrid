@@ -190,6 +190,8 @@ class ExitRelay(
         val isFirst: Boolean,
         val extra: ByteArray? = null,
         val record: Record? = null,
+        /** No stamp paid for it, so it waits where the answers to texts do. */
+        val isUnpaid: Boolean = false,
     )
 
     /**
@@ -276,7 +278,7 @@ class ExitRelay(
         if (joined != TxReassembler.Outcome.Dropped(TxReassembler.DropReason.NOT_OPENED)) return null
         if (part.index != part.count - 1 || !withinExtraAnswers(sender, isText = true)) return null
         val answer = OffgridMessage.Failed(part.sessionId, RelayError.NOT_A_TRANSACTION, NOT_OPENED, part.attempt)
-        return Answer(OffgridCodec.encode(answer), false)
+        return Answer(OffgridCodec.encode(answer), false, isUnpaid = true)
     }
 
     /**
