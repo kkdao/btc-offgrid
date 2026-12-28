@@ -106,6 +106,43 @@ sealed interface OffgridMessage {
         }
     }
 
+    /**
+     * Sender to exit, before the first part of a press: "[count] parts of this transaction
+     * follow, meant for [network]". It travels inside a [Stamped], and an exit that asks for
+     * stamps joins only the parts of a press opened this way. Builds before this one drop the
+     * type unread and take the parts as they always did.
+     */
+    class Open(
+        override val sessionId: Int,
+        val count: Int,
+        override val attempt: Int,
+        val network: Int,
+    ) : OffgridMessage
+
+    /**
+     * The work done for one ask, see [Stamps]: [time] is the sender's clock when it was made,
+     * in seconds since 1970, and [nonce] the number that makes its hash start with zero bits.
+     */
+    class Stamp(val time: Long, val nonce: Int) {
+        companion object {
+            /** The time travels in four bytes. */
+            const val MAX_TIME = 0xFFFFFFFFL
+        }
+    }
+
+    /**
+     * An ask with the [stamp] its sender made for it: an [Open], [Ask], [StatusAsk] or
+     * [ConfirmAsk], and nothing else. Builds before this one drop it unread.
+     */
+    class Stamped(val ask: OffgridMessage, val stamp: Stamp) : OffgridMessage {
+        init {
+            require(ask is Open || ask is Ask || ask is StatusAsk || ask is ConfirmAsk) { "Only an ask carries a stamp" }
+        }
+
+        override val sessionId: Int get() = ask.sessionId
+        override val attempt: Int get() = ask.attempt
+    }
+
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
     class Sent(override val sessionId: Int, val txid: ByteArray, override val attempt: Int = 0) : OffgridMessage
 

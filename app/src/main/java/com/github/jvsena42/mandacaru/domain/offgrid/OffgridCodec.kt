@@ -20,6 +20,11 @@ import java.nio.ByteBuffer
  *   this one drop the type unread.
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
+ * - Open: the part count and the network code. It exists only stamped.
+ *
+ * A stamped ask is an open, ask, status ask or confirm ask with format version 3 in its first
+ * byte and eight more bytes at its end: the sender's clock in seconds since 1970 (four bytes)
+ * and the stamp's number (four bytes). See [Stamps]. A build that reads version 2 only drops it.
  *
  * Everything received over the radio is untrusted: [decode] returns null for anything that
  * is not exactly one well formed message, and never throws.
@@ -41,6 +46,17 @@ object OffgridCodec {
 
     /** 2 since the attempt and network were added: a build that reads version 1 drops these. */
     private const val VERSION = 2
+
+    /** The same messages with a stamp at the end: a build that reads version 2 only drops these. */
+    private const val STAMPED_VERSION = 3
+
+    /** The clock and the number of a stamp. */
+    const val STAMP_BYTES = 8
+    private const val TYPE_OPEN = 10
+    private const val OPEN_BYTES = 9
+    private const val OPEN_COUNT_OFFSET = 7
+    private const val OPEN_NETWORK_OFFSET = 8
+    private const val UNSIGNED_INT_MASK = 0xFFFFFFFFL
     private const val TYPE_TX_PART = 1
     private const val TYPE_RESULT = 2
     private const val TYPE_ASK = 3
@@ -78,6 +94,9 @@ object OffgridCodec {
     private const val SHORT_MASK = 0xFFFF
     private const val STATUS_SENT = 0
 
+    /** The asks a stamp can be on. */
+    private val STAMPED_TYPES = setOf(TYPE_OPEN, TYPE_ASK, TYPE_STATUS_ASK, TYPE_CONFIRM_ASK)
+
     fun encode(message: OffgridMessage): ByteArray = when (message) {
         is OffgridMessage.TxPart -> encodeTxPart(message)
         is OffgridMessage.Sent -> encodeSent(message)
@@ -97,6 +116,45 @@ object OffgridCodec {
             header(TYPE_CONFIRM_ASK, 0, message.attempt, CONFIRM_ASK_BYTES).put(message.network.toByte()).put(message.txid).array()
         }
         is OffgridMessage.Confirmation -> encodeConfirmation(message)
+        is OffgridMessage.Open -> throw IllegalArgumentException("An opening is only sent stamped")
+        is OffgridMessage.Stamped ->
+            stampedBody(message.ask, message.stamp.time) + ByteBuffer.allocate(Int.SIZE_BYTES).putInt(message.stamp.nonce).array()
+    }
+
+    /**
+     * A stamped [ask] up to and with its [time]: the bytes its stamp is worked out over. The
+     * stamp's number follows them on the air.
+     */
+    fun stampedBody(ask: OffgridMessage, time: Long): ByteArray {
+        require(time in 0..OffgridMessage.Stamp.MAX_TIME) { "Invalid time" }
+        val plain = when (ask) {
+            is OffgridMessage.Open -> encodeOpen(ask)
+            is OffgridMessage.Ask, is OffgridMessage.StatusAsk, is OffgridMessage.ConfirmAsk -> encode(ask)
+            else -> throw IllegalArgumentException("Only an ask carries a stamp")
+        }
+        plain[0] = ((STAMPED_VERSION shl VERSION_SHIFT) or (plain[0].toInt() and TYPE_MASK)).toByte()
+        return plain + ByteBuffer.allocate(Int.SIZE_BYTES).putInt(time.toInt()).array()
+    }
+
+    private fun encodeOpen(open: OffgridMessage.Open): ByteArray {
+        require(open.count in 1..MAX_PARTS) { "Invalid part count" }
+        require(open.network in 0..BYTE_MASK) { "Invalid network" }
+        return header(TYPE_OPEN, open.sessionId, open.attempt, OPEN_BYTES).put(open.count.toByte()).put(open.network.toByte()).array()
+    }
+
+    private fun decodeOpen(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.Open? {
+        if (bytes.size != OPEN_BYTES) return null
+        val count = bytes[OPEN_COUNT_OFFSET].toInt() and BYTE_MASK
+        if (count !in 1..MAX_PARTS) return null
+        return OffgridMessage.Open(sessionId, count, attempt, bytes[OPEN_NETWORK_OFFSET].toInt() and BYTE_MASK)
+    }
+
+    /** The ask in [bytes] and its stamp. Whether the stamp counts is for [StampGate] to say. */
+    private fun decodeStamped(type: Int, bytes: ByteArray): OffgridMessage.Stamped? {
+        if (type !in STAMPED_TYPES || bytes.size < HEADER_BYTES + STAMP_BYTES) return null
+        val ask = decodePlain(type, bytes.copyOf(bytes.size - STAMP_BYTES)) ?: return null
+        val stamp = ByteBuffer.wrap(bytes, bytes.size - STAMP_BYTES, STAMP_BYTES)
+        return OffgridMessage.Stamped(ask, OffgridMessage.Stamp(stamp.int.toLong() and UNSIGNED_INT_MASK, stamp.int))
     }
 
     private fun encodeConfirmation(message: OffgridMessage.Confirmation): ByteArray {
@@ -134,10 +192,20 @@ object OffgridCodec {
     fun decode(bytes: ByteArray): OffgridMessage? {
         if (bytes.size !in HEADER_BYTES..MAX_MESSAGE_BYTES) return null
         val head = bytes[0].toInt() and BYTE_MASK
-        if (head ushr VERSION_SHIFT != VERSION) return null
+        val type = head and TYPE_MASK
+        return when (head ushr VERSION_SHIFT) {
+            // An opening without a stamp says nothing: it is read only inside one.
+            VERSION -> if (type == TYPE_OPEN) null else decodePlain(type, bytes)
+            STAMPED_VERSION -> decodeStamped(type, bytes)
+            else -> null
+        }
+    }
+
+    /** The message of [type] in [bytes], whatever version their first byte names. */
+    private fun decodePlain(type: Int, bytes: ByteArray): OffgridMessage? {
         val sessionId = ByteBuffer.wrap(bytes, SESSION_ID_OFFSET, Int.SIZE_BYTES).int
         val attempt = ByteBuffer.wrap(bytes, ATTEMPT_OFFSET, Short.SIZE_BYTES).short.toInt() and SHORT_MASK
-        return when (head and TYPE_MASK) {
+        return when (type) {
             TYPE_TX_PART -> decodeTxPart(sessionId, attempt, bytes)
             TYPE_RESULT -> decodeResult(sessionId, attempt, bytes)
             TYPE_ASK -> if (bytes.size == ASK_BYTES) {
@@ -155,6 +223,7 @@ object OffgridCodec {
             TYPE_CONFIRM_ASK -> decodeConfirmAsk(sessionId, attempt, bytes)
             TYPE_CONFIRMATION -> decodeConfirmation(sessionId, attempt, bytes)
             TYPE_CHECKED -> decodeChecked(sessionId, attempt, bytes)
+            TYPE_OPEN -> decodeOpen(sessionId, attempt, bytes)
             else -> null
         }
     }
