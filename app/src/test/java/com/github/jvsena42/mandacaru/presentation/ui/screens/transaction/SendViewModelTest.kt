@@ -104,7 +104,7 @@ class SendViewModelTest {
         advanceTimeBy(600_000)
         runCurrent()
         assertFalse(vm.uiState.value.isAskingExit)
-        assertTrue(vm.uiState.value.exitAskText, vm.uiState.value.exitAskText.startsWith("No answer from the exit"))
+        assertTrue(vm.uiState.value.exitAskText, vm.uiState.value.exitAskText.startsWith("No answer from this radio"))
         // Another exit picked: what the last one said no longer shows as this one's.
         settings.setExitId(EXIT_ID + 1)
         runCurrent()

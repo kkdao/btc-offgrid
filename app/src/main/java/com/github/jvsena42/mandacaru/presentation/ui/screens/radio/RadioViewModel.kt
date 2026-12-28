@@ -198,6 +198,8 @@ class RadioViewModel(
             }
             settings.setExitId(radioId)
             log.add("Sender: exit set to ${node?.name.orEmpty()}")
+            // Asked at once: the user reads what this radio answers before signing anything.
+            checker.check()
         }
     }
 
@@ -375,25 +377,29 @@ class RadioViewModel(
 /** What a check of [exitId] found, said for the user. */
 data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
 
+/** Added where the advice is something to do on the exit phone: a stranger's exit is not the user's to fix. */
+private const val NOT_YOURS = "If this is someone else's exit, pick another."
+
 /** The words for what [exitId] answered when asked which network its node runs. */
 internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
     fun name(n: OffgridNetwork) = if (n == OffgridNetwork.BITCOIN) "bitcoin (mainnet)" else n.name.lowercase()
     val (text, isProblem) = when (status) {
         is OffgridSender.ExitStatus.Answered -> when {
-            !status.hasNode -> "The exit answered, but no node runs on it now. On the exit phone, open the Node tab." to true
-            status.network == null -> "The exit answered with a network this app doesn't know. Put the same app version on both phones." to true
+            !status.hasNode -> "The exit answered, but no node runs on it now. On the exit phone, open the Node tab. $NOT_YOURS" to true
+            status.network == null ->
+                "The exit answered with a network this app doesn't know. Put the same app version on both phones. $NOT_YOURS" to true
             mine == null -> "The exit's node runs on ${name(status.network)}." to false
             status.network != mine ->
                 "The exit's node runs on ${name(status.network)}, and this phone is set to ${name(mine)}. " +
-                    "It will refuse your sends until both phones use the same network." to true
+                    "It will refuse your sends until both phones use the same network. $NOT_YOURS" to true
             else -> {
                 val rates = status.feeRates?.let { "It sent fee rates." } ?: "This exit sent no fee rates."
                 "The exit says its node runs on ${name(status.network)}, like this phone. $rates" to false
             }
         }
         OffgridSender.ExitStatus.NoAnswer ->
-            "No answer from the exit. On the exit phone, open the app and turn on This phone is an exit. " +
-                "Both phones need the same app version." to true
+            "No answer from this radio. It may be busy, out of reach, or not an exit. Check again in a minute, " +
+                "or pick another. On your own exit phone, open the app and turn on This phone is an exit." to true
         is OffgridSender.ExitStatus.NotDelivered -> when (status.failure.reason) {
             SendFailureReason.NOT_CONNECTED -> "This phone's radio is not connected." to true
             SendFailureReason.KEY_UNKNOWN ->

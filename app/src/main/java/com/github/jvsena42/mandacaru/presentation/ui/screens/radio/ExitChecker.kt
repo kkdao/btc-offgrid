@@ -7,10 +7,16 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Asks the picked exit which network its node runs, and for its fee rates. One per app, so
@@ -23,7 +29,11 @@ class ExitChecker(
     private val log: RadioLog,
     private val exitRates: ExitFeeRates? = null,
 ) {
-    private val busy = Mutex()
+    /** The ask that runs now and the exit it asks. */
+    private class Running(val exit: Long, val job: Job)
+
+    private val gate = Mutex()
+    private var running: Running? = null
 
     private val _isChecking = MutableStateFlow(false)
     val isChecking: StateFlow<Boolean> = _isChecking.asStateFlow()
@@ -33,10 +43,26 @@ class ExitChecker(
     /** The last check, for the exit it names. */
     val last: StateFlow<ExitCheck?> = _last.asStateFlow()
 
-    /** Asks the picked exit; does nothing with no exit picked or while an ask runs. */
+    /**
+     * Asks the picked exit and returns when the ask has ended. Does nothing with no exit picked,
+     * or while an ask to that same exit runs. An ask still running for another exit, one picked
+     * before, is stopped first and has ended before the new one starts: the user tries exits one
+     * after another, and each pick gets its own answer.
+     */
     suspend fun check() {
         val exit = settings.exitId.value ?: return
-        if (!busy.tryLock()) return
+        coroutineScope {
+            val mine = gate.withLock {
+                val old = running?.takeIf { it.job.isActive }
+                if (old?.exit == exit) return@withLock null
+                old?.job?.cancelAndJoin()
+                launch(start = CoroutineStart.LAZY) { ask(exit) }.also { running = Running(exit, it) }
+            }
+            mine?.start()
+        }
+    }
+
+    private suspend fun ask(exit: Long) {
         try {
             _isChecking.value = true
             _last.value = null
@@ -55,7 +81,6 @@ class ExitChecker(
             _last.value = check
         } finally {
             _isChecking.value = false
-            busy.unlock()
         }
     }
 }

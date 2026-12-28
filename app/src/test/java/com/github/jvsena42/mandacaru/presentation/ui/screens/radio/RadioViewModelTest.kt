@@ -17,6 +17,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CompletableDeferred
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -280,7 +281,84 @@ class RadioViewModelTest {
 
         assertEquals(EXIT, settings.exitId.value)
         assertEquals(EXIT, state.exitId)
-        assertTrue(state.logLines.single().endsWith("Sender: exit set to Exit radio"))
+        assertEquals(1, state.logLines.count { it.endsWith("Sender: exit set to Exit radio") })
+    }
+
+    @Test
+    fun `picking an exit asks it at once which network it runs`() {
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true))
+
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        // Not idle: that would run the wait for the answer out.
+        dispatcher.scheduler.runCurrent()
+
+        assertTrue(state.isCheckingExit)
+        val (to, bytes) = link.sent.single()
+        assertEquals(EXIT, to)
+        assertTrue(OffgridCodec.decode(bytes) is OffgridMessage.StatusAsk)
+        idle()
+        assertFalse(state.isCheckingExit)
+        assertTrue(state.exitCheckText, state.exitCheckText.startsWith("No answer from this radio"))
+        // What to do next is said for a radio that may be a stranger's, not only for an own exit.
+        assertTrue(state.exitCheckText, state.exitCheckText.contains("pick another"))
+    }
+
+    @Test
+    fun `a second pick stops the first check and gets its own answer`() {
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true), RadioNode(OTHER_EXIT, "Other exit", hasKey = true))
+
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        // The same exit tapped again while its check runs: nothing more is sent.
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf(EXIT), link.sent.map { it.first })
+
+        viewModel.onAction(RadioAction.OnPickExit(OTHER_EXIT))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf(EXIT, OTHER_EXIT), link.sent.map { it.first })
+        assertTrue(state.isCheckingExit)
+        val first = OffgridCodec.decode(link.sent.first().second) as OffgridMessage.StatusAsk
+        val second = OffgridCodec.decode(link.sent.last().second) as OffgridMessage.StatusAsk
+
+        // The first exit answers late, for the ask that was stopped: it is not taken for the new pick.
+        scope.launch { link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.SIGNET.code))) }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isCheckingExit)
+        assertEquals("", state.exitCheckText)
+
+        scope.launch { link.receive(OTHER_EXIT, OffgridCodec.encode(OffgridMessage.Status(second.attempt, OffgridNetwork.BITCOIN.code))) }
+        dispatcher.scheduler.runCurrent()
+        dispatcher.scheduler.advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS)
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(state.isCheckingExit)
+        assertEquals(OTHER_EXIT, state.exitId)
+        assertTrue(state.exitCheckText, state.exitCheckText.contains("runs on bitcoin (mainnet)"))
+    }
+
+    @Test
+    fun `a check that names something to do on the exit phone also says what to do with a stranger's exit`() {
+        val noNode = exitCheckOf(EXIT, OffgridSender.ExitStatus.Answered(null, hasNode = false, feeRates = null), OffgridNetwork.BITCOIN)
+        val unknown = exitCheckOf(EXIT, OffgridSender.ExitStatus.Answered(null, hasNode = true, feeRates = null), OffgridNetwork.BITCOIN)
+        val other = exitCheckOf(
+            EXIT,
+            OffgridSender.ExitStatus.Answered(OffgridNetwork.SIGNET, hasNode = true, feeRates = null),
+            OffgridNetwork.BITCOIN,
+        )
+        listOf(noNode, unknown, other).forEach {
+            assertTrue(it.text, it.isProblem)
+            assertTrue(it.text, it.text.endsWith("If this is someone else's exit, pick another."))
+        }
+        // No problem, nothing to do: the line is not added.
+        val fine = exitCheckOf(
+            EXIT,
+            OffgridSender.ExitStatus.Answered(OffgridNetwork.BITCOIN, hasNode = true, feeRates = null),
+            OffgridNetwork.BITCOIN,
+        )
+        assertFalse(fine.text, fine.text.contains("someone else"))
     }
 
     @Test
@@ -713,5 +791,6 @@ class RadioViewModelTest {
         const val CODE = 482_913
         const val RADIO = 0xA1B2C3D4L
         const val OTHER_RADIO = 0x0BADF00DL
+        const val OTHER_EXIT = 0x0000_00E2L
     }
 }
