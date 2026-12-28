@@ -203,6 +203,27 @@ def check_tab_asked():
     keep("new-tab-asked-closed")
 
 
+def check_radio_tab():
+    """With no radio connected the Radio tab says how the exit list works and offers no rename:
+    a name is only ever written to a connected radio, on a tap. The lists and the name buttons
+    themselves need a radio, so ScreenRadioTest draws them from a given state."""
+    tap("Radio", kind="TextView")
+    wait_for("radio", kind="TextView")
+    # The tab is longer than the screen: its words are read at each place on the way down.
+    width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
+    seen = set()
+    for _ in range(8):
+        seen.update(node[0].strip() for node in screen())
+        shell(f"input swipe {width // 2} {height * 2 // 3} {width // 2} {height // 3} 300")
+        time.sleep(1)
+    keep("new-radio-foot")
+    if "Radios this radio has heard. Pick the exit to send through." not in seen:
+        stop("the exit list's first line never showed on the Radio tab")
+    for words in ("name this radio as an exit", "take the exit name off", "rename the radio"):
+        if any(words in line for line in seen):
+            stop(f'"{words}" shows with no radio connected')
+
+
 def main():
     shell("svc wifi enable; svc data enable; settings put global airplane_mode_on 0")
     adb("uninstall", PACKAGE)
@@ -225,9 +246,10 @@ def main():
         time.sleep(3)
         keep("new-" + tab.lower())
     check_fee_hint()
+    check_radio_tab()
     check_tab_asked()
     check_no_crash()
-    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, the Radio tab opened when asked for")
+    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for")
 
 
 main()
