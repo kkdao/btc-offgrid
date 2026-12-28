@@ -111,6 +111,7 @@ class SendViewModel(
     @Volatile private var exitNow: Long? = null
     // The ask that owns the busy state; one left behind by an exit switch may still be ending.
     private var confirmToken: Any? = null
+    private var confirmJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -131,7 +132,7 @@ class SendViewModel(
                 // A radio picked for this phone, or none: a question that left through the radio
                 // before no longer holds the buttons, and a late answer to it is not shown.
                 checker.radioChanges.drop(1).collect {
-                    confirmToken = null
+                    letGoOfQuestion()
                     _uiState.update { it.copy(askingConfirmTxid = null) }
                 }
             }
@@ -144,7 +145,7 @@ class SendViewModel(
                 exitNow = exit
                 // An ask still waiting on the old exit no longer holds the buttons, so the new one
                 // can be asked at once; whatever the old one hears or does later is dropped.
-                confirmToken = null
+                letGoOfQuestion()
                 _uiState.update { it.copy(confirmTexts = emptyMap(), askingConfirmTxid = null) }
             }
         }
@@ -195,6 +196,11 @@ class SendViewModel(
         }
     }
 
+    private fun letGoOfQuestion() {
+        confirmToken = null
+        confirmJob?.cancel()
+    }
+
     private fun askConfirmed(txid: String) {
         val asker = confirmAsker ?: return
         val askedExit = exitNow ?: return
@@ -202,13 +208,20 @@ class SendViewModel(
         _uiState.update { it.copy(askingConfirmTxid = txid) }
         val token = Any()
         confirmToken = token
-        viewModelScope.launch {
+        // Read from the counts themselves: they move with the tap, the collectors above a moment later.
+        val radio = exitChecker?.radioChanges?.value
+        val key = exitChecker?.keyAccepts?.value?.get(askedExit)
+        val isWanted = {
+            confirmToken === token && exitChecker?.radioChanges?.value == radio &&
+                exitChecker?.keyAccepts?.value?.get(askedExit) == key
+        }
+        confirmJob = viewModelScope.launch {
             val text = try {
-                asker.ask(txid, askedExit)
+                asker.ask(txid, askedExit, isWanted)
             } finally {
                 if (confirmToken === token) _uiState.update { it.copy(askingConfirmTxid = null) }
             }
-            if (text != null && confirmToken === token) {
+            if (text != null && isWanted()) {
                 confirmToken = null
                 _uiState.update { it.copy(confirmTexts = it.confirmTexts + (txid to text)) }
             }

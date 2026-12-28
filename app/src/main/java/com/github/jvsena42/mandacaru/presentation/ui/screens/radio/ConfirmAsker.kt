@@ -19,14 +19,20 @@ class ConfirmAsker(
     private val settings: OffgridSettings,
     private val log: RadioLog,
 ) {
-    /** The line to show for [txidHex] from [exit], or null when the txid is unreadable. */
+    /**
+     * The line to show for [txidHex] from [exit], or null when the txid is unreadable or the
+     * question is no longer wanted. [isWanted] is asked right before the question is sent and
+     * again before its answer is logged: the radio, the exit or its key may have changed meanwhile.
+     */
     @OptIn(ExperimentalStdlibApi::class)
-    suspend fun ask(txidHex: String, exit: Long): String? {
+    suspend fun ask(txidHex: String, exit: Long, isWanted: () -> Boolean = { true }): String? {
         val txid = runCatching { txidHex.hexToByteArray() }.getOrNull()?.takeIf { it.size == TXID_BYTES } ?: return null
         // Asked for the wrong network, the exit's "doesn't know it" would say nothing true.
         val network = runSuspendCatching { settings.network() }.getOrNull() ?: return NETWORK_UNKNOWN
+        if (!isWanted()) return null
         // Bitcoin shows a txid in reverse byte order; the radio carries it as shown.
         val status = OffgridSender(link, network).askConfirmation(exit, txid)
+        if (!isWanted()) return null
         val text = confirmText(status)
         // The block beside a piece of the txid would name the transaction to whoever gets the log.
         val isInBlock = (status as? OffgridSender.ConfirmStatus.Answered)?.state == TxState.CONFIRMED

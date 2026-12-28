@@ -79,32 +79,38 @@ class ExitChecker(
     }
 
     /**
-     * The user accepted a new key for [exit], and it is saved. An ask to it that still runs is
-     * stopped and has ended first, and what it said before, its last check and its fee rates, is
-     * dropped: all of that was heard under the earlier key. None of this is stopped half way
-     * when the caller is. Nobody is asked here: the caller checks the exit again.
+     * The user accepted a new key for [exit], and it is saved. What the exit said before, its
+     * last check and its fee rates, was heard under the earlier key and is dropped at once, before
+     * any wait. An ask to it that still runs is then stopped, and what it put back until it ended
+     * is dropped too. None of this is stopped half way when the caller is. Nobody is asked here:
+     * the caller checks the exit again.
      */
     suspend fun keyAccepted(exit: Long) {
+        drop(exit)
+        _keyAccepts.update { it + (exit to (it[exit] ?: 0) + 1) }
         withContext(NonCancellable) {
             gate.withLock {
                 running?.takeIf { it.exit == exit }?.job?.cancelAndJoin()
-                // After the stopped ask has ended: it can no longer put back what is dropped here.
-                exitRates?.clear(exit)
-                if (_last.value?.exitId == exit) _last.value = null
+                drop(exit)
             }
-            _keyAccepts.update { it + (exit to (it[exit] ?: 0) + 1) }
         }
+    }
+
+    private fun drop(exit: Long) {
+        exitRates?.clear(exit)
+        _last.update { check -> check?.takeUnless { it.exitId == exit } }
     }
 
     /**
      * Another radio was picked for this phone, or none. An ask that still runs left through the
      * radio before and gets no answer through this one, so it is stopped and has ended when this
-     * returns: the exit can be checked again at once.
+     * returns: the exit can be checked again at once. The change itself counts at once, before
+     * that wait, so nothing else that was asked through the radio before is taken meanwhile.
      */
     suspend fun radioChanged() {
+        _radioChanges.update { it + 1 }
         withContext(NonCancellable) {
             gate.withLock { running?.job?.cancelAndJoin() }
-            _radioChanges.update { it + 1 }
         }
     }
 

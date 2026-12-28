@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -238,6 +239,177 @@ class SendViewModelTest {
         assertTrue(vm.uiState.value.confirmTexts.isEmpty())
         assertEquals(null, vm.uiState.value.askingConfirmTxid)
         radioScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
+    /** A send form with its own radio, exit checker and block question, for the timing tests below. */
+    private inner class AskSetup {
+        val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
+        val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())
+        val prefs = MapPreferences()
+        val settings = com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings(prefs, radioScope).apply { setExitId(EXIT_ID) }
+        val log = com.github.jvsena42.mandacaru.domain.offgrid.RadioLog()
+        val rates = com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker(link, settings, log, rates)
+        val asker = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker(link, settings, log)
+        val vm = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"),
+            readFromPeers = null, exitChecker = checker, confirmAsker = asker, exitId = settings.exitId,
+        )
+
+        /** Status asks wait here and can't be cut short, as a radio that is slow to let go. */
+        val held = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        fun holdStatusAsks() {
+            link.onSend = { _, bytes ->
+                val asked = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(bytes)
+                if (asked is com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.StatusAsk) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { held.await() }
+                }
+                com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+            }
+        }
+
+        fun questions() = link.sent.mapNotNull {
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(it.second)
+                as? com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk
+        }
+
+        suspend fun answer(ask: com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.ConfirmAsk) = link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Confirmation(
+                    ask.attempt, ask.txid, com.github.jvsena42.mandacaru.domain.offgrid.TxState.CONFIRMED, 12,
+                ),
+            ),
+        )
+
+        fun end() = radioScope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+    }
+
+    @Test
+    fun `a block answer that comes while a radio change still waits for the check is not shown`() = runTest(dispatcher) {
+        val s = AskSetup()
+        s.holdStatusAsks()
+        runCurrent()
+        s.radioScope.launch { s.checker.check() }
+        s.vm.onAction(SendAction.OnAskConfirmed("ab".repeat(32)))
+        runCurrent()
+        assertTrue(s.checker.isChecking.value)
+        val change = s.radioScope.launch { s.checker.radioChanged() }
+        runCurrent()
+        assertTrue("the change still waits for the check", change.isActive)
+
+        s.answer(s.questions().single())
+        runCurrent()
+
+        assertTrue(s.vm.uiState.value.confirmTexts.isEmpty())
+        assertEquals(null, s.vm.uiState.value.askingConfirmTxid)
+        s.held.complete(Unit)
+        runCurrent()
+        assertTrue(change.isCompleted)
+        assertTrue(s.vm.uiState.value.confirmTexts.isEmpty())
+        s.end()
+    }
+
+    @Test
+    fun `a block question not sent yet when the radio or the key changes is never sent or logged`() = runTest(dispatcher) {
+        val changes = listOf<suspend (AskSetup) -> Unit>({ it.checker.radioChanged() }, { it.checker.keyAccepted(EXIT_ID) })
+        for (change in changes) {
+            val s = AskSetup()
+            runCurrent()
+            val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
+            s.prefs.beforeRead = { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { reading.await() } }
+            s.vm.onAction(SendAction.OnAskConfirmed("ab".repeat(32)))
+            runCurrent()
+            assertEquals("ab".repeat(32), s.vm.uiState.value.askingConfirmTxid)
+            val linesBefore = s.log.lines.value.size
+
+            s.radioScope.launch { change(s) }
+            runCurrent()
+            assertEquals(null, s.vm.uiState.value.askingConfirmTxid)
+            reading.complete(Unit)
+            runCurrent()
+
+            assertTrue(s.link.sent.isEmpty())
+            assertEquals(linesBefore, s.log.lines.value.size)
+            s.end()
+        }
+    }
+
+    @Test
+    fun `a block question let go on a radio change stops, also while it is being sent`() = runTest(dispatcher) {
+        val s = AskSetup()
+        var hasStopped = false
+        s.link.onSend = { _, _ ->
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                hasStopped = true
+            }
+        }
+        runCurrent()
+        s.vm.onAction(SendAction.OnAskConfirmed("ab".repeat(32)))
+        runCurrent()
+        assertEquals(1, s.questions().size)
+        assertFalse(hasStopped)
+
+        s.radioScope.launch { s.checker.radioChanged() }
+        runCurrent()
+
+        assertTrue(hasStopped)
+        s.end()
+    }
+
+    @Test
+    fun `an ask no longer wanted is not sent, and one no longer wanted when answered is not logged`() = runTest(dispatcher) {
+        val s = AskSetup()
+        assertEquals(null, s.asker.ask("ab".repeat(32), EXIT_ID) { false })
+        assertTrue(s.link.sent.isEmpty())
+
+        var isWanted = true
+        val text = async { s.asker.ask("ab".repeat(32), EXIT_ID) { isWanted } }
+        runCurrent()
+        isWanted = false
+        s.answer(s.questions().single())
+        runCurrent()
+
+        assertTrue(text.isCompleted)
+        assertEquals(null, text.await())
+        assertTrue(s.log.lines.value.none { it.contains("asked the exit about") })
+        s.end()
+    }
+
+    @Test
+    fun `a new key drops the exit's rates and block answers at once, before the running check has ended`() = runTest(dispatcher) {
+        val s = AskSetup()
+        s.holdStatusAsks()
+        runCurrent()
+        s.vm.onAction(SendAction.OnAskConfirmed("ab".repeat(32)))
+        runCurrent()
+        s.answer(s.questions().single())
+        runCurrent()
+        assertEquals(1, s.vm.uiState.value.confirmTexts.size)
+        val said = com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.FeeRates(1, 0, 25, 9, 3, 1, 60)
+        s.rates.put(EXIT_ID, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN, said)
+        s.radioScope.launch { s.checker.check() }
+        runCurrent()
+        assertTrue(s.checker.isChecking.value)
+        assertNotNull(s.rates.last.value)
+
+        val accept = s.radioScope.launch { s.checker.keyAccepted(EXIT_ID) }
+        runCurrent()
+
+        assertTrue("the accept still waits for the check", accept.isActive)
+        assertNull(s.rates.last.value)
+        assertTrue(s.vm.uiState.value.confirmTexts.isEmpty())
+        // What the check that is ending still puts back goes as well.
+        s.rates.put(EXIT_ID, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN, said)
+        s.held.complete(Unit)
+        runCurrent()
+        assertTrue(accept.isCompleted)
+        assertNull(s.rates.last.value)
+        s.end()
     }
 
     @Test
