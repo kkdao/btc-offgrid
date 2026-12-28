@@ -246,8 +246,9 @@ def main():
         time.sleep(3)
         keep("new-" + tab.lower())
     check_fee_hint()
-    check_radio_tab()
+    # Before the Radio tab is scrolled: an opened tab is known by its title at the top.
     check_tab_asked()
+    check_radio_tab()
     check_no_crash()
     print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for")
 
