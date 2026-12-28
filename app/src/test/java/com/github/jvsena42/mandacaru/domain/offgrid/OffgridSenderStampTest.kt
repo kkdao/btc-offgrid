@@ -227,12 +227,12 @@ class OffgridSenderStampTest {
         status.cancel()
     }
 
-    @Test
-    fun `a radio connected between two tries of the opening opens the send itself`() = runTest {
+    /** The first try of the opening ends with [reason], and another radio is connected by then. */
+    private fun TestScope.assertOtherRadioOpens(reason: SendFailureReason) {
         link.onSend = { _, _ ->
             if (link.sent.size > 1) SendResult.Delivered else {
                 link.ownRadio.value = OwnRadio(OTHER, "Other radio", "JP")
-                SendResult.Failed(SendFailureReason.NO_ACK)
+                SendResult.Failed(reason)
             }
         }
 
@@ -242,6 +242,30 @@ class OffgridSenderStampTest {
         assertStampCounts(sentMessages()[1], from = OTHER)
         assertEquals("then every part", 2 + parts.size, link.sent.size)
         report.cancel()
+    }
+
+    @Test
+    fun `a radio connected between two tries of the opening opens the send itself`() = runTest {
+        assertOtherRadioOpens(SendFailureReason.NO_ACK)
+    }
+
+    @Test
+    fun `a radio connected in place of one that went away opens the send itself`() = runTest {
+        assertOtherRadioOpens(SendFailureReason.NOT_CONNECTED)
+    }
+
+    @Test
+    fun `a radio that went away with no other connected ends the send at once`() = runTest {
+        for (left in listOf(null, link.ownRadio.value)) {
+            link.sent.clear()
+            link.ownRadio.value = OwnRadio(OWN, "Own radio", "JP")
+            link.onSend = { _, _ -> SendResult.Failed(SendFailureReason.NOT_CONNECTED).also { link.ownRadio.value = left } }
+
+            val report = startSend().await()
+
+            assertEquals(Report.PartNotDelivered(0, parts.size, SendResult.Failed(SendFailureReason.NOT_CONNECTED), mayHaveArrived = false), report)
+            assertEquals(1, link.sent.size)
+        }
     }
 
     @Test

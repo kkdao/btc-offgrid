@@ -408,7 +408,10 @@ class OffgridSender(
                 SendResult.Delivered -> if (own.from == link.ownRadio.value?.id) return null
                 is SendResult.Failed -> {
                     failure = result
-                    if (result.reason in NO_RETRY) return result
+                    // A radio that went away while another one is connected already: that one opens the send.
+                    val next = link.ownRadio.value?.id
+                    val hasOther = result.reason == SendFailureReason.NOT_CONNECTED && next != null && next != own.from
+                    if (result.reason in NO_RETRY && !hasOther) return result
                 }
             }
         }
