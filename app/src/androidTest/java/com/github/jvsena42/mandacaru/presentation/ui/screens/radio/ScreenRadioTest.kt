@@ -129,6 +129,25 @@ class ScreenRadioTest {
         composeRule.onNodeWithTag("radio_name_take_off").assertDoesNotExist()
     }
 
+    @Test
+    fun theSentNoticeBringsTheListOfSendsOnScreen_onAnExitOnly() {
+        var shown = 0
+        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
+        composeRule.setContent {
+            ScreenRadioContent(
+                uiState = connected("Meshtastic 3ae1", isExit = true).copy(nodes = heard),
+                onAction = {},
+                restartApplication = {},
+                isSentListAsked = shown == 0,
+                onSentListShown = { shown++ },
+            )
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { shown == 1 }
+        // Thirty radios heard push the list far below the first screenful: it is on screen all the same.
+        composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsDisplayed()
+    }
+
     private companion object {
         const val RADIO = 0xA1B2C3D4L
     }

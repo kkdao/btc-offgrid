@@ -46,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,8 @@ import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import org.koin.androidx.compose.koinViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -134,9 +138,17 @@ fun ScreenRadioContent(
     // first screenful: scrolled to once, when the phone is an exit and so has the list.
     val sentList = remember { BringIntoViewRequester() }
     val currentOnSentListShown by rememberUpdatedState(onSentListShown)
-    LaunchedEffect(isSentListAsked, uiState.isExit) {
-        if (!isSentListAsked || !uiState.isExit) return@LaunchedEffect
-        sentList.bringIntoView()
+    val isExit by rememberUpdatedState(uiState.isExit)
+    LaunchedEffect(isSentListAsked) {
+        if (!isSentListAsked) return@LaunchedEffect
+        // Whether the phone is an exit is read from storage a moment after the tab opens. A phone
+        // that is no exit by then has no list, and the ask is let go, not kept for later.
+        val hasList = withTimeoutOrNull(SENT_LIST_WAIT_MS) { snapshotFlow { isExit }.first { it } } != null
+        if (hasList) {
+            // The list is drawn in the frame after the one that learned the phone is an exit.
+            withFrameNanos { }
+            sentList.bringIntoView()
+        }
         currentOnSentListShown()
     }
     Box(
@@ -666,6 +678,9 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
 
 private const val MILLIS_PER_SECOND = 1_000L
 private const val MILLIS_PER_MINUTE = 60_000L
+
+/** How long the tab waits to learn that the phone is an exit before it lets a scroll ask go. */
+private const val SENT_LIST_WAIT_MS = 5_000L
 
 /** A line that names the group of radios under it in the exit picker. */
 @Composable
