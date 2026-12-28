@@ -220,7 +220,7 @@ class ExitRelay(
 
     /**
      * Which network the node on this phone runs, or that none runs: what a transaction sent
-     * now would meet. It hands nothing to the node, so it counts with the repeated answers.
+     * now would meet. It hands nothing to the node, so it is paid from [extraAnswersMs].
      */
     private fun statusAnswer(sender: Long, attempt: Int): Answer? {
         val nodeNetwork = runningNode()?.let { OffgridNetwork.fromName(it.network) }
@@ -292,9 +292,10 @@ class ExitRelay(
     /**
      * An answer lost on the way back is asked for, or an already sent transaction arrives
      * again: the kept answer is repeated and nothing is broadcast twice. Beside a "sent" the
-     * server test's note goes again, since the first one may have been lost with it. The note costs one more shared answer, and is left out
-     * when none is left. "Sent" and "could not tell" and the note are paid from
-     * [nodeRepeatsMs], every other answer from [extraAnswersMs].
+     * server test's note goes again, since the first one may have been lost with it. "Sent",
+     * "could not tell" and the note, which costs one more, are paid from [nodeRepeatsMs], and
+     * the note is left out when none is left there. A repeated refusal is paid from
+     * [extraAnswersMs].
      */
     private fun repeated(kept: Kept, attempt: Int): Answer? {
         val answer = kept.answer
@@ -522,8 +523,10 @@ class ExitRelay(
         const val MAX_REPEATED_ANSWERS_PER_WINDOW = 3
 
         /**
-         * Every answer that hands nothing to the node, for all senders together, per window:
-         * status, fee rates, block answers, text hints, "too many requests" and a refusal repeated.
+         * For all senders together, per window: status, fee rates, block answers, text hints,
+         * "too many requests" and a refusal repeated. With [MAX_NODE_REPEATS_PER_WINDOW] beside
+         * it, the exit sends at most sixteen answers a window beyond the first answer to each
+         * send and the note beside it, which have a count of their own.
          */
         const val MAX_EXTRA_ANSWERS_PER_WINDOW = 10
 

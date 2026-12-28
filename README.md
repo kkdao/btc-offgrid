@@ -90,7 +90,8 @@ broadcasts the transaction and answers with its id. That phone is the
    right before you go offline.
 4. **Pick a role.** On the phone with internet, turn on **This phone is an
    exit** and tap **let it run at night**. To let any sender in reach find
-   it, tap **name this radio as an exit**. The radio restarts once.
+   it, tap **name this radio as an exit**, then **rename the radio**. The
+   radio restarts once.
 5. **Pick the exit.** On the sender's Radio tab, choose it under **exit to
    send to**. Radios named as exits come first. Wait until both phones show
    **key known**, then tap **check this exit** and read what it answers.
