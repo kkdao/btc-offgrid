@@ -249,6 +249,33 @@ class ExitRelayPayerTest {
     }
 
     @Test
+    fun `with every unfinished send one of a radio that paid, only another such radio pushes one out`() = runTest {
+        val relay = newRelay()
+        val paid = List(TxReassembler.MAX_SESSIONS / TxReassembler.MAX_PER_SENDER + 1) { FRESH + it }
+        paid.forEachIndexed { i, radio ->
+            relay.send(radio, transaction(seed = 40 + i))
+            assertTrue(relay.isPayer(radio))
+            nextWindow()
+        }
+        val sends = paid.dropLast(1).flatMapIndexed { i, radio -> List(2) { radio to transaction(seed = 80 + 2 * i + it) } }
+        sends.forEach { (radio, tx) -> relay.open(radio, tx, attempt = 1) }
+
+        relay.open(STRANGERS, transaction(seed = 100), attempt = 1)
+
+        val (first, tx) = sends[0]
+        assertTrue("the oldest is still there", relay.parts(first, tx, attempt = 1) is OffgridMessage.Sent)
+        val refused = relay.parts(STRANGERS, transaction(seed = 100), attempt = 1)
+        assertEquals(ExitRelay.NOT_OPENED, (refused as OffgridMessage.Failed).detail)
+        // Full again, and then one more of a radio that paid: the oldest makes room for it.
+        relay.open(first, transaction(seed = 101), attempt = 2)
+        relay.open(paid.last(), transaction(seed = 102), attempt = 1)
+        nextWindow()
+        assertTrue(relay.parts(paid.last(), transaction(seed = 102), attempt = 1) is OffgridMessage.Sent)
+        val gone = relay.parts(first, sends[1].second, attempt = 1)
+        assertEquals(ExitRelay.NOT_OPENED, (gone as OffgridMessage.Failed).detail)
+    }
+
+    @Test
     fun `slow server tests of a flood leave one whole test for a radio that paid`() = runTest {
         val relay = newRelay()
         relay.send(alice, transaction(seed = 1))

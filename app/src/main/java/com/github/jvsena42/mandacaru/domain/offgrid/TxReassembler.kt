@@ -54,12 +54,13 @@ class TxReassembler(
 
     /**
      * Makes room for the parts of the press [opening] names, with its part count and network.
-     * A press that already has room keeps what it holds.
+     * A press that already has room keeps what it holds. When all room is held by kept senders,
+     * one that is not kept gets none.
      */
     fun open(sender: Long, opening: OffgridMessage.Open) {
         if (opening.count !in 1..OffgridCodec.MAX_PARTS) return
         dropExpired()
-        sessionFor(Key(sender, opening.sessionId, opening.attempt), opening.count, opening.network)
+        makeSession(Key(sender, opening.sessionId, opening.attempt), opening.count, opening.network)
     }
 
     /**
@@ -70,8 +71,8 @@ class TxReassembler(
         if (!isWellFormed(part)) return Outcome.Dropped(DropReason.BAD_PART)
         dropExpired()
         val key = Key(sender, part.sessionId, part.attempt)
-        if (onlyOpened && key !in sessions) return Outcome.Dropped(DropReason.NOT_OPENED)
-        val session = sessionFor(key, part.count, part.network)
+        val session = (if (onlyOpened) sessions[key] else makeSession(key, part.count, part.network))
+            ?: return Outcome.Dropped(DropReason.NOT_OPENED)
         val reason = store(session, part)
         if (reason != null) {
             sessions.remove(key)
@@ -100,13 +101,18 @@ class TxReassembler(
         sessions.values.removeAll { now - it.startedMs >= TIMEOUT_MS }
     }
 
-    /** The session of this press; a new one first makes room by dropping the oldest, one of a kept sender last. */
-    private fun sessionFor(key: Key, count: Int, network: Int): Session {
+    /**
+     * The session of this press. A new one first makes room by dropping the oldest of a sender
+     * that is not kept. With none of those left, a kept sender's drops the oldest of all, and
+     * any other gets null.
+     */
+    private fun makeSession(key: Key, count: Int, network: Int): Session? {
         sessions[key]?.let { return it }
         val ofSender = sessions.keys.filter { it.sender == key.sender }
         if (ofSender.size >= MAX_PER_SENDER) sessions.remove(ofSender.first())
         if (sessions.size >= MAX_SESSIONS) {
-            sessions.remove(sessions.keys.firstOrNull { !isKept(it.sender) } ?: sessions.keys.first())
+            val oldest = sessions.keys.firstOrNull { !isKept(it.sender) } ?: sessions.keys.first().takeIf { isKept(key.sender) }
+            sessions.remove(oldest ?: return null)
         }
         return Session(key.sessionId, key.attempt, count, network, nowMs()).also { sessions[key] = it }
     }
