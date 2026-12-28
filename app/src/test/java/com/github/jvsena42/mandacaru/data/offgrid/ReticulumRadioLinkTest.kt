@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -171,6 +172,52 @@ class ReticulumRadioLinkTest {
     }
 
     @Test
+    fun `a radio that does not take its settings again is connected to anew`() = runTest {
+        radios = listOf(FakeRNode(), FakeRNode())
+        val link = connected()
+        radios[0].answers = mapOf(DETECT to null)
+        radios[0].say(RESET, 0xF8.toByte())
+        advanceTimeBy(8_000)
+        assertEquals(RadioState.Connecting, link.state.value)
+        assertTrue(radios[0].isClosed)
+        advanceTimeBy(10_000)
+        assertEquals(RadioState.Connected, link.state.value)
+        assertTrue(radios[1].isOn)
+    }
+
+    @Test
+    fun `exits that could not be kept are said`() = runTest {
+        connected()
+        preferences.failAfterWrite = true
+        sender.events.onExit(EXIT.stored(), "aa", 15.0)
+        runCurrent()
+        assertTrue(log.lines.value.last().contains("could not keep the exits"))
+    }
+
+    @Test
+    fun `a new key is said`() = runTest {
+        connected()
+        assertEquals(1, log.lines.value.count { it.contains("must pick it again") })
+        connected()
+        assertEquals("only when it is made", 1, log.lines.value.count { it.contains("must pick it again") })
+    }
+
+    @Test
+    fun `an announce that could not go out is tried again soon`() = runTest {
+        isExit.value = true
+        library.found = byteArrayOf(1)
+        library.onAnnounce = { error("the radio is busy") }
+        connected()
+        advanceTimeBy(1_000)
+        assertEquals(1, exit.announces)
+        library.onAnnounce = {}
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds)
+        assertEquals(2, exit.announces)
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds * 5)
+        assertEquals(2, exit.announces)
+    }
+
+    @Test
     fun `packets go both ways between the radio and the library`() = runTest {
         connected()
         sender.transmit(byteArrayOf(1, 2, 3))
@@ -222,6 +269,21 @@ class ReticulumRadioLinkTest {
         assertEquals(0, exit.sent.size)
         assertEquals(SendResult.Delivered, link.answer(PHONE, byteArrayOf(2)))
         assertEquals(PHONE.stored(), exit.sent.single().first)
+        assertEquals("a phone that never confirms is not tried for long", ReticulumRadioLink.ANSWER_TIMEOUT_MS, library.timeoutMs)
+    }
+
+    @Test
+    fun `a role changed while the library starts leaves nothing running`() = runTest {
+        connected()
+        library.onMake = {
+            library.onMake = {}
+            isExit.value = false
+        }
+        isExit.value = true
+        runCurrent()
+        assertEquals(2, library.senders.size)
+        assertTrue("the exit that was not wanted any more", exit.isStopped)
+        assertFalse(sender.isStopped)
     }
 
     @Test
@@ -297,9 +359,12 @@ class ReticulumRadioLinkTest {
         val link = connected()
         advanceTimeBy(ReticulumRadioLink.ANNOUNCE_EVERY.inWholeMilliseconds * 3)
         assertEquals(0, exit.announces)
+        // The radio is on before the region is kept, and nothing goes out in between.
+        preferences.beforeWrite = { delay(1_000) }
         link.setRegion(link.ownRadio.value!!.id, "PH_915")
         runCurrent()
         assertEquals(1, exit.announces)
+        assertEquals("it went out", 1, radios[0].packets.size)
     }
 
     @Test

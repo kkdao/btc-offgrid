@@ -96,7 +96,8 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
     private suspend fun drop() {
         reading?.cancel()
         reading = null
-        peripheral.disconnect()
+        // Android can leave this unanswered, and nothing may wait on it for good.
+        withTimeoutOrNull(DISCONNECT_TIME) { peripheral.disconnect() }
     }
 
     companion object {
@@ -111,6 +112,7 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
 
         private const val TRIES = 3
         private val BETWEEN_TRIES = 1.seconds
+        private val DISCONNECT_TIME = 5.seconds
 
         /** The radio takes the code for 35 seconds. */
         private val PAIRING_TIME = 45.seconds

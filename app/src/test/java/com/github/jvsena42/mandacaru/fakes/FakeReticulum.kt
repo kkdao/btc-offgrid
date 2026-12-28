@@ -17,15 +17,23 @@ class FakeReticulum : ReticulumLibrary {
     var onSend: () -> ReticulumSend = { ReticulumSend.DELIVERED }
     var onCancel: () -> Unit = {}
 
+    var onAnnounce: () -> Unit = {}
+
+    /** Called while a node is being made. */
+    var onMake: () -> Unit = {}
+
+    /** The time the last send was given. */
+    var timeoutMs = 0L
+
     /** What an exit finds when it is asked for its proof of work, null while it searches. */
     var found: ByteArray? = null
 
     override fun newKey(): ByteArray = ByteArray(64) { (it + keysMade).toByte() }.also { keysMade++ }
 
-    override fun sender(key: ByteArray, events: ReticulumEvents, send: (ByteArray) -> Unit) = Sender(key, events, send).also { senders += it }
+    override fun sender(key: ByteArray, events: ReticulumEvents, send: (ByteArray) -> Unit) = Sender(key, events, send).also { senders += it; onMake() }
 
     override fun exit(key: ByteArray, stamp: ByteArray, events: ReticulumEvents, send: (ByteArray) -> Unit) =
-        Exit(key, stamp, events, send).also { exits += it }
+        Exit(key, stamp, events, send).also { exits += it; onMake() }
 
     abstract inner class Node(val key: ByteArray, val events: ReticulumEvents, val transmit: (ByteArray) -> Unit) : ReticulumNode {
         val received = mutableListOf<ByteArray>()
@@ -39,6 +47,7 @@ class FakeReticulum : ReticulumLibrary {
 
         override fun send(to: String, bytes: ByteArray, timeoutMs: Long): ReticulumSend {
             sent += to to bytes
+            this@FakeReticulum.timeoutMs = timeoutMs
             return onSend()
         }
 
@@ -67,6 +76,7 @@ class FakeReticulum : ReticulumLibrary {
 
         override fun announce() {
             announces++
+            onAnnounce()
             transmit(byteArrayOf(ANNOUNCE))
         }
     }

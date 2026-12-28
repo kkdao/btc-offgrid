@@ -228,15 +228,13 @@ class ReticulumRadioLink(
     /** A radio that restarted by itself has lost its settings and is set up again. */
     private suspend fun keepOn(rnode: RNode) =
         combine(up, rnode.isOn) { up, isOn -> up?.region != null && !isOn }.distinctUntilChanged().collectLatest { isOff ->
-            while (isOff) {
-                delay(SET_UP_AGAIN_AFTER)
-                settingUp.withLock {
-                    val region = up.value?.region
-                    if (region != null && !rnode.isOn.value) {
-                        val result = setUp(rnode, region)
-                        if (result is RNodeSetup.Failed) log.add("Radio: ${result.reason}")
-                    }
-                }
+            if (!isOff) return@collectLatest
+            delay(SET_UP_AGAIN_AFTER)
+            settingUp.withLock {
+                val region = up.value?.region
+                val result = if (region != null && !rnode.isOn.value) setUp(rnode, region) else null
+                // Ends this connection, and with it "connected" on the screen. The next one starts over.
+                if (result is RNodeSetup.Failed) throw IOException(result.reason)
             }
         }
 
@@ -251,9 +249,12 @@ class ReticulumRadioLink(
         }
     }
 
+    /** Whether the radio sends, with a region the user picked. */
+    private fun isRadioOn(): Boolean = up.value?.let { it.region != null && it.rnode.isOn.value } == true
+
     /** Called by the library, from its own thread. */
     private fun transmit(packet: ByteArray) {
-        if (up.value?.rnode?.isOn?.value != true) throw IOException("the radio is not on")
+        if (!isRadioOn()) throw IOException("the radio is not on")
         if (!outbox.trySend(packet).isSuccess) throw IOException("the radio is busy")
     }
 
@@ -286,13 +287,18 @@ class ReticulumRadioLink(
     private suspend fun runNode(isExit: Boolean) = coroutineScope {
         val heard = Channel<KnownExit>(INCOMING_BUFFER, BufferOverflow.DROP_OLDEST)
         val events = Events(isExit, heard)
-        val key = kept.key(library::newKey)
+        val key = kept.key {
+            log.add("Radio: making this phone's own Reticulum key. A phone that had picked this one as its exit must pick it again")
+            library.newKey()
+        }
         val stamp = if (isExit) kept.stamp() else ByteArray(0)
         var known = if (isExit) emptyList() else kept.exits()
-        val running = withContext(blocking) {
-            if (isExit) library.exit(key, stamp, events, ::transmit) else library.sender(key, events, ::transmit)
-        }
+        var made: ReticulumNode? = null
         try {
+            withContext(blocking) {
+                made = if (isExit) library.exit(key, stamp, events, ::transmit) else library.sender(key, events, ::transmit)
+            }
+            val running = checkNotNull(made)
             // One that does not read is not known to the library, which then says so when it is sent to.
             if (running is ReticulumSender) known.forEach { runCatching { running.remember(it) } }
             _nodes.value = known.mapNotNull { nodeOf(it, isExit) }
@@ -301,11 +307,14 @@ class ReticulumRadioLink(
             for (one in heard) {
                 known = withNewest(known, one)
                 _nodes.value = known.mapNotNull { nodeOf(it, isExit) }
-                if (!isExit) runSuspendCatching { kept.setExits(known) }
+                if (!isExit && runSuspendCatching { kept.setExits(known) }.isFailure) {
+                    log.add("Radio: this phone could not keep the exits it heard, so after a restart it must hear them again")
+                }
             }
         } finally {
             node.value = null
-            running.stop()
+            // Also one that was made while this was being ended.
+            made?.stop()
         }
     }
 
@@ -359,11 +368,11 @@ class ReticulumRadioLink(
             val isKept = runSuspendCatching { kept.setStamp(stamp) }.isSuccess
             log.add(if (isKept) "Exit: found the proof of work" else "Exit: found the proof of work, but could not keep it")
         }
-        up.flatMapLatest { it?.rnode?.isOn ?: flowOf(false) }.distinctUntilChanged().collectLatest { isOn ->
+        up.flatMapLatest { if (it?.region == null) flowOf(false) else it.rnode.isOn }.distinctUntilChanged().collectLatest { isOn ->
             while (isOn) {
                 val result = runSuspendCatching { withContext(blocking) { exit.announce() } }
                 log.add(if (result.isSuccess) "Exit: announced itself" else "Exit: could not announce itself, ${result.exceptionOrNull()?.message}")
-                delay(ANNOUNCE_EVERY)
+                delay(if (result.isSuccess) ANNOUNCE_EVERY else ANNOUNCE_AGAIN_AFTER)
             }
         }
     }
@@ -371,7 +380,7 @@ class ReticulumRadioLink(
     override suspend fun send(to: RadioId, bytes: ByteArray): SendResult = when (val running = node.value) {
         is ReticulumSender -> onRadio(to) {
             sending.withLock {
-                val sent = scope.async(blocking) { sendWith(running, to, bytes) }
+                val sent = scope.async(blocking) { sendWith(running, to, bytes, SEND_TIMEOUT_MS) }
                 try {
                     sent.await()
                 } finally {
@@ -390,7 +399,7 @@ class ReticulumRadioLink(
     }
 
     override suspend fun answer(to: RadioId, bytes: ByteArray): SendResult = when (val running = node.value) {
-        is ReticulumExit -> onRadio(to) { withContext(blocking) { sendWith(running, to, bytes) } }
+        is ReticulumExit -> onRadio(to) { withContext(blocking) { sendWith(running, to, bytes, ANSWER_TIMEOUT_MS) } }
         null -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         else -> SendResult.Failed(SendFailureReason.OTHER, "this phone is not an exit", mayHaveLeft = false)
     }
@@ -399,13 +408,13 @@ class ReticulumRadioLink(
     private suspend fun onRadio(to: RadioId, send: suspend () -> ReticulumSend): SendResult = when {
         // An exit picked while the other kind of radio was in use is not on this network.
         to.isMeshtastic -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
-        up.value?.rnode?.isOn?.value != true -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
+        !isRadioOn() -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         else -> resultOf(send())
     }
 
     /** Blocks until the send has ended. One that broke off half way may have left the phone. */
-    private fun sendWith(running: ReticulumNode, to: RadioId, bytes: ByteArray): ReticulumSend =
-        runCatching { running.send(to.stored(), bytes, SEND_TIMEOUT_MS) }.getOrDefault(ReticulumSend.NOT_CONFIRMED)
+    private fun sendWith(running: ReticulumNode, to: RadioId, bytes: ByteArray, timeoutMs: Long): ReticulumSend =
+        runCatching { running.send(to.stored(), bytes, timeoutMs) }.getOrDefault(ReticulumSend.NOT_CONFIRMED)
 
     companion object {
         private const val INCOMING_BUFFER = 64
@@ -420,6 +429,9 @@ class ReticulumRadioLink(
 
         /** Opening a link and the message itself, each with room to go out more than once. */
         private const val SEND_TIMEOUT_MS = 60_000L
+
+        /** Three tries: a phone that never confirms must not fill the air. One that missed its answer asks again. */
+        const val ANSWER_TIMEOUT_MS = 30_000L
         private val CANCEL_AGAIN_AFTER = 1.seconds
 
         /** Short, since nothing can end this wait early when the phone stops being an exit. */
@@ -428,6 +440,9 @@ class ReticulumRadioLink(
 
         /** An announce takes about two seconds in the air. */
         val ANNOUNCE_EVERY = 15.minutes
+
+        /** After one that could not go out at all. */
+        val ANNOUNCE_AGAIN_AFTER = 1.minutes
         private val RECONNECT_AFTER = 5.seconds
         private val SET_UP_AGAIN_AFTER = 2.seconds
         private val TURN_OFF_TIMEOUT = 2.seconds

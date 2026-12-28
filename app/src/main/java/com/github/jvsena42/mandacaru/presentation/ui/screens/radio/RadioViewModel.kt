@@ -305,7 +305,8 @@ class RadioViewModel(
                 .getOrDefault(RadioSettingResult.NOT_CONFIRMED)
             log.add("Radio: region $region for ${radioIdText(radioId)} ${resultText(result)}")
             // Shown only while the user stays with that radio, like a pairing result.
-            val text = regionMessage(result, radioId, region).takeIf { address == local.value.connectedAddress }.orEmpty()
+            val text = regionMessage(result, radioId, region, choice?.inUse ?: RadioKind.MESHTASTIC)
+                .takeIf { address == local.value.connectedAddress }.orEmpty()
             local.update { it.copy(isSettingRegion = false, regionMessage = text) }
         }
     }
@@ -533,7 +534,8 @@ class RadioViewModel(
         }
 
         /** What the screen says after a region was tried. */
-        fun regionMessage(result: RadioSettingResult, radioId: RadioId, region: String): String {
+        fun regionMessage(result: RadioSettingResult, radioId: RadioId, region: String, kind: RadioKind): String {
+            if (kind == RadioKind.RETICULUM) return reticulumRegionMessage(result, region)
             val radio = radioIdText(radioId)
             return when (result) {
                 RadioSettingResult.SENT ->
@@ -545,6 +547,15 @@ class RadioViewModel(
                 RadioSettingResult.NOT_CONFIRMED ->
                     "Radio $radio did not confirm region $region: it may use it, or still the earlier region."
             }
+        }
+
+        /** The app sets such a radio up itself, and sends nothing through one that did not take it. */
+        private fun reticulumRegionMessage(result: RadioSettingResult, region: String): String = when (result) {
+            RadioSettingResult.SENT -> "The radio is on, set for $region."
+            RadioSettingResult.NOT_SENT -> "Nothing changed: the radio is not connected now."
+            RadioSettingResult.NOT_CONFIRMED ->
+                "The radio is not set for $region, and this app sends nothing through it now. Pick a region again. " +
+                    "After a new connection the region line shows which one is used."
         }
 
         /**

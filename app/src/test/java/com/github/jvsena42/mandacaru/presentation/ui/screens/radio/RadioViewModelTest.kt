@@ -81,6 +81,13 @@ class RadioViewModelTest {
     private val state get() = viewModel.uiState.value
 
     @Test
+    fun `on Reticulum a region the radio did not take is said to send nothing`() {
+        fun said(result: RadioSettingResult) = RadioViewModel.regionMessage(result, RADIO, "JP", RadioKind.RETICULUM)
+        assertTrue(said(RadioSettingResult.NOT_CONFIRMED).contains("sends nothing through it"))
+        assertTrue(RadioSettingResult.entries.none { said(it).contains("restart") || said(it).contains("may use it") })
+    }
+
+    @Test
     fun `another kind of radio is only used after a restart, and one that can't be kept is said`() {
         var canKeep = true
         val choice = RadioChoice(read = { null }, write = { canKeep })

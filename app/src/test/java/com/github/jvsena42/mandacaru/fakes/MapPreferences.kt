@@ -20,7 +20,12 @@ class MapPreferences : PreferencesDataSource {
 
     /** A string write stores its value and then throws, as storage that reports an error too late. */
     var failAfterWrite = false
+
+    /** Runs before every string write, for a write that takes its time. */
+    var beforeWrite: suspend () -> Unit = {}
+
     override suspend fun setString(key: PreferenceKeys, value: String) {
+        beforeWrite()
         strings[key] = value
         check(!failAfterWrite) { "storage reported an error" }
     }
