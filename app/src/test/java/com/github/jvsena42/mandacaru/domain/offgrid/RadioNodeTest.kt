@@ -1,7 +1,9 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RadioNodeTest {
@@ -65,6 +67,20 @@ class RadioNodeTest {
     }
 
     @Test
+    fun `a name that ends in the tag says exit, and nothing else does`() {
+        fun named(name: String) = RadioNode(id = 1, name = name, hasKey = true).isNamedExit
+        assertTrue(named("Meshtastic fdd0 btc exit"))
+        assertTrue(named("Meshtastic fdd0 btc exit  "))
+        // The tag alone, with no name before it, is not a tagged name: the tag starts with a space.
+        assertFalse(named("btc exit"))
+        assertFalse(named("Meshtastic fdd0"))
+        assertFalse(named("Meshtastic fdd0 BTC EXIT"))
+        assertFalse(named("btc exit Meshtastic fdd0"))
+        assertFalse(named("Meshtastic fdd0 btc exits"))
+        assertFalse(named("!0000fdd0"))
+    }
+
+    @Test
     fun `a radio's own name loses what could draw a second line or turn the text around`() {
         assertEquals("Exit !0000beef key known", cleanRadioName("Exit\n!0000beef\tkey known"))
         assertEquals("abc", cleanRadioName("a\u202Eb\u2066c\u0000"))
@@ -73,5 +89,7 @@ class RadioNodeTest {
         assertNull(cleanRadioName("\n\u0007\u2028"))
         assertNull(cleanRadioName("   "))
         assertNull(cleanRadioName(null))
+        // A cleaned name can still end in the tag.
+        assertTrue(RadioNode(1, cleanRadioName("Hill\ntop btc exit")!!, true).isNamedExit)
     }
 }

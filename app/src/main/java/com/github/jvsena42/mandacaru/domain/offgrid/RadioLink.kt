@@ -158,6 +158,9 @@ data class RadioBattery(val percent: Int?, val volts: Float?) {
     }
 }
 
+/** What a radio's name ends in when its owner named it as an exit, for any sender to find. */
+const val EXIT_NAME_TAG = " btc exit"
+
 private val BIDI_CONTROLS = setOf('\u061C', '\u200E', '\u200F', '\u2028', '\u2029') +
     ('\u202A'..'\u202E') + ('\u2066'..'\u2069')
 
@@ -185,6 +188,12 @@ data class RadioNode(
     /** The public key as hex, "" while [hasKey] is false. */
     val key: String = "",
 ) {
+
+    /**
+     * Whether the radio's name says it is an exit. A name is whatever its owner typed, so this is
+     * the radio's claim and nothing more.
+     */
+    val isNamedExit: Boolean get() = name.trimEnd().endsWith(EXIT_NAME_TAG)
 
     /** When it was last heard, or null when unknown or too far ahead of [nowSeconds] to trust. */
     fun heardAt(nowSeconds: Long): Long? = lastHeard?.takeIf { nowSeconds - it >= -CLOCK_SLACK_SECONDS }

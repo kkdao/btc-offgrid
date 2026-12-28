@@ -523,7 +523,19 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
                 modifier = Modifier.testTag("radio_no_nodes"),
             )
         }
-        nodes.forEach { node ->
+        // A sender sees the radios named as exits first. An exit only sees whom its radio heard.
+        val (named, others) = if (uiState.isExit) emptyList<RadioNode>() to nodes else nodes.partition { it.isNamedExit }
+        if (!uiState.isExit && nodes.isNotEmpty()) {
+            PickerHeading(
+                text = stringResource(if (named.isEmpty()) R.string.radio_no_named_exits else R.string.radio_named_exits_title),
+                tag = "radio_named_exits",
+            )
+        }
+        if (named.isNotEmpty()) TerminalHint(stringResource(R.string.radio_named_exits_hint))
+        (named + others).forEachIndexed { index, node ->
+            if (named.isNotEmpty() && index == named.size) {
+                PickerHeading(text = stringResource(R.string.radio_other_radios_title), tag = "radio_other_radios")
+            }
             ExitRow(
                 node = node,
                 nowSeconds = nowSeconds,
@@ -567,6 +579,17 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
 private const val MILLIS_PER_SECOND = 1_000L
 private const val MILLIS_PER_MINUTE = 60_000L
 
+/** A line that names the group of radios under it in the exit picker. */
+@Composable
+private fun PickerHeading(text: String, tag: String) {
+    Text(
+        text,
+        color = TerminalColors.TextSoft,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.testTag(tag),
+    )
+}
+
 @Composable
 private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onClick: (() -> Unit)?) {
     PanelRow(onClick = onClick, tag = "radio_exit_item", isLit = isSelected) {
@@ -587,8 +610,10 @@ private fun ExitRow(node: RadioNode, nowSeconds: Long, isSelected: Boolean, onCl
                 overflow = TextOverflow.Ellipsis,
             )
             val heard = node.heardText(nowSeconds)
+            // What its name says, never what it is: any radio can take the name.
+            val claim = stringResource(R.string.radio_says_exit).takeIf { node.isNamedExit }
             Text(
-                listOfNotNull(radioIdText(node.id), heard).joinToString("  "),
+                listOfNotNull(radioIdText(node.id), heard, claim).joinToString("  "),
                 color = TerminalColors.TextDim,
                 style = MaterialTheme.typography.bodySmall,
             )
