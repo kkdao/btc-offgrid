@@ -89,7 +89,7 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
         SendFailureReason.KEY_CHANGED -> KEY_CHANGED_TEXT
         // Only about the last try of this part: an earlier try of it may have left.
         SendFailureReason.KEY_UNREADABLE ->
-            "This phone couldn't read the key it keeps for the exit radio, so the send stopped at part ${report.index + 1} of ${report.count}."
+            "This phone couldn't read the key it keeps for the exit radio at part ${report.index + 1} of ${report.count}."
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
     }
