@@ -7,7 +7,9 @@
 [Download](https://github.com/kkdao/btc-offgrid/releases) &nbsp;·&nbsp;
 [Get started](#get-started) &nbsp;·&nbsp;
 [Full guide](docs/guide.md) &nbsp;·&nbsp;
-[Website](https://diybitcoin.github.io/off-grid)
+[Website](https://diybitcoin.github.io/off-grid) &nbsp;·&nbsp;
+[Telegram chat](https://t.me/DIYbitcoin) &nbsp;·&nbsp;
+[Twitter](https://x.com/DIYbitcoin)
 
 </div>
 
