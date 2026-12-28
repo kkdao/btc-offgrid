@@ -158,6 +158,7 @@ dependencies {
 
     implementation(libs.hummingbird)
     implementation(libs.bdk.android)
+    implementation(libs.kable.core)
     implementation(libs.meshtastic.sdk.core)
     implementation(libs.meshtastic.sdk.transport.ble)
 

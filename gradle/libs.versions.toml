@@ -31,6 +31,8 @@ orgJson = "20260814"
 hummingbird = "1.7.6"
 bdk = "3.1.1"
 meshtasticSdk = "0.7.0"
+# The version meshtasticSdk brings along, used directly for the RNode radios.
+kable = "0.46.0"
 
 [libraries]
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
@@ -81,6 +83,7 @@ org-json = { module = "org.json:json", version.ref = "orgJson" }
 hummingbird = { module = "com.sparrowwallet:hummingbird", version.ref = "hummingbird" }
 bdk-android = { module = "org.bitcoindevkit:bdk-android", version.ref = "bdk" }
 bdk-jvm = { module = "org.bitcoindevkit:bdk-jvm", version.ref = "bdk" }
+kable-core = { module = "com.juul.kable:kable-core", version.ref = "kable" }
 meshtastic-sdk-core = { module = "org.meshtastic:sdk-core", version.ref = "meshtasticSdk" }
 meshtastic-sdk-transport-ble = { module = "org.meshtastic:sdk-transport-ble", version.ref = "meshtasticSdk" }
 
