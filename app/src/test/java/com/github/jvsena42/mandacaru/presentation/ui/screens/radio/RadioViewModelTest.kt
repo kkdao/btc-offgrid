@@ -625,6 +625,32 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a check that waited for a stopped ask asks nobody once another exit is the picked one`() {
+        val checker = ExitChecker(link, settings, log)
+        val held = CompletableDeferred<Unit>()
+        // The first ask cannot end until its send returns, so the next check has to wait for it.
+        link.onSend = { _, _ ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { held.await() }
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+        }
+        settings.setExitId(EXIT)
+        scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        settings.setExitId(OTHER_EXIT)
+        val waiting = scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(waiting.isActive)
+
+        // Picked back while that check waits: the check made for the other exit is no longer wanted.
+        settings.setExitId(EXIT)
+        held.complete(Unit)
+        idle()
+
+        assertEquals(listOf(EXIT), link.sent.map { it.first })
+        assertFalse(checker.isChecking.value)
+    }
+
+    @Test
     fun `tapping another radio stops a check that still runs, so the exit can be checked again at once`() {
         val checker = ExitChecker(link, settings, log)
         viewModel = RadioViewModel(link, settings, log, checker = checker)
