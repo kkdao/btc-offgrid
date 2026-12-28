@@ -17,7 +17,13 @@ class MapPreferences : PreferencesDataSource {
 
     /** Runs before every string read, for a read that takes its time. */
     var beforeRead: suspend () -> Unit = {}
-    override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
+
+    /** A string write stores its value and then throws, as storage that reports an error too late. */
+    var failAfterWrite = false
+    override suspend fun setString(key: PreferenceKeys, value: String) {
+        strings[key] = value
+        check(!failAfterWrite) { "storage reported an error" }
+    }
     override suspend fun getString(key: PreferenceKeys, defaultValue: String): String {
         beforeRead()
         check(!failReads && stringReads++ < failReadsFrom) { "storage can't be read" }

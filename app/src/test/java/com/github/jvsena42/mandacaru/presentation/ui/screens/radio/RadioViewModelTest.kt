@@ -687,6 +687,44 @@ class RadioViewModelTest {
         assertNull(rates.last.value)
         assertNull(checker.last.value)
         assertTrue(log.lines.value.last(), log.lines.value.last().contains("new key accepted"))
+        // Asking the exit again was this screen's next step, and it stopped with the screen.
+        assertEquals(1, link.sent.size)
+    }
+
+    @Test
+    fun `a key save that reports an error after it took effect counts as saved`() {
+        val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
+        val rates = ExitFeeRates(elapsedMs = { 0L }, wallMs = { 0L })
+        val checker = ExitChecker(link, settings, log, rates)
+        viewModel = RadioViewModel(link, settings, log, exitKeys = keys, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "07"))
+        idle()
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        val first = OffgridCodec.decode(link.sent.single().second) as OffgridMessage.StatusAsk
+        scope.launch {
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.Status(first.attempt, OffgridNetwork.BITCOIN.code)))
+            link.receive(EXIT, OffgridCodec.encode(OffgridMessage.FeeRates(first.attempt, OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60)))
+        }
+        idle()
+        assertEquals(EXIT, rates.last.value?.exitId)
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true, key = "08"))
+        idle()
+        assertEquals("08", state.changedExitKey)
+        prefs.failAfterWrite = true
+
+        viewModel.onAction(RadioAction.OnTrustExitKey(EXIT, "08"))
+        dispatcher.scheduler.runCurrent()
+        prefs.failAfterWrite = false
+
+        // The new key is the kept one, so what the exit said under the earlier one is gone and it is asked again.
+        assertTrue(prefs.strings.values.any { it.contains("08") })
+        assertNull(rates.last.value)
+        assertNull(state.changedExitKey)
+        assertTrue(state.logLines.none { it.contains("couldn't save the new key") })
+        assertEquals(2, link.sent.size)
     }
 
     @Test

@@ -242,7 +242,9 @@ class RadioViewModel(
             // exit said under the earlier one left beside it would be the worst of both. A check of
             // the exit that still runs is stopped, and its last check and fee rates are dropped.
             val isTrusted = withContext(NonCancellable) {
-                val isSaved = runSuspendCatching { keys.trust(radioId, key) }.isSuccess
+                val isSaved = runSuspendCatching { keys.trust(radioId, key) }.isSuccess ||
+                    // A save can report an error after it took effect: what is kept now decides.
+                    (runSuspendCatching { keys.load() }.isSuccess && keys.known.value[radioId] == key)
                 val radio = radioIdText(radioId)
                 log.add(if (isSaved) "Sender: new key accepted for $radio" else "Sender: couldn't save the new key for $radio")
                 if (isSaved) checker.keyAccepted(radioId)
