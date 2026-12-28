@@ -72,7 +72,7 @@ sealed interface RadioNameResult {
 
     /**
      * Nothing was sent: by the time the write was due the caller no longer wanted it. A radio
-     * was picked on the Radio tab by then, or the phone was no exit any more.
+     * was picked on the Radio tab by then, or the exit role was switched.
      */
     data object Dropped : RadioNameResult
 

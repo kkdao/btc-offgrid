@@ -63,6 +63,10 @@ class RadioViewModel(
         val pairingResult: PairingResult? = null,
         /** The Bluetooth address last connected to from this screen. */
         val connectedAddress: String? = null,
+        /** Counts the radios tapped on this screen, the same one tapped again too. */
+        val radioPicks: Int = 0,
+        /** Counts the switches of the exit role made on this screen, the only place it is switched. */
+        val roleSwitches: Int = 0,
         val isSettingRegion: Boolean = false,
         val regionMessage: String = "",
         val nameOffer: RadioNameOffer? = null,
@@ -199,6 +203,8 @@ class RadioViewModel(
     private fun toggleExit(isExit: Boolean) {
         // Leaving "sender only" for exit: the node only starts with the app.
         val nodeIsOff = settings.senderOnly.value
+        // Counted before the role changes: a name yes given before this switch no longer holds.
+        local.update { it.copy(roleSwitches = it.roleSwitches + 1) }
         settings.setExitMode(isExit)
         if (isExit && nodeIsOff) local.update { it.copy(needsRestart = true) }
     }
@@ -333,9 +339,16 @@ class RadioViewModel(
         val offer = shownOffer(local.value.nameOffer, link.ownRadio.value, settings.exitMode.value)
             ?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
         if (isWritingSetting(local.value)) return
-        // The yes holds for the radio picked on this tab when it was given, and for naming only while
-        // this phone stays an exit. The link itself writes only to the client it read the name from.
-        val isStillWanted = { offer.address == local.value.connectedAddress && (offer.isTakeOff || settings.exitMode.value) }
+        // The yes holds until a radio is tapped on this tab, the same one too, and for naming until
+        // the exit role is switched, back and forth too. Both are counted, so a tap or a switch
+        // that was undone since the yes still ends it. The link itself writes only to the client
+        // it read the name from.
+        val given = local.value
+        val isStillWanted = {
+            val now = local.value
+            offer.address == now.connectedAddress && given.radioPicks == now.radioPicks &&
+                (offer.isTakeOff || (given.roleSwitches == now.roleSwitches && settings.exitMode.value))
+        }
         local.update { it.copy(isSettingName = true) }
         viewModelScope.launch {
             val isKept = offer.isTakeOff || runSuspendCatching { names?.save(offer.radioId, offer.from) }.getOrNull() == true
@@ -359,8 +372,8 @@ class RadioViewModel(
             // No new offer because the kept name could not be read: said, not left as "no offer".
             val text = nameMessage(result, offer) + if (isKeptUnreadable) " $KEPT_NAME_UNREADABLE" else ""
             local.update { now ->
-                // Shown only while the user stays with that radio, like a pairing result.
-                val isSameRadio = offer.address == now.connectedAddress
+                // Shown only while the user stays with that radio, like a pairing result: no radio tapped since.
+                val isSameRadio = offer.address == now.connectedAddress && given.radioPicks == now.radioPicks
                 now.copy(isSettingName = false, nameOffer = again.takeIf { isSameRadio }, nameMessage = text.takeIf { isSameRadio }.orEmpty())
             }
         }
@@ -369,7 +382,7 @@ class RadioViewModel(
     private fun nameResultText(result: RadioNameResult?): String = when (result) {
         RadioNameResult.Sent -> "sent"
         RadioNameResult.NotSent -> "not sent, the radio was not connected or did not give its name"
-        RadioNameResult.Dropped -> "not sent, a radio was picked on the Radio tab meanwhile or this phone is no exit any more"
+        RadioNameResult.Dropped -> "not sent, a radio was picked on the Radio tab meanwhile or the exit role was switched"
         RadioNameResult.NotConfirmed -> "not confirmed by the radio"
         is RadioNameResult.Differs ->
             if (result.name.isEmpty()) "not sent, the radio now gives no name" else "not sent, the radio's name is now ${result.name}"
@@ -455,6 +468,7 @@ class RadioViewModel(
                 // A result names its code: picking another radio drops it, reconnecting the same keeps it.
                 pairingResult = it.pairingResult?.takeIf { result -> result.address == radio.address },
                 connectedAddress = radio.address,
+                radioPicks = it.radioPicks + 1,
                 regionMessage = "",
                 nameOffer = null,
                 nameMessage = "",
@@ -510,7 +524,8 @@ class RadioViewModel(
                         "Once it is connected again, the name line shows the name the radio has."
                 RadioNameResult.NotSent ->
                     "No change was sent to radio $radio: it is not the radio connected now, or it did not give its name."
-                // Shown only while the radio picked on this tab is the same, so what changed is the role.
+                // Shown only while no radio was tapped on this tab since the yes, so what changed is the
+                // role: it was switched off, whatever it is by now.
                 RadioNameResult.Dropped ->
                     "No name was sent to radio $radio: this phone was switched off as an exit before the name was written."
                 RadioNameResult.NotConfirmed ->

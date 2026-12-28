@@ -724,9 +724,54 @@ class RadioViewModelTest {
 
         assertTrue(link.nameWrites.isEmpty())
         assertFalse(state.isSettingName)
-        assertTrue(state.logLines.last(), state.logLines.last().endsWith("not sent, a radio was picked on the Radio tab meanwhile or this phone is no exit any more"))
+        assertTrue(state.logLines.last(), state.logLines.last().endsWith("not sent, a radio was picked on the Radio tab meanwhile or the exit role was switched"))
         // Nothing is said about the first radio beside the one picked since.
         assertEquals("", state.nameMessage)
+    }
+
+    @Test
+    fun `nor to the first radio once another was picked and the first picked again meanwhile`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:01", -60)))
+        idle()
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        assertNotNull(state.nameOffer)
+        val gate = CompletableDeferred<Unit>()
+        prefs.beforeRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        // Away to another radio and back: the address is the first one's again, the yes is not.
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T-Echo", "AA:02", -70)))
+        viewModel.onAction(RadioAction.OnClickFoundRadio(FoundRadio("T1000-E", "AA:01", -60)))
+        prefs.beforeRead = {}
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(link.nameWrites.isEmpty())
+        assertFalse(state.isSettingName)
+        assertEquals("", state.nameMessage)
+    }
+
+    @Test
+    fun `nor once exit mode went off and on again while the radio was asked for its name`() {
+        exitWithRadioNamed("Hilltop")
+        viewModel.onAction(RadioAction.OnClickNameAsExit)
+        idle()
+        val gate = CompletableDeferred<Unit>()
+        link.onNameRead = { gate.await() }
+
+        viewModel.onAction(RadioAction.OnConfirmName(RADIO, "Hilltop btc exit"))
+        dispatcher.scheduler.runCurrent()
+        viewModel.onAction(RadioAction.OnToggleExit(false))
+        viewModel.onAction(RadioAction.OnToggleExit(true))
+        gate.complete(Unit)
+        idle()
+
+        assertTrue(state.isExit)
+        assertTrue(link.nameWrites.isEmpty())
+        assertTrue(state.nameMessage, state.nameMessage.contains("this phone was switched off as an exit before the name was written"))
     }
 
     @Test
