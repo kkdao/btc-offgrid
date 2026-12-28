@@ -66,7 +66,10 @@ class RadioViewModel(
         val connectedAddress: String? = null,
         /** Counts the radios tapped on this screen, the same one tapped again too. */
         val radioPicks: Int = 0,
-        /** Counts the switches of the exit role made on this screen, the only place it is switched. */
+        /**
+         * Counts the taps on the exit switch of this screen, the only switch that turns the role
+         * on. "Sender only" turns it off without a count, and the role itself is asked as well.
+         */
         val roleSwitches: Int = 0,
         val isSettingRegion: Boolean = false,
         val regionMessage: String = "",
