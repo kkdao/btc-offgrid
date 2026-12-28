@@ -190,17 +190,23 @@ private val LINE_BREAKS = setOf('\u2028', '\u2029')
 /** Letters that draw as a blank: the Hangul fillers and the empty braille cell. */
 private val BLANK_LETTERS = setOf(0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)
 
-/** A space of any kind, a format character (also one above U+FFFF) or a blank letter. */
+/**
+ * Format characters, non spacing marks and enclosing marks, the variation selectors among them.
+ * A name of these alone, with no character for a mark to sit on, counts as no name.
+ */
+private val BARE_MARKS = setOf(Character.FORMAT.toInt(), Character.NON_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())
+
+/** A space of any kind, a format character or bare mark (also one above U+FFFF) or a blank letter. */
 private fun isBlank(codePoint: Int): Boolean =
     Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) ||
-        Character.getType(codePoint) == Character.FORMAT.toInt() || codePoint in BLANK_LETTERS
+        Character.getType(codePoint) in BARE_MARKS || codePoint in BLANK_LETTERS
 
 /**
  * A name a radio gave for itself, safe to show on one line and to log: a control character or
  * line break becomes a space, and the characters that turn the reading direction are left out.
- * Null when the name is only spaces, format characters and the blank letters listed above, so
- * the caller shows the radio's id or address in its place. A name of other marks that a font
- * happens to draw as nothing is not caught.
+ * Null when the name is only spaces, format characters, non spacing or enclosing marks and the
+ * blank letters listed above, so the caller shows the radio's id or address in its place.
+ * A name of other characters that a font happens to draw as nothing is not caught.
  */
 fun cleanRadioName(raw: String?): String? =
     raw?.filterNot { it in BIDI_CONTROLS }

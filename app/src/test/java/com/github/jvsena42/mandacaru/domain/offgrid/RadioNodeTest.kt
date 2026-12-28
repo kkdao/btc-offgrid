@@ -103,6 +103,13 @@ class RadioNodeTest {
         // The blank letters, and a format character from above U+FFFF.
         assertEquals(null, cleanRadioName("\u3164\u115F\u1160\uFFA0\u2800"))
         assertEquals(null, cleanRadioName("\uDB40\uDC01 \u00A0"))
+        // Marks with no character to sit on: a variation selector, an accent, one from above U+FFFF.
+        assertEquals(null, cleanRadioName("\uFE0F"))
+        assertEquals(null, cleanRadioName("\u0301 \u20DD"))
+        assertEquals(null, cleanRadioName("\uDB40\uDD00"))
+        // On a character they stay.
+        assertEquals("e\u0301", cleanRadioName("e\u0301"))
+        assertEquals("\u2764\uFE0F", cleanRadioName("\u2764\uFE0F"))
         // Inside a name they stay, as in a joined sign.
         assertEquals("a\u200Db", cleanRadioName("a\u200Db"))
     }
