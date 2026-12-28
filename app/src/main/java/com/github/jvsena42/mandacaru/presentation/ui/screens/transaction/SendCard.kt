@@ -936,7 +936,16 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
 /** A button to ask the exit for fee rates by radio, and what it said when it brought none. */
 @Composable
 private fun AskExitLine(uiState: SendUiState, nowMs: Long, onAction: (SendAction) -> Unit) {
-    if (!uiState.canAskExit) return
+    if (!uiState.canAskExit) {
+        if (isPickExitHintShown(uiState, nowMs)) {
+            Text(
+                stringResource(R.string.send_pick_exit_for_rates),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("send_pick_exit_for_rates"),
+            )
+        }
+        return
+    }
     TextButton(
         onClick = { onAction(SendAction.OnAskExitRates) },
         enabled = !uiState.isAskingExit,
@@ -960,6 +969,14 @@ private fun AskExitLine(uiState: SendUiState, nowMs: Long, onAction: (SendAction
 internal fun isAskExitTextShown(uiState: SendUiState, nowMs: Long): Boolean =
     uiState.exitAskText.isNotEmpty() && !uiState.isAskingExit &&
         exitRateOffer(uiState.exitRates, nowMs)?.halfHourTenths == null
+
+/**
+ * With no exit to ask and none of its rates on screen, the form says how to ask one, so nobody
+ * types a rate blind without knowing an exit could be asked. Not on a phone that is itself an
+ * exit: the Radio tab lets it pick none.
+ */
+internal fun isPickExitHintShown(uiState: SendUiState, nowMs: Long): Boolean =
+    !uiState.isExit && !uiState.canAskExit && exitRateOffer(uiState.exitRates, nowMs)?.halfHourTenths == null
 
 private const val EXIT_RATE_TICK_MS = 30_000L
 private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")

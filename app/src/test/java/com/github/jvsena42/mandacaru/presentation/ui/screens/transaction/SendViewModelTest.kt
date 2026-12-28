@@ -127,6 +127,25 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `with no exit to ask the form says where a fee rate comes from`() {
+        val fresh = com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates.Heard(
+            exitId = EXIT_ID, network = com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET,
+            fastTenths = 30, halfHourTenths = 20, minimumTenths = 1, fetchedAtMs = 0L,
+        )
+        // No radio or no exit picked, nothing heard: the hint shows.
+        assertTrue(isPickExitHintShown(SendUiState(canAskExit = false), nowMs = 60_000L))
+        // An exit that can be asked has its own button instead.
+        assertFalse(isPickExitHintShown(SendUiState(canAskExit = true), nowMs = 60_000L))
+        // The radio dropped, but the exit's rate is still on screen: no hint beside it.
+        val heard = SendUiState(canAskExit = false, exitRates = fresh)
+        assertFalse(isPickExitHintShown(heard, nowMs = 60_000L))
+        // Once that rate is too old to offer, the hint is back.
+        assertTrue(isPickExitHintShown(heard, nowMs = 31 * 60_000L))
+        // A phone that is itself an exit can pick none, so it is never told to.
+        assertFalse(isPickExitHintShown(SendUiState(canAskExit = false, isExit = true), nowMs = 60_000L))
+    }
+
+    @Test
     fun `an exit with no server for the network is not told to turn its server on`() {
         val text = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.confirmText(
             com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.ConfirmStatus.Answered(

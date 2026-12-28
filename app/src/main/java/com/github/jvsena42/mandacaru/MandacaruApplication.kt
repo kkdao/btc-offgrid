@@ -196,6 +196,7 @@ val presentationModule = module {
             canAskExit = kotlinx.coroutines.flow.combine(get<RadioLink>().state, offgrid.exitId) { state, exit ->
                 state == RadioState.Connected && exit != null
             },
+            isExit = offgrid.exitMode,
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }

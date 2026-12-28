@@ -91,6 +91,8 @@ class SendViewModel(
     private val exitChecker: ExitChecker? = null,
     /** True while a radio is connected and an exit is picked, so the exit can be asked. */
     private val canAskExit: Flow<Boolean> = flowOf(false),
+    /** True while this phone is itself an exit: it picks no exit, so it is not told to. */
+    private val isExit: Flow<Boolean> = flowOf(false),
     /** Asks the picked exit whether a send is in a block; null for no radio. */
     private val confirmAsker: ConfirmAsker? = null,
     /** The picked exit: what an exit said shows only while that exit is the one picked. */
@@ -116,6 +118,7 @@ class SendViewModel(
         }
         viewModelScope.launch { exitRates.collect { heard -> _uiState.update { it.copy(exitRates = heard) } } }
         viewModelScope.launch { canAskExit.collect { can -> _uiState.update { it.copy(canAskExit = can) } } }
+        viewModelScope.launch { isExit.collect { on -> _uiState.update { it.copy(isExit = on) } } }
         exitChecker?.let { checker ->
             viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
             viewModelScope.launch {
@@ -809,6 +812,8 @@ data class SendUiState(
     val exitRates: ExitFeeRates.Heard? = null,
     /** A radio is connected and an exit picked: the form offers to ask it for fee rates. */
     val canAskExit: Boolean = false,
+    /** This phone is itself an exit, so it has no exit to pick or ask. */
+    val isExit: Boolean = false,
     val isAskingExit: Boolean = false,
     /** What the exit said when last asked, "" for nothing yet. */
     val exitAskText: String = "",

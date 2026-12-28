@@ -443,6 +443,7 @@
     <string name="send_exit_rate">The exit says %1$s sat/vB for about half an hour, at %2$s.</string>
     <string name="send_exit_rate_use">use it</string>
     <string name="send_ask_exit">Ask the exit for fee rates</string>
+    <string name="send_pick_exit_for_rates">No fee rate from an exit yet. Connect your radio and pick an exit on the Radio tab, then ask it here.</string>
     <string name="radio_own_server">Your own server (optional)</string>
     <string name="radio_own_server_hint">Leave empty to use mempool.space. Or give the address of your own mempool app, such as on Umbrel or Start9, ending in /api. A .onion address needs Tor on in Settings.</string>
     <string name="radio_own_server_save">Save and check the server</string>
