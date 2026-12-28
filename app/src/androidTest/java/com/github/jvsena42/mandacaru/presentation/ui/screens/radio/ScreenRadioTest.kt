@@ -148,6 +148,24 @@ class ScreenRadioTest {
         composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsDisplayed()
     }
 
+    @Test
+    fun aPhoneThatIsNoExitLetsTheAskGo_andNeverScrollsForItLater() {
+        var shown = 0
+        composeRule.setContent {
+            ScreenRadioContent(
+                uiState = connected("Meshtastic 3ae1", isExit = false),
+                onAction = {},
+                restartApplication = {},
+                isSentListAsked = true,
+                onSentListShown = { shown++ },
+            )
+        }
+
+        // Five seconds to learn the phone is an exit, then the ask is given back unanswered.
+        composeRule.waitUntil(timeoutMillis = 10_000) { shown == 1 }
+        composeRule.onNodeWithTag("radio_exit_sends_empty").assertDoesNotExist()
+    }
+
     private companion object {
         const val RADIO = 0xA1B2C3D4L
     }
