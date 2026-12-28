@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Puts the pinned Reticulum library, changed for this app, in build/reticulum-go.
+# Puts the pinned Reticulum library, changed for this app, in build/reticulum-go. That folder is
+# only there once every step below has worked, so nothing else is ever built.
 #
 # The source is one commit of github.com/thatSFguy/reticulum-go (MIT). Its files are checked
 # against SUM before anything is changed. Then:
@@ -13,14 +14,14 @@ URL=https://github.com/thatSFguy/reticulum-go.git
 COMMIT=ede7f092f4e8369c4355263826dc06a0c6b90eab
 SUM=32c1827f278f0d94b2a905c7e6a0380eb07f4475269a088657ba5bcb30592ada
 
-rm -rf build/fetch build/reticulum-go
-mkdir -p build/fetch build/reticulum-go
+rm -rf build/fetch build/unfinished build/reticulum-go
+mkdir -p build/fetch build/unfinished
 git init -q build/fetch
 git -C build/fetch fetch -q --depth 1 "$URL" "$COMMIT"
 git -C build/fetch archive -o ../source.tar "$COMMIT" rns go.mod go.sum LICENSE
-tar -xf build/source.tar -C build/reticulum-go
+tar -xf build/source.tar -C build/unfinished
 
-cd build/reticulum-go
+cd build/unfinished
 find . -type f | LC_ALL=C sort | xargs shasum -a 256 > ../source.sha256
 got=$(shasum -a 256 < ../source.sha256 | cut -d' ' -f1)
 if [ "$got" != "$SUM" ]; then
@@ -51,3 +52,6 @@ for patch in ../../patches/*.patch; do
     patch -p1 -F0 -s < "$patch"
 done
 cp ../../overlay/rns/*.go rns/
+
+cd ..
+mv unfinished reticulum-go

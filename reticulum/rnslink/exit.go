@@ -21,9 +21,6 @@ type Exit struct {
 	node    *node
 	address []byte
 
-	// sending lets one Answer run at a time.
-	sending sync.Mutex
-
 	mu    sync.Mutex
 	info  []byte
 	peers map[string]*peer // by link id, only for links whose sender proved its key
@@ -32,6 +29,10 @@ type Exit struct {
 
 // peer is the sender on one link.
 type peer struct {
+	// sending lets one Answer to this sender run at a time. Each waits for its confirmation, and
+	// one sender that gives none must not hold up the others.
+	sending sync.Mutex
+
 	link  *rns.Link
 	from  string
 	key   []byte
@@ -88,6 +89,10 @@ func (e *Exit) SetResendMs(ms int) { e.node.setResend(ms) }
 // time it has to be found, which takes long and uses every core. It fails after timeoutMs, and
 // the search goes on: a later call finds its result.
 func (e *Exit) Stamp(timeoutMs int) ([]byte, error) {
+	// The library starts the search even when nobody can wait for it any more.
+	if err := e.node.ctx.Err(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(e.node.ctx, timeout(timeoutMs))
 	defer cancel()
 	return rns.DestinationStamp(ctx, e.node.id, exitName)
@@ -131,23 +136,43 @@ func (e *Exit) announceNow(kind byte) (*rns.Packet, error) {
 // Answer sends one message to a sender that wrote to this exit, on the link it last wrote on,
 // and waits for its signed confirmation for at most timeoutMs.
 func (e *Exit) Answer(to string, data []byte, timeoutMs int) int {
-	e.sending.Lock()
-	defer e.sending.Unlock()
 	if len(data) == 0 || len(data) > MaxMessage {
 		return NotSentTooLarge
 	}
-	e.mu.Lock()
-	p := e.peers[e.links[to]]
+	p := e.lockPeer(to)
 	if p == nil {
-		e.mu.Unlock()
 		return NotSentNoLink
 	}
+	defer p.sending.Unlock()
+	e.mu.Lock()
 	p.sent++
 	message := plainFrame(p.sent, data)
 	e.mu.Unlock()
 	ctx, cancel := context.WithTimeout(e.node.ctx, timeout(timeoutMs))
 	defer cancel()
 	return result(e.node.tp.SendOnLink(ctx, p.link, message, e.node.resendEvery()))
+}
+
+// lockPeer waits for its turn to send to that sender, on the link it last wrote on by then. It
+// returns nil when there is none.
+func (e *Exit) lockPeer(to string) *peer {
+	for {
+		p := e.peerOf(to)
+		if p == nil {
+			return nil
+		}
+		p.sending.Lock()
+		if e.peerOf(to) == p {
+			return p
+		}
+		p.sending.Unlock()
+	}
+}
+
+func (e *Exit) peerOf(to string) *peer {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.peers[e.links[to]]
 }
 
 // Stop ends the exit for good.

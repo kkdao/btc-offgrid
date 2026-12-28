@@ -12,7 +12,7 @@ import (
 // radio, where a packet is repeated until its answer comes and never without need.
 
 var (
-	// ErrLinkNotOpen means the link was already closed, and nothing was sent.
+	// ErrLinkNotOpen means the link was already closed or the time was up, and nothing was sent.
 	ErrLinkNotOpen = errors.New("link send: the link is not open")
 	// ErrMessageTooLarge means the message does not fit one packet, and nothing was sent.
 	ErrMessageTooLarge = errors.New("link send: the message does not fit one packet")
@@ -113,7 +113,7 @@ func (t *Transport) SendOnLink(ctx context.Context, link *Link, message []byte, 
 	encryption := append([]byte(nil), link.Encryption...)
 	linkID := append([]byte(nil), link.ID...)
 	link.mu.Unlock()
-	if !open || t.linkManager.Get(linkID) != link {
+	if !open || t.linkManager.Get(linkID) != link || ctx.Err() != nil {
 		return ErrLinkNotOpen
 	}
 	packet, err := BuildLinkDataPacket(linkID, signing, encryption, message)

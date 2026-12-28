@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -486,6 +487,69 @@ func TestAnExitTakesOnlyMessagesThatProveWhoSentThem(t *testing.T) {
 	put(plainFrame(1, []byte("an old number")))
 	atExit.wantNone(t)
 	wantResult(t, exit.Answer(victim.HexHash(), []byte("answer"), 1000), NotSentNoLink)
+}
+
+// A message whose time is up before it goes out does not go out, and is known not to have.
+func TestAMessageThatIsTooLateIsNotSent(t *testing.T) {
+	t.Parallel()
+	a := newAir()
+	exit, _ := startExit(t, a, "exit")
+	stranger, link := linkTo(t, a, exit)
+	before := a.count(isLinkMessage)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := stranger.node.tp.SendOnLink(ctx, link, []byte("late"), testResendMs*time.Millisecond)
+	if !errors.Is(err, rns.ErrLinkNotOpen) {
+		t.Fatalf("got %v", err)
+	}
+	if n := a.count(isLinkMessage); n != before {
+		t.Fatalf("%d messages went out", n-before)
+	}
+}
+
+// An exit that ended does not go on searching for its proof of work on every core.
+func TestAnExitThatEndedStartsNoSearch(t *testing.T) {
+	t.Parallel()
+	exit, _ := startExit(t, newAir(), "exit")
+	exit.Stop()
+	if _, err := exit.Stamp(testTimeoutMs); err == nil {
+		t.Fatal("an exit that ended gave a stamp")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if _, found := stamps.LoadDestinationStamp(exit.address); found {
+		t.Fatal("it searched on")
+	}
+}
+
+// An answer nobody confirms holds up neither the answers to others nor, for longer than its own
+// time, the next one to the same sender.
+func TestASilentSenderHoldsUpNobodyElse(t *testing.T) {
+	t.Parallel()
+	a := newAir()
+	exit, _ := startExit(t, a, "exit")
+	silent, _ := startSender(t, a, "silent")
+	other, atOther := startSender(t, a, "other")
+	remember(t, silent, exit)
+	remember(t, other, exit)
+	wantResult(t, silent.Send(exit.ID(), []byte("ask"), testTimeoutMs), Delivered)
+	wantResult(t, other.Send(exit.ID(), []byte("ask"), testTimeoutMs), Delivered)
+	a.loseWhen(func(from string, p *rns.Packet) bool { return from == "silent" })
+
+	const wait = 3000
+	started := time.Now()
+	results := make(chan int, 2)
+	for range 2 {
+		go func() { results <- exit.Answer(silent.ID(), []byte("answer"), wait) }()
+	}
+	time.Sleep(100 * time.Millisecond)
+	wantResult(t, exit.Answer(other.ID(), []byte("answer"), testTimeoutMs), Delivered)
+	if took := time.Since(started); took > wait*time.Millisecond/2 {
+		t.Fatalf("the answer to the other sender waited %v", took)
+	}
+	atOther.want(t, message{exit.ID(), exit.Key(), "answer"})
+	for range 2 {
+		wantResult(t, <-results, NotConfirmed)
+	}
 }
 
 // The notes on a link go away with it, also when the library drops it without a word.
