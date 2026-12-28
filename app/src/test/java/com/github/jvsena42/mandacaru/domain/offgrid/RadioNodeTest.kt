@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.mesh
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,7 +9,7 @@ import org.junit.Test
 
 class RadioNodeTest {
 
-    private fun heardAgo(seconds: Long) = RadioNode(1, "Radio", hasKey = true, lastHeard = NOW - seconds).heardText(NOW)
+    private fun heardAgo(seconds: Long) = RadioNode(mesh(1), "Radio", hasKey = true, lastHeard = NOW - seconds).heardText(NOW)
 
     @Test
     fun `the time since a radio was heard is shown in the largest whole unit`() {
@@ -21,34 +22,34 @@ class RadioNodeTest {
         assertEquals("heard 3 d ago", heardAgo(3 * 86_400))
     }
 
-    private fun node(id: Long, ago: Long?) = RadioNode(id, "Radio $id", hasKey = true, lastHeard = ago?.let { NOW - it })
+    private fun node(number: Long, ago: Long?) = RadioNode(mesh(number), "Radio $number", hasKey = true, lastHeard = ago?.let { NOW - it })
 
     @Test
     fun `radios are listed newest first and those older than a day are left out`() {
         val nodes = listOf(node(1, 3_600), node(2, 60), node(3, 60 * 86_400), node(4, 86_400))
 
-        assertEquals(listOf(2L, 1L, 4L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+        assertEquals(listOf(2L, 1L, 4L).map(::mesh), nodes.recentFirst(NOW, keepId = null).map { it.id })
     }
 
     @Test
     fun `the picked exit stays even when it was heard long ago`() {
         val nodes = listOf(node(1, 60), node(3, 60 * 86_400))
 
-        assertEquals(listOf(1L, 3L), nodes.recentFirst(NOW, keepId = 3).map { it.id })
+        assertEquals(listOf(1L, 3L).map(::mesh), nodes.recentFirst(NOW, keepId = mesh(3)).map { it.id })
     }
 
     @Test
     fun `a radio with no known time stays, listed last`() {
         val nodes = listOf(node(1, null), node(2, 60))
 
-        assertEquals(listOf(2L, 1L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+        assertEquals(listOf(2L, 1L).map(::mesh), nodes.recentFirst(NOW, keepId = null).map { it.id })
     }
 
     @Test
     fun `a radio dated far ahead is listed with the unknown times, not at the top`() {
         val nodes = listOf(node(1, 60), node(2, -10 * 365 * 86_400L), node(3, null))
 
-        assertEquals(listOf(1L, 2L, 3L), nodes.recentFirst(NOW, keepId = null).map { it.id })
+        assertEquals(listOf(1L, 2L, 3L).map(::mesh), nodes.recentFirst(NOW, keepId = null).map { it.id })
     }
 
     @Test
@@ -58,7 +59,7 @@ class RadioNodeTest {
 
     @Test
     fun `no time is shown when it is unknown or well ahead of the phone`() {
-        assertNull(RadioNode(1, "Radio", hasKey = true).heardText(NOW))
+        assertNull(RadioNode(mesh(1), "Radio", hasKey = true).heardText(NOW))
         assertNull(heardAgo(-301))
     }
 
@@ -68,7 +69,7 @@ class RadioNodeTest {
 
     @Test
     fun `a name that ends in the tag says exit, and nothing else does`() {
-        fun named(name: String) = RadioNode(id = 1, name = name, hasKey = true).isNamedExit
+        fun named(name: String) = RadioNode(id = mesh(1), name = name, hasKey = true).isNamedExit
         assertTrue(named("Meshtastic fdd0 btc exit"))
         assertTrue(named("Meshtastic fdd0 btc exit  "))
         // The tag alone, with no name before it, is not a tagged name: the tag starts with a space.
@@ -90,7 +91,7 @@ class RadioNodeTest {
         assertNull(cleanRadioName("   "))
         assertNull(cleanRadioName(null))
         // A cleaned name can still end in the tag.
-        assertTrue(RadioNode(1, cleanRadioName("Hill\ntop btc exit")!!, true).isNamedExit)
+        assertTrue(RadioNode(mesh(1), cleanRadioName("Hill\ntop btc exit")!!, true).isNamedExit)
     }
 
     @Test

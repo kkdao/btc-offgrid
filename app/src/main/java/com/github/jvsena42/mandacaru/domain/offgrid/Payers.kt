@@ -13,19 +13,19 @@ package com.github.jvsena42.mandacaru.domain.offgrid
  * place, so none is kept for those who did before.
  */
 class Payers(private val max: Int, private val maxCoins: Int = MAX_COINS, private val canPay: () -> Boolean = { true }) {
-    private val radios = LinkedHashSet<Long>()
+    private val radios = LinkedHashSet<RadioId>()
     private val coins = LinkedHashSet<String>()
 
-    operator fun contains(sender: Long): Boolean = sender in radios && canPay()
+    operator fun contains(sender: RadioId): Boolean = sender in radios && canPay()
 
     /** Whether some places are kept back from [sender] now: others paid, and it did not. */
-    fun holdBack(sender: Long): Boolean = radios.isNotEmpty() && sender !in radios && canPay()
+    fun holdBack(sender: RadioId): Boolean = radios.isNotEmpty() && sender !in radios && canPay()
 
     /**
      * Notes how a send of [sender] ended: only a new payment, of coins that earned no place
      * yet, keeps places for its next one. [paid] is the coins of a new payment, else null.
      */
-    fun note(sender: Long, paid: List<String>?) {
+    fun note(sender: RadioId, paid: List<String>?) {
         radios.remove(sender)
         if (paid == null || max == 0 || paid.any { it in coins }) return
         coins.addAll(paid)
@@ -46,13 +46,13 @@ class SharedAnswers(private val payers: Payers, private val max: Int, private va
     private val given = ArrayDeque<Given>()
 
     /** How many of them [sender] can still get at [now]. */
-    fun room(sender: Long, now: Long): Int {
+    fun room(sender: RadioId, now: Long): Int {
         while (given.isNotEmpty() && now - given.first().atMs >= windowMs) given.removeFirst()
         val room = max - given.size
         return if (payers.holdBack(sender)) minOf(room, max - kept - given.count { !it.toPayer }) else room
     }
 
-    fun note(sender: Long, now: Long) {
+    fun note(sender: RadioId, now: Long) {
         given.addLast(Given(now, sender in payers))
     }
 }

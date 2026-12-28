@@ -7,6 +7,8 @@ import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -30,13 +32,13 @@ class ExitRelayCheckTest {
     private val node = RunningNode(OffgridNetwork.SIGNET.name, "38332", File("cookie"))
     private val relay = ExitRelay(Decoder(), rpc, { node }, web, { rates }) { now }
 
-    private val alice = 0xA11CEL
+    private val alice = mesh(0xA11CEL)
     private var attempts = 0
 
     private fun tx(seed: Int = 1) = ByteArray(300) { (it * 7 + seed).toByte() }
 
     /** Feeds every part of [tx] from [sender] and returns the exit's answer to the last one. */
-    private suspend fun deliver(tx: ByteArray, sender: Long = alice): ExitRelay.Answer? {
+    private suspend fun deliver(tx: ByteArray, sender: RadioId = alice): ExitRelay.Answer? {
         var answer: ExitRelay.Answer? = null
         for (part in TxChunker.split(tx, TxChunker.MESH_MESSAGE_BYTES, ++attempts, OffgridNetwork.SIGNET.code)) {
             answer = relay.answer(sender, OffgridCodec.encode(part))
@@ -310,7 +312,7 @@ class ExitRelayCheckTest {
         rpc.sendRawTransactionResult = nodeAnswers(TXID)
         val said = mutableListOf<String>()
         var from = 0x3000L
-        suspend fun say(text: String) = said.add(relay.answerText(from++, text)!!.text)
+        suspend fun say(text: String) = said.add(relay.answerText(mesh(from++), text)!!.text)
         say("hello")
         say("signet zz")
         say("signet " + "ab".repeat(TextJoiner.MAX_HEX_CHARS))
@@ -319,13 +321,13 @@ class ExitRelayCheckTest {
         say("bitcoin " + tx(2).toHexString())
         rpc.sendRawTransactionResult = nodeAnswers("ee".repeat(32))
         say("signet " + tx(3).toHexString())
-        val again = from
+        val again = mesh(from)
         relay.answerText(again, "signet " + tx(4).toHexString())
         said.add(relay.answerText(again, "signet " + tx(5).toHexString())!!.text)
         assertEquals("$said", 8, said.map { it.take(12) }.distinct().size)
 
         now += ExitRelay.WINDOW_MS
-        said.forEachIndexed { i, text -> assertNull(text, relay.answerText(0x4000L + i, text.take(ExitRunner.MAX_TEXT_CHARS))) }
+        said.forEachIndexed { i, text -> assertNull(text, relay.answerText(mesh(0x4000L) + i, text.take(ExitRunner.MAX_TEXT_CHARS))) }
     }
 
     @OptIn(ExperimentalStdlibApi::class)
@@ -386,18 +388,18 @@ class ExitRelayCheckTest {
     fun `a status with rates counts once for its sender and twice for everyone`() = runTest {
         rates = freshRates()
         // Five strangers with rates use the ten shared answers; a sixth hears nothing.
-        for (i in 1..5) assertNotNull(relay.answer(0x1000L + i, statusAsk())!!.extra)
-        assertNull(relay.answer(0x2000L, statusAsk()))
+        for (i in 1..5) assertNotNull(relay.answer(mesh(0x1000L) + i, statusAsk())!!.extra)
+        assertNull(relay.answer(mesh(0x2000L), statusAsk()))
     }
 
     @Test
     fun `with one shared answer left the status goes alone`() = runTest {
         rates = freshRates()
-        for (i in 1..4) relay.answer(0x1000L + i, statusAsk())
-        relay.answer(0x1005L, statusAsk().also { rates = null })
+        for (i in 1..4) relay.answer(mesh(0x1000L) + i, statusAsk())
+        relay.answer(mesh(0x1005L), statusAsk().also { rates = null })
         rates = freshRates()
 
-        val last = relay.answer(0x2000L, statusAsk())!!
+        val last = relay.answer(mesh(0x2000L), statusAsk())!!
 
         assertNull(last.extra)
         assertTrue(OffgridCodec.decode(last.bytes) is OffgridMessage.Status)

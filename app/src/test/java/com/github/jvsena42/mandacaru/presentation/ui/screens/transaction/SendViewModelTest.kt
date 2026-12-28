@@ -1,6 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import org.bitcoindevkit.Network
 import com.github.jvsena42.mandacaru.data.wallet.BuiltOutput
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
@@ -1601,6 +1603,6 @@ class SendViewModelTest {
 
     private companion object {
         const val OTHER = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
-        const val EXIT_ID = 0x0000_0002L
+        val EXIT_ID = mesh(0x0000_0002L)
     }
 }

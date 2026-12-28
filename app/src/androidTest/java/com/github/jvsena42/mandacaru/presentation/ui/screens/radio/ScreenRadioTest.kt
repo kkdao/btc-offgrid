@@ -23,6 +23,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,8 +56,8 @@ class ScreenRadioTest {
         show(
             connected("Meshtastic 3ae1", isExit = false).copy(
                 nodes = listOf(
-                    RadioNode(0x11L, "Neighbour", hasKey = true),
-                    RadioNode(0x22L, "Meshtastic fdd0 btc exit", hasKey = true),
+                    RadioNode(RadioId.meshtastic(0x11L), "Neighbour", hasKey = true),
+                    RadioNode(RadioId.meshtastic(0x22L), "Meshtastic fdd0 btc exit", hasKey = true),
                 ),
             ),
         )
@@ -71,12 +72,12 @@ class ScreenRadioTest {
         composeRule.onNodeWithTag("radio_name_as_exit").assertDoesNotExist()
 
         composeRule.onNodeWithText("Meshtastic fdd0 btc exit").performClick()
-        assertEquals(listOf<RadioAction>(RadioAction.OnPickExit(0x22L)), actions)
+        assertEquals(listOf<RadioAction>(RadioAction.OnPickExit(RadioId.meshtastic(0x22L))), actions)
     }
 
     @Test
     fun aSenderWithNoNamedExitInReachIsToldSo() {
-        show(connected("Meshtastic 3ae1", isExit = false).copy(nodes = listOf(RadioNode(0x11L, "Neighbour", hasKey = true))))
+        show(connected("Meshtastic 3ae1", isExit = false).copy(nodes = listOf(RadioNode(RadioId.meshtastic(0x11L), "Neighbour", hasKey = true))))
 
         composeRule.onNodeWithTag("radio_named_exits").performScrollTo()
             .assertTextContains("No radio named as an exit heard yet", substring = true)
@@ -171,7 +172,7 @@ class ScreenRadioTest {
     @Test
     fun theSentNoticeBringsTheListOfSendsOnScreen_onAnExitOnly() {
         var shown = 0
-        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
+        val heard = (1..30).map { RadioNode(RadioId.meshtastic(it.toLong()), "Radio number $it", hasKey = true) }
         composeRule.setContent {
             ScreenRadioContent(
                 uiState = connected("Meshtastic 3ae1", isExit = true).copy(nodes = heard),
@@ -192,7 +193,7 @@ class ScreenRadioTest {
         var shown = 0
         var isAsked by mutableStateOf(true)
         var isExit by mutableStateOf(false)
-        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
+        val heard = (1..30).map { RadioNode(RadioId.meshtastic(it.toLong()), "Radio number $it", hasKey = true) }
         composeRule.setContent {
             ScreenRadioContent(
                 uiState = connected("Meshtastic 3ae1", isExit = isExit).copy(nodes = heard),
@@ -258,7 +259,7 @@ class ScreenRadioTest {
         var isAsked by mutableStateOf(true)
         // As on a real start: the role is read from storage after the first frame.
         var isExit by mutableStateOf(false)
-        val heard = (1..30).map { RadioNode(it.toLong(), "Radio number $it", hasKey = true) }
+        val heard = (1..30).map { RadioNode(RadioId.meshtastic(it.toLong()), "Radio number $it", hasKey = true) }
         composeRule.setContent {
             ScreenRadioContent(
                 uiState = connected("Meshtastic 3ae1", isExit = isExit).copy(nodes = heard),
@@ -276,6 +277,6 @@ class ScreenRadioTest {
     }
 
     private companion object {
-        const val RADIO = 0xA1B2C3D4L
+        val RADIO = RadioId.meshtastic(0xA1B2C3D4L)
     }
 }

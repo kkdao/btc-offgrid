@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,8 +47,8 @@ class OffgridSettings(
      */
     val nodeOff: StateFlow<Boolean?> = _nodeOff.asStateFlow()
 
-    private val _exitId = MutableStateFlow<Long?>(null)
-    val exitId: StateFlow<Long?> = _exitId.asStateFlow()
+    private val _exitId = MutableStateFlow<RadioId?>(null)
+    val exitId: StateFlow<RadioId?> = _exitId.asStateFlow()
 
     /**
      * Sender only as stored when this run started. Read once, by the first job in the queue, so
@@ -78,7 +79,7 @@ class OffgridSettings(
         startedSenderOnly.complete(startedOff)
         val senderOnly = read.getOrThrow()
         val exitMode = preferences.getBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
-        val exitId = preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, "").toLongOrNull()
+        val exitId = RadioId.fromStored(preferences.getString(PreferenceKeys.OFFGRID_EXIT_ID, ""))
         synchronized(lock) {
             // Each stored value is taken unless that same value was chosen meanwhile.
             if (!isSenderOnlyChosen) _senderOnly.value = senderOnly
@@ -135,11 +136,11 @@ class OffgridSettings(
         }
     }
 
-    fun setExitId(id: Long?) {
+    fun setExitId(id: RadioId?) {
         synchronized(lock) {
             isExitIdChosen = true
             _exitId.value = id
-            store { preferences.setString(PreferenceKeys.OFFGRID_EXIT_ID, id?.toString().orEmpty()) }
+            store { preferences.setString(PreferenceKeys.OFFGRID_EXIT_ID, id?.stored().orEmpty()) }
         }
     }
 

@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -243,9 +244,9 @@ class OffgridSettingsTest {
         val slowFirst = SlowFirstWritePreferences()
         val settings = OffgridSettings(slowFirst, CoroutineScope(StandardTestDispatcher(testScheduler)))
 
-        settings.setExitId(1)
-        settings.setExitId(2)
-        settings.setExitId(3)
+        settings.setExitId(mesh(1))
+        settings.setExitId(mesh(2))
+        settings.setExitId(mesh(3))
         testScheduler.advanceUntilIdle()
 
         assertEquals(listOf("1", "2", "3"), slowFirst.written)
@@ -289,6 +290,6 @@ class OffgridSettingsTest {
 
     private companion object {
         const val ADDRESS = "AA:BB:CC:DD:EE:01"
-        const val EXIT = 0xA1B2_C3D4L
+        val EXIT = mesh(0xA1B2_C3D4L)
     }
 }

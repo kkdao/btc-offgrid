@@ -4,6 +4,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -63,7 +65,7 @@ class RadioCheckListenerTest {
     }
 
     private companion object {
-        const val EXIT = 0xE1L
+        val EXIT = mesh(0xE1L)
         const val SESSION = 77
         const val ATTEMPT = 5
         val PRESS = RadioPress(EXIT, SESSION, ATTEMPT)

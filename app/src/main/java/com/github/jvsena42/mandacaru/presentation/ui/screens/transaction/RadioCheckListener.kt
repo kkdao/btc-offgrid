@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,7 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One press of "send by radio": the [exit] it goes to, its transaction and the number of the press. */
-data class RadioPress(val exit: Long, val sessionId: Int, val attempt: Int)
+data class RadioPress(val exit: RadioId, val sessionId: Int, val attempt: Int)
 
 /**
  * Listens for what the exit's server test said about the transaction being sent by radio. It

@@ -7,6 +7,8 @@ import com.github.jvsena42.mandacaru.domain.scan.PayloadType
 import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -42,7 +44,7 @@ class ExitRelayStampTest {
     private val relay = ExitRelay(decoder, rpc, node, stamps = StampGate({ EXIT }, { wallMs }, BITS)) { now }
     private val stamper = Stamper(BITS, { wallMs }, EmptyCoroutineContext)
 
-    private val alice = 0xA11CEL
+    private val alice = mesh(0xA11CEL)
     private val rawTx = transaction(seed = 1)
 
     private fun transaction(seed: Int, size: Int = 300) = ByteArray(size) { (it * 7 + seed).toByte() }
@@ -52,12 +54,12 @@ class ExitRelayStampTest {
     private fun openingOf(tx: ByteArray, attempt: Int) = partsOf(tx, attempt).first().let { OffgridMessage.Open(it.sessionId, it.count, attempt, it.network) }
 
     /** [ask] with the stamp radio [by] makes for the exit [to]. */
-    private suspend fun stamped(by: Long, ask: OffgridMessage, to: Long = EXIT) = OffgridCodec.encode(stamper.stamp(to, by, ask))
+    private suspend fun stamped(by: RadioId, ask: OffgridMessage, to: RadioId = EXIT) = OffgridCodec.encode(stamper.stamp(to, by, ask))
 
-    private suspend fun hear(sender: Long, bytes: ByteArray) = relay.onMessage(sender, bytes)?.let(OffgridCodec::decode)
+    private suspend fun hear(sender: RadioId, bytes: ByteArray) = relay.onMessage(sender, bytes)?.let(OffgridCodec::decode)
 
     /** Every part of [tx], with no opening, and the exit's answer to the last one. */
-    private suspend fun partsOnly(sender: Long, tx: ByteArray, attempt: Int): OffgridMessage? {
+    private suspend fun partsOnly(sender: RadioId, tx: ByteArray, attempt: Int): OffgridMessage? {
         var reply: OffgridMessage? = null
         for (part in partsOf(tx, attempt)) reply = hear(sender, OffgridCodec.encode(part))
         return reply
@@ -67,7 +69,7 @@ class ExitRelayStampTest {
     private var toldNotSent = 0
 
     /** The parts of a send nobody opened: the exit takes none, and says at most that it was not sent. */
-    private suspend fun assertPartsNotTaken(sender: Long, tx: ByteArray, attempt: Int) {
+    private suspend fun assertPartsNotTaken(sender: RadioId, tx: ByteArray, attempt: Int) {
         val before = rpc.sentRawTransactions.size
         val reply = partsOnly(sender, tx, attempt)
         if (reply != null) {
@@ -78,12 +80,12 @@ class ExitRelayStampTest {
     }
 
     /** A whole stamped send: the opening, then every part. */
-    private suspend fun send(sender: Long, tx: ByteArray, attempt: Int): OffgridMessage? {
+    private suspend fun send(sender: RadioId, tx: ByteArray, attempt: Int): OffgridMessage? {
         assertNull(hear(sender, stamped(sender, openingOf(tx, attempt))))
         return partsOnly(sender, tx, attempt)
     }
 
-    private suspend fun statusAsk(sender: Long, attempt: Int) = hear(sender, stamped(sender, OffgridMessage.StatusAsk(attempt)))
+    private suspend fun statusAsk(sender: RadioId, attempt: Int) = hear(sender, stamped(sender, OffgridMessage.StatusAsk(attempt)))
 
     /**
      * Uses up every count the exit keeps, with stamped asks from radios not seen before: all
@@ -197,7 +199,7 @@ class ExitRelayStampTest {
 
     @Test
     fun `parts under another radio's id do not join a send someone else opened`() = runTest {
-        val bob = 0xB0BL
+        val bob = mesh(0xB0BL)
         assertNull(hear(alice, stamped(alice, openingOf(rawTx, attempt = 1))))
 
         assertPartsNotTaken(bob, rawTx, attempt = 1)
@@ -222,7 +224,7 @@ class ExitRelayStampTest {
     // --- with a stamp that does not count ---
 
     /** Each of [openings] is ignored, and so are the parts that follow it. */
-    private suspend fun assertIgnored(openings: List<ByteArray>, tx: ByteArray = rawTx, sender: Long = alice) {
+    private suspend fun assertIgnored(openings: List<ByteArray>, tx: ByteArray = rawTx, sender: RadioId = alice) {
         for (opening in openings) {
             assertNull(relay.answer(sender, opening))
             assertPartsNotTaken(sender, tx, attempt = 1)
@@ -345,7 +347,7 @@ class ExitRelayStampTest {
     fun `a send told busy or refused stays so when its used stamp was forgotten`() = runTest {
         // This gate remembers one stamp, so the next one frees the last one to be used again.
         val relay = ExitRelay(decoder, rpc, node, stamps = StampGate({ EXIT }, { wallMs }, BITS, maxUsed = 1)) { now }
-        suspend fun whole(sender: Long, tx: ByteArray, opening: ByteArray): OffgridMessage? {
+        suspend fun whole(sender: RadioId, tx: ByteArray, opening: ByteArray): OffgridMessage? {
             var reply = relay.onMessage(sender, opening)
             for (part in partsOf(tx, attempt = 1)) reply = relay.onMessage(sender, OffgridCodec.encode(part))
             return reply?.let(OffgridCodec::decode)
@@ -535,9 +537,9 @@ class ExitRelayStampTest {
 
     private companion object {
         const val SLOW_TEST_MS = 14_000L
-        const val EXIT = 0xE817L
-        const val STRANGERS = 0x1000L
-        const val FRESH = 0x2000L
+        val EXIT = mesh(0xE817L)
+        val STRANGERS = mesh(0x1000L)
+        val FRESH = mesh(0x2000L)
 
         /** Easy enough for a test, hard enough that a wrong stamp does not pass by luck. */
         const val BITS = 12

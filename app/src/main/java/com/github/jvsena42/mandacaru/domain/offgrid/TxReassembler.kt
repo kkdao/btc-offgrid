@@ -16,7 +16,7 @@ import java.io.ByteArrayOutputStream
  */
 class TxReassembler(
     /** Senders whose unfinished sends are dropped last when there is no room. */
-    private val isKept: (Long) -> Boolean = { false },
+    private val isKept: (RadioId) -> Boolean = { false },
     private val nowMs: () -> Long,
 ) {
 
@@ -47,7 +47,7 @@ class TxReassembler(
         var bytes = 0
     }
 
-    private data class Key(val sender: Long, val sessionId: Int, val attempt: Int)
+    private data class Key(val sender: RadioId, val sessionId: Int, val attempt: Int)
 
     /** Oldest session first. */
     private val sessions = LinkedHashMap<Key, Session>()
@@ -57,7 +57,7 @@ class TxReassembler(
      * A press that already has room keeps what it holds. When all room is held by kept senders,
      * one that is not kept gets none.
      */
-    fun open(sender: Long, opening: OffgridMessage.Open) {
+    fun open(sender: RadioId, opening: OffgridMessage.Open) {
         if (opening.count !in 1..OffgridCodec.MAX_PARTS) return
         dropExpired()
         makeSession(Key(sender, opening.sessionId, opening.attempt), opening.count, opening.network)
@@ -67,7 +67,7 @@ class TxReassembler(
      * @param onlyOpened when true a part is stored only for a press that [open] made room for,
      * and any other is dropped with nothing kept.
      */
-    fun accept(sender: Long, part: OffgridMessage.TxPart, onlyOpened: Boolean = false): Outcome {
+    fun accept(sender: RadioId, part: OffgridMessage.TxPart, onlyOpened: Boolean = false): Outcome {
         if (!isWellFormed(part)) return Outcome.Dropped(DropReason.BAD_PART)
         dropExpired()
         val key = Key(sender, part.sessionId, part.attempt)

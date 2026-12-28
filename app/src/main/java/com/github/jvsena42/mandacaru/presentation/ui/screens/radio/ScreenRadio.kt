@@ -71,8 +71,9 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
-import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioRegions
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.radioIdText
 import com.github.jvsena42.mandacaru.domain.offgrid.recentFirst
@@ -891,12 +892,12 @@ private fun ScreenRadioPreview() {
             ScreenRadioContent(
                 uiState = RadioUiState(
                     radioState = RadioState.Connected,
-                    ownRadio = OwnRadio(id = 0xA1B2C3D4L, name = "T-Echo c3d4", region = "JP"),
+                    ownRadio = OwnRadio(id = RadioId.meshtastic(0xA1B2C3D4L), name = "T-Echo c3d4", region = "JP"),
                     nodes = listOf(
-                        RadioNode(id = 0x0BADF00DL, name = "Exit at home", hasKey = true),
-                        RadioNode(id = 0x12345678L, name = "Someone", hasKey = false),
+                        RadioNode(id = RadioId.meshtastic(0x0BADF00DL), name = "Exit at home", hasKey = true),
+                        RadioNode(id = RadioId.meshtastic(0x12345678L), name = "Someone", hasKey = false),
                     ),
-                    exitId = 0x0BADF00DL,
+                    exitId = RadioId.meshtastic(0x0BADF00DL),
                     logLines = listOf("12:00:01 Radio: connected", "12:00:09 Sender: part 1 of 2 delivered"),
                 ),
                 onAction = {},

@@ -9,6 +9,8 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -235,9 +237,9 @@ class StampedExitRunnerTest {
 
     /** The exit radio, with text answers that are never acknowledged. */
     private class UnconfirmedTexts(private val radio: FakeRadioLink) : RadioLink by radio {
-        val tried = mutableListOf<Long>()
+        val tried = mutableListOf<RadioId>()
 
-        override suspend fun sendText(to: Long, text: String): SendResult {
+        override suspend fun sendText(to: RadioId, text: String): SendResult {
             tried.add(to)
             awaitCancellation()
         }
@@ -290,10 +292,10 @@ class StampedExitRunnerTest {
     }
 
     private companion object {
-        const val STRANGERS = 0x1000L
-        const val FRESH = 0x2000L
-        const val SENDER = 0x5E4DL
-        const val EXIT = 0xE817L
+        val STRANGERS = mesh(0x1000L)
+        val FRESH = mesh(0x2000L)
+        val SENDER = mesh(0x5E4DL)
+        val EXIT = mesh(0xE817L)
         const val BITS = 12
         const val WALL_MS = 1_800_000_000_000L
         const val DAY_MS = 24 * 60 * 60 * 1000L

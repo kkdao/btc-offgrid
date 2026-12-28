@@ -18,6 +18,7 @@ import com.github.jvsena42.mandacaru.domain.scan.DefaultQrTransactionScanner
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -345,7 +346,7 @@ class WholePaymentTest {
     }
 
     private companion object {
-        const val EXIT = 0xE1L
+        val EXIT = mesh(0xE1L)
         const val PAYEE = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
     }
 }

@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -33,7 +34,7 @@ class ExitChecker(
     private val exitRates: ExitFeeRates? = null,
 ) {
     /** The ask that runs now and the exit it asks. */
-    private class Running(val exit: Long, val job: Job)
+    private class Running(val exit: RadioId, val job: Job)
 
     private val gate = Mutex()
     private var running: Running? = null
@@ -51,10 +52,10 @@ class ExitChecker(
     /** How many times a radio, the same one again included, or none was picked for this phone, so that other asks let go too. */
     val radioChanges: StateFlow<Int> = _radioChanges.asStateFlow()
 
-    private val _keyAccepts = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    private val _keyAccepts = MutableStateFlow<Map<RadioId, Int>>(emptyMap())
 
     /** How many times a new key was accepted for each exit, so that others drop what they heard from it too. */
-    val keyAccepts: StateFlow<Map<Long, Int>> = _keyAccepts.asStateFlow()
+    val keyAccepts: StateFlow<Map<RadioId, Int>> = _keyAccepts.asStateFlow()
 
     /**
      * Asks the picked exit and returns when the ask has ended. Does nothing with no exit picked,
@@ -85,7 +86,7 @@ class ExitChecker(
      * is dropped too. None of this is stopped half way when the caller is. Nobody is asked here:
      * the caller checks the exit again.
      */
-    suspend fun keyAccepted(exit: Long) {
+    suspend fun keyAccepted(exit: RadioId) {
         drop(exit)
         _keyAccepts.update { it + (exit to (it[exit] ?: 0) + 1) }
         withContext(NonCancellable) {
@@ -96,7 +97,7 @@ class ExitChecker(
         }
     }
 
-    private fun drop(exit: Long) {
+    private fun drop(exit: RadioId) {
         exitRates?.clear(exit)
         _last.update { check -> check?.takeUnless { it.exitId == exit } }
     }
@@ -114,7 +115,7 @@ class ExitChecker(
         }
     }
 
-    private suspend fun ask(exit: Long) {
+    private suspend fun ask(exit: RadioId) {
         try {
             _isChecking.value = true
             _last.value = null

@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +26,7 @@ class ExitFeeRates(
      * [elapsedMs] clock, which is [fetchedAtWallMs] as a time of day.
      */
     data class Heard(
-        val exitId: Long,
+        val exitId: RadioId,
         val network: OffgridNetwork,
         val fastTenths: Int,
         val halfHourTenths: Int,
@@ -37,7 +38,7 @@ class ExitFeeRates(
     private val _last = MutableStateFlow<Heard?>(null)
     val last: StateFlow<Heard?> = _last.asStateFlow()
 
-    fun put(exitId: Long, network: OffgridNetwork, rates: OffgridMessage.FeeRates) {
+    fun put(exitId: RadioId, network: OffgridNetwork, rates: OffgridMessage.FeeRates) {
         val age = rates.ageSeconds * MS_PER_SECOND
         _last.value = Heard(
             exitId = exitId,
@@ -51,7 +52,7 @@ class ExitFeeRates(
     }
 
     /** Drops what [exitId] sent: a later check found it can't send for this phone. */
-    fun clear(exitId: Long) {
+    fun clear(exitId: RadioId) {
         _last.update { heard -> heard?.takeUnless { it.exitId == exitId } }
     }
 

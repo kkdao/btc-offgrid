@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.mesh
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.ZoneOffset
@@ -61,7 +62,7 @@ class RadioLogTest {
 
     @Test
     fun `radio ids read the way Meshtastic shows them`() {
-        assertEquals("!a1b2c3d4", radioIdText(0xA1B2C3D4L))
-        assertEquals("!0000002a", radioIdText(42L))
+        assertEquals("!a1b2c3d4", radioIdText(mesh(0xA1B2C3D4L)))
+        assertEquals("!0000002a", radioIdText(mesh(42L)))
     }
 }

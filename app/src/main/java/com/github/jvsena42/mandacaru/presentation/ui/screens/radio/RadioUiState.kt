@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 
@@ -17,7 +18,7 @@ data class RadioUiState(
     /** Location is off on a phone that needs it on to find a radio. */
     val isLocationOff: Boolean = false,
     val nodes: List<RadioNode> = emptyList(),
-    val exitId: Long? = null,
+    val exitId: RadioId? = null,
     /** The picked exit's key when it is not the one it had before: nothing is sent to it. */
     val changedExitKey: String? = null,
     val isExit: Boolean = false,
@@ -62,4 +63,4 @@ data class RadioUiState(
  * it was shown, null when none was tapped since the tab's state was made, as for a radio the
  * app connected to by itself when it started.
  */
-data class RadioNameOffer(val radioId: Long, val from: String, val to: String, val isTakeOff: Boolean, val address: String? = null)
+data class RadioNameOffer(val radioId: RadioId, val from: String, val to: String, val isTakeOff: Boolean, val address: String? = null)

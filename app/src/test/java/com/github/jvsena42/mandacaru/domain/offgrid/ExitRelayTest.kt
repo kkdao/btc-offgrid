@@ -11,6 +11,8 @@ import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,7 +44,7 @@ class ExitRelayTest {
     private val exitNode = { exitNetwork?.let { RunningNode(it.name, "8332", File("cookie")) } }
     private val relay = ExitRelay(decoder, rpc, exitNode) { now }
 
-    private val alice = 0xA11CEL
+    private val alice = mesh(0xA11CEL)
     private val rawTx = transaction(seed = 1)
 
     private fun transaction(seed: Int, size: Int = 500) = ByteArray(size) { (it * 7 + seed).toByte() }
@@ -54,14 +56,14 @@ class ExitRelayTest {
 
     /** Each [deliver] is a new press of Send, with its own attempt. */
     private var attempts = 0
-    private val lastAttempt = HashMap<Pair<Long, Int>, Int>()
+    private val lastAttempt = HashMap<Pair<RadioId, Int>, Int>()
 
     /** An ask for [sender]'s last press of [tx] (attempt 0 for parts fed by hand). */
-    private fun askFor(tx: ByteArray, sender: Long = alice, attempt: Int = lastAttempt[sender to TxChunker.sessionIdOf(tx)] ?: 0) =
+    private fun askFor(tx: ByteArray, sender: RadioId = alice, attempt: Int = lastAttempt[sender to TxChunker.sessionIdOf(tx)] ?: 0) =
         OffgridCodec.encode(OffgridMessage.Ask(TxChunker.sessionIdOf(tx), attempt))
 
     /** Feeds every part of [tx] through the exit and returns its answer to the last one. */
-    private suspend fun deliver(sender: Long, tx: ByteArray): OffgridMessage? {
+    private suspend fun deliver(sender: RadioId, tx: ByteArray): OffgridMessage? {
         var reply: ByteArray? = null
         val attempt = ++attempts
         lastAttempt[sender to TxChunker.sessionIdOf(tx)] = attempt
@@ -282,17 +284,17 @@ class ExitRelayTest {
 
     @Test
     fun `all senders together are limited per minute`() = runTest {
-        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW) { assertSent(transaction(it), deliver(it.toLong(), transaction(it))) }
+        repeat(ExitRelay.MAX_ATTEMPTS_PER_WINDOW) { assertSent(transaction(it), deliver(mesh(it.toLong()), transaction(it))) }
 
         val late = transaction(seed = 99)
-        val reply = deliver(0xBEEFL, late)
+        val reply = deliver(mesh(0xBEEFL), late)
 
         assertTrue(reply is OffgridMessage.Failed)
         assertEquals(RelayError.TOO_MANY_REQUESTS, (reply as OffgridMessage.Failed).error)
         assertEquals(ExitRelay.MAX_ATTEMPTS_PER_WINDOW, rpc.sentRawTransactions.size)
 
         now = ExitRelay.WINDOW_MS
-        assertSent(late, deliver(0xBEEFL, late))
+        assertSent(late, deliver(mesh(0xBEEFL), late))
     }
 
     @Test
@@ -570,7 +572,7 @@ class ExitRelayTest {
 
         exitNetwork = OffgridNetwork.BITCOIN
         val signetParts = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES, attempt = 1, network = OffgridNetwork.SIGNET.code)
-        signetParts.forEach { reply = relay.onMessage(0xB0BL, OffgridCodec.encode(it))?.let(OffgridCodec::decode) }
+        signetParts.forEach { reply = relay.onMessage(mesh(0xB0BL), OffgridCodec.encode(it))?.let(OffgridCodec::decode) }
 
         assertFailed(RelayError.WRONG_NETWORK, reply)
         assertEquals("bitcoin", (reply as OffgridMessage.Failed).detail)
@@ -812,8 +814,8 @@ class ExitRelayTest {
 
     private companion object {
         val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)
-        const val STRANGERS = 0x1000L
-        const val CROWD = 0x2000L
+        val STRANGERS = mesh(0x1000L)
+        val CROWD = mesh(0x2000L)
         val PSBT_MAGIC = byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xFF.toByte())
 
         fun decoded(rawHex: String, txid: String = TXID) = DecodedTransaction(

@@ -10,7 +10,7 @@ import java.util.Locale
  * A radio that carries small private messages between two phones. The rest of the app talks
  * to this interface only, never to a radio library.
  *
- * Radio ids are the radio's 32 bit number held in a [Long].
+ * It has one kind of [RadioId], and knows no radio with an id of the other kind.
  */
 interface RadioLink {
     val state: StateFlow<RadioState>
@@ -40,7 +40,7 @@ interface RadioLink {
     val incomingText: Flow<RadioMessage> get() = emptyFlow()
 
     /** Sends [text] as a direct text message to [to], encrypted to its key. Not by default. */
-    suspend fun sendText(to: Long, text: String): SendResult = SendResult.Failed(SendFailureReason.OTHER, "no text messages")
+    suspend fun sendText(to: RadioId, text: String): SendResult = SendResult.Failed(SendFailureReason.OTHER, "no text messages")
 
     /** Radios in Bluetooth reach, for as long as the flow is collected. */
     fun scan(): Flow<FoundRadio>
@@ -54,16 +54,16 @@ interface RadioLink {
      * Sends one message to an exit and waits for that radio's acknowledgement. Nothing goes to a
      * radio whose key is not the one kept for it.
      */
-    suspend fun send(to: Long, bytes: ByteArray): SendResult
+    suspend fun send(to: RadioId, bytes: ByteArray): SendResult
 
     /** Answers a radio that wrote to this phone as its exit, whatever its key: an exit answers whoever wrote. */
-    suspend fun answer(to: Long, bytes: ByteArray): SendResult = send(to, bytes)
+    suspend fun answer(to: RadioId, bytes: ByteArray): SendResult = send(to, bytes)
 
     /**
      * Asks the radio [radioId] to pair over Bluetooth with [code] from now on. Nothing is sent
      * unless that radio is the one connected.
      */
-    suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult
+    suspend fun setPairingCode(radioId: RadioId, code: Int): RadioSettingResult
 
     /** The regions a radio can be set to, by name, for example JP or EU_868. */
     val regions: List<String>
@@ -72,7 +72,7 @@ interface RadioLink {
      * Asks the radio [radioId] to use [region], one of [regions], from now on. Nothing is sent
      * unless that radio is the one connected.
      */
-    suspend fun setRegion(radioId: Long, region: String): RadioSettingResult
+    suspend fun setRegion(radioId: RadioId, region: String): RadioSettingResult
 
     /**
      * Reads the name of the radio [radioId] from the radio itself and, only when it reads [from],
@@ -82,7 +82,7 @@ interface RadioLink {
      * waited for between that and the write: a no then gives [RadioNameResult.Dropped]. When
      * the radio is gone, gives no name or gives another one, it is not asked.
      */
-    suspend fun rename(radioId: Long, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult
+    suspend fun rename(radioId: RadioId, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult
 }
 
 /** How a write of one radio setting ended. */
@@ -142,7 +142,7 @@ const val REGION_UNSET = "UNSET"
  * library's copy, which also takes in a write the radio never confirmed.
  */
 data class OwnRadio(
-    val id: Long,
+    val id: RadioId,
     val name: String,
     val region: String?,
     val pairing: Pairing = Pairing.NOT_REPORTED,
@@ -227,7 +227,7 @@ fun cleanRadioName(raw: String?): String? =
  * when this radio last heard it, in seconds since 1970, by this radio's clock; null when unknown.
  */
 data class RadioNode(
-    val id: Long,
+    val id: RadioId,
     val name: String,
     val hasKey: Boolean,
     val lastHeard: Long? = null,
@@ -271,7 +271,7 @@ data class RadioNode(
  * since a radio without a set clock reports no times at all. A time far ahead of the phone's
  * counts as unknown, so a wrong clock cannot put a radio at the top.
  */
-fun List<RadioNode>.recentFirst(nowSeconds: Long, keepId: Long?): List<RadioNode> =
+fun List<RadioNode>.recentFirst(nowSeconds: Long, keepId: RadioId?): List<RadioNode> =
     filter { node ->
         val heard = node.heardAt(nowSeconds)
         node.id == keepId || heard == null || nowSeconds - heard <= RECENT_SECONDS
@@ -284,7 +284,7 @@ const val RECENT_SECONDS = 24 * 60 * 60L
  * [encrypted] is true when the radio says the message was encrypted to this radio's own key, and
  * [key] is then the sender's public key it used, as hex; "" when the radio doesn't say.
  */
-class RadioMessage(val from: Long, val bytes: ByteArray, val encrypted: Boolean, val key: String = "")
+class RadioMessage(val from: RadioId, val bytes: ByteArray, val encrypted: Boolean, val key: String = "")
 
 sealed interface SendResult {
     data object Delivered : SendResult
@@ -318,5 +318,5 @@ enum class SendFailureReason(val isAfterSending: Boolean) {
     OTHER(true),
 }
 
-/** A radio id the way Meshtastic shows it, for example !a1b2c3d4. */
-fun radioIdText(id: Long): String = "!" + String.format(Locale.ROOT, "%08x", id)
+/** A radio id as shown and logged, for example !a1b2c3d4. */
+fun radioIdText(id: RadioId): String = id.toString()

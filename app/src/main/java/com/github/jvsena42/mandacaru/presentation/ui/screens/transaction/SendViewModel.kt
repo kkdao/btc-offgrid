@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import kotlinx.coroutines.flow.flowOf
@@ -96,7 +97,7 @@ class SendViewModel(
     /** Asks the picked exit whether a send is in a block; null for no radio. */
     private val confirmAsker: ConfirmAsker? = null,
     /** The picked exit: what an exit said shows only while that exit is the one picked. */
-    private val exitId: Flow<Long?> = flowOf(null),
+    private val exitId: Flow<RadioId?> = flowOf(null),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -108,7 +109,7 @@ class SendViewModel(
     private var loadJob: Job? = null
     private var nodeWait: Job? = null
     // The exit picked now, so an answer from one picked before is never shown as this one's.
-    @Volatile private var exitNow: Long? = null
+    @Volatile private var exitNow: RadioId? = null
     // The ask that owns the busy state; one left behind by an exit switch may still be ending.
     private var confirmToken: Any? = null
     private var confirmJob: Job? = null

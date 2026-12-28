@@ -8,6 +8,8 @@ import com.github.jvsena42.mandacaru.domain.scan.ScanTransport
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -65,7 +67,7 @@ class ExitRelayPayerTest {
     private fun coinsOf(rawHex: String) = listOf(if (rawHex in sameCoin) "shared:0" else "$rawHex:0", "$rawHex:1")
 
     private val stamper = Stamper(BITS, { WALL_MS }, EmptyCoroutineContext)
-    private val alice = 0xA11CEL
+    private val alice = mesh(0xA11CEL)
     private var attempts = 0
 
     private fun TestScope.newRelay() = ExitRelay(
@@ -78,31 +80,31 @@ class ExitRelayPayerTest {
 
     private fun transaction(seed: Int) = ByteArray(300) { (it * 7 + seed * 31 + seed / 8).toByte() }
 
-    private suspend fun ExitRelay.hear(sender: Long, bytes: ByteArray) = onMessage(sender, bytes)?.let(OffgridCodec::decode)
+    private suspend fun ExitRelay.hear(sender: RadioId, bytes: ByteArray) = onMessage(sender, bytes)?.let(OffgridCodec::decode)
 
-    private suspend fun stamped(sender: Long, ask: OffgridMessage) = OffgridCodec.encode(stamper.stamp(EXIT, sender, ask))
+    private suspend fun stamped(sender: RadioId, ask: OffgridMessage) = OffgridCodec.encode(stamper.stamp(EXIT, sender, ask))
 
-    private suspend fun ExitRelay.open(sender: Long, tx: ByteArray, attempt: Int) {
+    private suspend fun ExitRelay.open(sender: RadioId, tx: ByteArray, attempt: Int) {
         val first = TxChunker.split(tx, TxChunker.MESH_MESSAGE_BYTES, attempt).first()
         assertNull(hear(sender, stamped(sender, OffgridMessage.Open(first.sessionId, first.count, attempt, first.network))))
     }
 
-    private suspend fun ExitRelay.parts(sender: Long, tx: ByteArray, attempt: Int): OffgridMessage? {
+    private suspend fun ExitRelay.parts(sender: RadioId, tx: ByteArray, attempt: Int): OffgridMessage? {
         var reply: OffgridMessage? = null
         for (part in TxChunker.split(tx, TxChunker.MESH_MESSAGE_BYTES, attempt)) reply = hear(sender, OffgridCodec.encode(part))
         return reply
     }
 
-    private suspend fun ExitRelay.send(sender: Long, tx: ByteArray): OffgridMessage? {
+    private suspend fun ExitRelay.send(sender: RadioId, tx: ByteArray): OffgridMessage? {
         val attempt = ++attempts
         open(sender, tx, attempt)
         return parts(sender, tx, attempt)
     }
 
-    private suspend fun ExitRelay.status(sender: Long) = hear(sender, stamped(sender, OffgridMessage.StatusAsk(++attempts)))
+    private suspend fun ExitRelay.status(sender: RadioId) = hear(sender, stamped(sender, OffgridMessage.StatusAsk(++attempts)))
 
     /** [count] radios never seen before each send a transaction the bitcoin network has already. */
-    private suspend fun ExitRelay.flood(count: Int, from: Long = STRANGERS): Int = (0 until count).count {
+    private suspend fun ExitRelay.flood(count: Int, from: RadioId = STRANGERS): Int = (0 until count).count {
         val tx = transaction(seed = 40 + it)
         server.known += tx.toHexString()
         send(from + it, tx) is OffgridMessage.Sent
@@ -171,14 +173,14 @@ class ExitRelayPayerTest {
     @Test
     fun `the coins remembered are the last ones that earned a place`() {
         val payers = Payers(max = 4, maxCoins = 2)
-        payers.note(1, listOf("a"))
-        payers.note(2, listOf("b"))
-        payers.note(3, listOf("c"))
+        payers.note(mesh(1), listOf("a"))
+        payers.note(mesh(2), listOf("b"))
+        payers.note(mesh(3), listOf("c"))
 
-        payers.note(4, listOf("b"))
-        assertFalse(4L in payers)
-        payers.note(4, listOf("a"))
-        assertTrue("the oldest one was let go", 4L in payers)
+        payers.note(mesh(4), listOf("b"))
+        assertFalse(mesh(4) in payers)
+        payers.note(mesh(4), listOf("a"))
+        assertTrue("the oldest one was let go", mesh(4) in payers)
     }
 
     @Test
@@ -343,9 +345,9 @@ class ExitRelayPayerTest {
 
     private companion object {
         const val SLOW_TEST_MS = 14_000L
-        const val EXIT = 0xE817L
-        const val STRANGERS = 0x1000L
-        const val FRESH = 0x2000L
+        val EXIT = mesh(0xE817L)
+        val STRANGERS = mesh(0x1000L)
+        val FRESH = mesh(0x2000L)
         const val BITS = 8
         const val WALL_MS = 1_800_000_000_000L
         val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)

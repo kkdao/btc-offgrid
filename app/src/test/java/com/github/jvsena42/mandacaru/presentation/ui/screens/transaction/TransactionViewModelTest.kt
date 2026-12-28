@@ -25,6 +25,8 @@ import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -742,7 +744,7 @@ class TransactionViewModelTest {
     )
 
     private companion object {
-        const val EXIT = 0x0000_00E1L
+        val EXIT = mesh(0x0000_00E1L)
         const val TXID_BYTES = 32
         val NODE = com.github.jvsena42.mandacaru.domain.floresta.RunningNode("BITCOIN", "8332", java.io.File("cookie"))
         const val RADIO_TX_HEX = "0200000001aabbccdd"

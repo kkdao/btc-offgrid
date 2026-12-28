@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.radioStepFraction
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.radioStepText
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class OffgridSenderStampTest {
     private val stamper = Stamper(BITS, { WALL_MS }, EmptyCoroutineContext)
     private val sender = OffgridSender(link, OffgridNetwork.SIGNET, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT }, stamper = stamper)
 
-    private val exit = 0xE817L
+    private val exit = mesh(0xE817L)
     private val rawTx = ByteArray(300) { (it * 7).toByte() }
     private val txid = ByteArray(OffgridCodec.TXID_BYTES) { it.toByte() }
     private val sessionId = TxChunker.sessionIdOf(rawTx)
@@ -44,7 +45,7 @@ class OffgridSenderStampTest {
     private fun sentMessages() = link.sent.map { OffgridCodec.decode(it.second) }
 
     /** The stamp on [message] counts for a message from radio [from] to the exit. */
-    private fun assertStampCounts(message: OffgridMessage?, from: Long = OWN) {
+    private fun assertStampCounts(message: OffgridMessage?, from: RadioId = OWN) {
         assertTrue("$message", message is OffgridMessage.Stamped)
         assertTrue(Stamps.zeroBits(Stamps.work(exit, from, message as OffgridMessage.Stamped)) >= BITS)
         assertEquals(WALL_MS / 1000, message.stamp.time)
@@ -322,8 +323,8 @@ class OffgridSenderStampTest {
     }
 
     private companion object {
-        const val OWN = 0x5E4DL
-        const val OTHER = 0x07E4L
+        val OWN = mesh(0x5E4DL)
+        val OTHER = mesh(0x07E4L)
         const val TIMEOUT_MS = 60_000L
         const val ATTEMPT = 0x1234
         const val BITS = 12

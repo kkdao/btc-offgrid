@@ -10,6 +10,8 @@ import com.github.jvsena42.mandacaru.domain.scan.UnsignedTransactionException
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -27,8 +29,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class, ExperimentalStdlibApi::class)
 class ExitRunnerTest {
 
-    private val senderId = 0x5E4DL
-    private val exitId = 0xE817L
+    private val senderId = mesh(0x5E4DL)
+    private val exitId = mesh(0xE817L)
     private val senderRadio = FakeRadioLink(senderId)
     private val exitRadio = FakeRadioLink(exitId)
 
@@ -154,7 +156,7 @@ class ExitRunnerTest {
     fun `junk from a stranger gets no answer and reaches no node`() = runTest {
         startExit()
 
-        exitRadio.receive(0xBADL, ByteArray(60) { 0x5A })
+        exitRadio.receive(mesh(0xBADL), ByteArray(60) { 0x5A })
         runCurrent()
 
         assertTrue(exitRadio.sent.isEmpty())
@@ -170,7 +172,7 @@ class ExitRunnerTest {
         }
         // A stranger's transaction whose answer is never acknowledged.
         val other = ByteArray(100) { (it + 3).toByte() }
-        for (part in TxChunker.split(other, TxChunker.MESH_MESSAGE_BYTES)) exitRadio.receive(0xBADL, OffgridCodec.encode(part))
+        for (part in TxChunker.split(other, TxChunker.MESH_MESSAGE_BYTES)) exitRadio.receive(mesh(0xBADL), OffgridCodec.encode(part))
         runCurrent()
 
         val report = sender.send(exitId, rawTx, txid)
@@ -313,7 +315,7 @@ class ExitRunnerTest {
 
     private companion object {
         val TXID = "ab".repeat(OffgridCodec.TXID_BYTES)
-        const val STRANGERS = 0x1000L
+        val STRANGERS = mesh(0x1000L)
 
         fun decoded(rawHex: String) = DecodedTransaction(
             rawHex = rawHex,

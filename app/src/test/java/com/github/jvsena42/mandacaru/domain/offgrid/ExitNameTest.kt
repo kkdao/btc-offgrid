@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.mesh
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,7 +18,7 @@ class ExitNameTest {
         assertEquals("Meshtastic 3ae1 btc exit", named)
         assertEquals(RADIO_NAME_MAX_BYTES, bytes(named!!))
         assertTrue(ExitName.isTagged(named))
-        assertTrue(RadioNode(1, named, hasKey = true).isNamedExit)
+        assertTrue(RadioNode(mesh(1), named, hasKey = true).isNamedExit)
     }
 
     @Test

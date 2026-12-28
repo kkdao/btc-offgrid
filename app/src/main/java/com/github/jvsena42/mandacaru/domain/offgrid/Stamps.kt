@@ -41,14 +41,15 @@ object Stamps {
     fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
 
     /** The seed for a stamp on [ask] made at [time], from radio [sender] to the exit radio [exit]. */
-    fun seed(exit: Long, sender: Long, ask: OffgridMessage, time: Long, digest: MessageDigest = sha256()): ByteArray {
+    fun seed(exit: RadioId, sender: RadioId, ask: OffgridMessage, time: Long, digest: MessageDigest = sha256()): ByteArray {
         digest.update(TAG.toByteArray(Charsets.UTF_8))
-        digest.update(ByteBuffer.allocate(2 * Int.SIZE_BYTES).putInt(exit.toInt()).putInt(sender.toInt()).array())
+        digest.update(exit.bytes())
+        digest.update(sender.bytes())
         return digest.digest(OffgridCodec.stampedBody(ask, time))
     }
 
     /** The hash that has to start with zero bits, for the stamp on [message]. */
-    fun work(exit: Long, sender: Long, message: OffgridMessage.Stamped): ByteArray {
+    fun work(exit: RadioId, sender: RadioId, message: OffgridMessage.Stamped): ByteArray {
         val digest = sha256()
         digest.update(seed(exit, sender, message.ask, message.stamp.time, digest))
         return digest.digest(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(message.stamp.nonce).array())
@@ -76,11 +77,11 @@ class Stamper(
     private val context: CoroutineContext = Dispatchers.Default,
 ) {
     /** [ask] with a stamp for the exit radio [exit], made by the radio [sender] now. */
-    suspend fun stamp(exit: Long, sender: Long, ask: OffgridMessage): OffgridMessage.Stamped =
+    suspend fun stamp(exit: RadioId, sender: RadioId, ask: OffgridMessage): OffgridMessage.Stamped =
         withContext(context) { search(exit, sender, ask) { ensureActive() } }
 
     /** Tries numbers until one fits. [stillWanted] throws once the caller has gone. */
-    private fun search(exit: Long, sender: Long, ask: OffgridMessage, stillWanted: () -> Unit): OffgridMessage.Stamped {
+    private fun search(exit: RadioId, sender: RadioId, ask: OffgridMessage, stillWanted: () -> Unit): OffgridMessage.Stamped {
         val digest = Stamps.sha256()
         val hash = ByteArray(Stamps.HASH_BYTES)
         var time = (nowMs() / MS_PER_SECOND).coerceIn(0, OffgridMessage.Stamp.MAX_TIME)
@@ -121,7 +122,7 @@ class Stamper(
  */
 class StampGate(
     /** The exit's own radio id, or null while no radio is connected: nothing is taken then. */
-    private val ownId: () -> Long?,
+    private val ownId: () -> RadioId?,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val bits: Int = Stamps.BITS,
     private val maxUsed: Int = MAX_USED,
@@ -131,7 +132,7 @@ class StampGate(
     private val used = LinkedHashMap<Long, Long>()
 
     /** Whether the stamp on [message], which came from the radio [sender], counts. One that does is used up. */
-    fun admits(sender: Long, message: OffgridMessage.Stamped): Boolean {
+    fun admits(sender: RadioId, message: OffgridMessage.Stamped): Boolean {
         val exit = ownId() ?: return refused(sender, NO_RADIO)
         // The work first: only then is the time in the stamp one its sender really wrote.
         val hash = Stamps.work(exit, sender, message)
@@ -148,7 +149,7 @@ class StampGate(
         return true
     }
 
-    private fun refused(sender: Long, why: String): Boolean {
+    private fun refused(sender: RadioId, why: String): Boolean {
         log?.add("Exit: ignored an ask from ${radioIdText(sender)}, $why")
         return false
     }

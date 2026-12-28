@@ -2,6 +2,8 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.feeRateTenths
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -99,6 +101,6 @@ class ExitFeeRatesTest {
     }
 
     private companion object {
-        const val EXIT = 0xE817L
+        val EXIT = mesh(0xE817L)
     }
 }

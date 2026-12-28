@@ -1,5 +1,7 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -15,15 +17,15 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 class StampsTest {
 
-    private val exit = 0xE817L
-    private val alice = 0xA11CEL
+    private val exit = mesh(0xE817L)
+    private val alice = mesh(0xA11CEL)
     private val ask = OffgridMessage.StatusAsk(7)
 
     /** Both phones' clock, in milliseconds. */
     private var now = NOW_MS
     private val stamper = Stamper(BITS, { now }, EmptyCoroutineContext)
 
-    private fun gate(own: Long? = exit, maxUsed: Int = StampGate.MAX_USED) = StampGate({ own }, { now }, BITS, maxUsed)
+    private fun gate(own: RadioId? = exit, maxUsed: Int = StampGate.MAX_USED) = StampGate({ own }, { now }, BITS, maxUsed)
 
     @Test
     fun `zero bits are counted from the first bit of the hash`() {
@@ -54,6 +56,19 @@ class StampsTest {
         assertEquals(20, Stamps.BITS)
         assertTrue(Stamps.zeroBits(Stamps.work(exit, alice, message)) >= 20)
         assertTrue(StampGate({ exit }, { now }).admits(alice, message))
+    }
+
+    /** The numbers were worked out apart from the app, so phones that already make stamps keep agreeing. */
+    @OptIn(ExperimentalStdlibApi::class)
+    @Test
+    fun `a stamp covers the ids of both radios as whole bytes, the same on every version`() = runTest {
+        val time = NOW_MS / 1000
+        val phone = checkNotNull(RadioId.reticulum("0123456789abcdef0123456789abcdef"))
+        val exitPhone = checkNotNull(RadioId.reticulum("00112233445566778899aabbccddeeff"))
+
+        assertEquals("f84c812f6c85fa464bc2d57309c59f36105b3d1517fcdf76a84373caaaaef4fa", Stamps.seed(exit, alice, ask, time).toHexString())
+        assertEquals(952128, Stamper(nowMs = { now }).stamp(exit, alice, ask).stamp.nonce)
+        assertEquals("045f706a1584bc574e7cf09cb53ef2bef9babcafbb293a1be5a9993f8206c886", Stamps.seed(exitPhone, phone, ask, time).toHexString())
     }
 
     @Test
@@ -167,7 +182,7 @@ class StampsTest {
     fun `the exit's log says why a stamp was not taken`() = runTest {
         val log = RadioLog(nowMs = { 0L })
         val message = stamper.stamp(exit, alice, ask)
-        fun logging(own: Long? = exit) = StampGate({ own }, { now }, BITS, log = log)
+        fun logging(own: RadioId? = exit) = StampGate({ own }, { now }, BITS, log = log)
 
         logging(own = null).admits(alice, message)
         logging().admits(alice, OffgridMessage.Stamped(ask, OffgridMessage.Stamp(message.stamp.time, message.stamp.nonce + 1)))

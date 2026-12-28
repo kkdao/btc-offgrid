@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.mesh
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -15,7 +16,7 @@ class TxChunkerTest {
         val outcomes = TxChunker.split(rawTx, maxMessageBytes).map { part ->
             // Through the bytes that go on the air, not only the objects.
             val decoded = OffgridCodec.decode(OffgridCodec.encode(part)) as OffgridMessage.TxPart
-            reassembler.accept(sender = 1L, part = decoded)
+            reassembler.accept(sender = mesh(1L), part = decoded)
         }
         return (outcomes.last() as TxReassembler.Outcome.Complete).rawTx
     }

@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import kotlinx.coroutines.withTimeoutOrNull
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
@@ -280,7 +281,7 @@ class TransactionViewModel(
     private suspend fun finishRadioSend(
         decoded: DecodedTransaction,
         draft: PendingSend.Draft?,
-        exit: Long,
+        exit: RadioId,
         report: OffgridSender.Report,
     ) {
         run {
@@ -463,7 +464,7 @@ class TransactionViewModel(
      * the person closes it or [txid] is sent: one outcome never hides another. The same text
      * again for the same transaction, way and [exit] (the radio exit that answered) adds nothing.
      */
-    private fun TransactionUiState.notice(txid: String, way: SendWay, text: String?, exit: Long? = null): TransactionUiState {
+    private fun TransactionUiState.notice(txid: String, way: SendWay, text: String?, exit: RadioId? = null): TransactionUiState {
         if (text.isNullOrEmpty()) return this
         val card = SendNotice(0, txid, way, text, exit)
         if (sendNotices.any { it.copy(id = 0) == card }) return this

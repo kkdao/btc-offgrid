@@ -24,6 +24,7 @@ import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import androidx.lifecycle.viewModelScope
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -1796,7 +1797,7 @@ class BuiltSendCheckTest {
 
     private companion object {
         val SIGNET_NODE = RunningNode("SIGNET", "38332", java.io.File("cookie"), "127.0.0.1:60601")
-        const val EXIT = 0x0000_0002L
+        val EXIT = mesh(0x0000_0002L)
         const val MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
         // BIP173's P2WPKH examples for testnets: neither is this wallet's.

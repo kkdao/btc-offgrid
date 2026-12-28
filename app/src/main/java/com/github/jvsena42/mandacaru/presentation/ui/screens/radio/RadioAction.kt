@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 
 sealed interface RadioAction {
     data object OnClickScan : RadioAction
@@ -20,14 +21,14 @@ sealed interface RadioAction {
 
     /** Use the server at [address] instead of mempool.space; empty goes back to mempool.space. */
     data class OnSaveOwnServer(val address: String) : RadioAction
-    data class OnPickExit(val radioId: Long) : RadioAction
+    data class OnPickExit(val radioId: RadioId) : RadioAction
 
     /** The user says [key], the one the warning was shown for, is the exit radio's own. */
-    data class OnTrustExitKey(val radioId: Long, val key: String) : RadioAction
+    data class OnTrustExitKey(val radioId: RadioId, val key: String) : RadioAction
     data object OnClickNewPairingCode : RadioAction
-    data class OnConfirmPairingCode(val radioId: Long, val code: Int) : RadioAction
+    data class OnConfirmPairingCode(val radioId: RadioId, val code: Int) : RadioAction
     data object OnCancelPairingCode : RadioAction
-    data class OnPickRegion(val radioId: Long, val region: String) : RadioAction
+    data class OnPickRegion(val radioId: RadioId, val region: String) : RadioAction
 
     /** What the user does about the connected radio's name. */
     sealed interface Name : RadioAction
@@ -39,6 +40,6 @@ sealed interface RadioAction {
     data object OnClickTakeExitNameOff : Name
 
     /** Write [name], the one shown, to the radio [radioId] it was shown for. */
-    data class OnConfirmName(val radioId: Long, val name: String) : Name
+    data class OnConfirmName(val radioId: RadioId, val name: String) : Name
     data object OnCancelName : Name
 }

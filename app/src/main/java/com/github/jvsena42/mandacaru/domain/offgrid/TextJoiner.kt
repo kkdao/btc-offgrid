@@ -32,10 +32,10 @@ class TextJoiner(
     }
 
     /** Keyed by the sender's radio id, oldest first. */
-    private val joining = LinkedHashMap<Long, Joining>()
+    private val joining = LinkedHashMap<RadioId, Joining>()
 
     @OptIn(ExperimentalStdlibApi::class)
-    fun accept(sender: Long, text: String): Outcome {
+    fun accept(sender: RadioId, text: String): Outcome {
         val now = nowMs()
         joining.entries.removeAll { now - it.value.startedMs >= KEEP_MS }
         val words = text.trim().lowercase().split(Regex("\\s+"), limit = 2)

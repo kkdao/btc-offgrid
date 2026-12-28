@@ -59,25 +59,25 @@ class ExitRelay(
      * How often a sender was answered without anything going to the node. Never what limits
      * it, so losing this record frees nobody.
      */
-    private class SenderState(val sender: Long) {
+    private class SenderState(val sender: RadioId) {
         var toldBusy = false
         val repeatsMs = ArrayDeque<Long>()
     }
 
-    private class Attempt(val atMs: Long, val sender: Long, val isText: Boolean, val isPayer: Boolean)
+    private class Attempt(val atMs: Long, val sender: RadioId, val isText: Boolean, val isPayer: Boolean)
 
     /** The radios whose last send here was a new payment, noted only while stamps are asked for. */
     private val payers = Payers(if (stamps == null) 0 else MAX_PAYERS) { web?.isSwitchedOn == true }
 
     /** Whether the last send of [sender] here was a new payment, so that places are kept for it. */
-    fun isPayer(sender: Long): Boolean = sender in payers
+    fun isPayer(sender: RadioId): Boolean = sender in payers
 
     /**
      * The answer to one press the exit took, kept apart from [senders] so no crowd pushes it
      * out. [attempt] names the press and [network] the network it was meant for.
      */
     private class Kept(
-        val sender: Long,
+        val sender: RadioId,
         val sessionId: Int,
         val attempt: Int,
         val network: Int,
@@ -112,7 +112,7 @@ class ExitRelay(
      * the joining and the words differ. Null when there is nothing to say.
      */
     @OptIn(ExperimentalStdlibApi::class)
-    suspend fun answerText(sender: Long, text: String): TextAnswer? {
+    suspend fun answerText(sender: RadioId, text: String): TextAnswer? {
         // Another exit's words: answering them would have two exits answer each other without end.
         if (EXIT_WORDS.any { text.startsWith(it) }) return null
         val joined = textJoiner.accept(sender, text)
@@ -158,7 +158,7 @@ class ExitRelay(
     }
 
     /** Keyed by the sender's radio id, oldest first. */
-    private val senders = LinkedHashMap<Long, SenderState>()
+    private val senders = LinkedHashMap<RadioId, SenderState>()
 
     /** Every transaction handed on inside the window, with who sent it: both limits count from here. */
     private val recentAttempts = ArrayDeque<Attempt>()
@@ -186,7 +186,7 @@ class ExitRelay(
     private val maybeSent = MaybeSent()
 
     /** One press of a sender: its session id, attempt and network. */
-    private data class Press(val sender: Long, val sessionId: Int, val attempt: Int, val network: Int)
+    private data class Press(val sender: RadioId, val sessionId: Int, val attempt: Int, val network: Int)
 
     /**
      * The presses handed on, told "too many requests" or told that nobody opened them. None is
@@ -220,10 +220,10 @@ class ExitRelay(
      * @param sender the radio id the message came from.
      * @return the bytes to send back to [sender], or null when there is nothing to say.
      */
-    suspend fun onMessage(sender: Long, bytes: ByteArray): ByteArray? = answer(sender, bytes)?.bytes
+    suspend fun onMessage(sender: RadioId, bytes: ByteArray): ByteArray? = answer(sender, bytes)?.bytes
 
     /** As [onMessage], and says which kind of answer it is. */
-    suspend fun answer(sender: Long, bytes: ByteArray): Answer? {
+    suspend fun answer(sender: RadioId, bytes: ByteArray): Answer? {
         val decoded = OffgridCodec.decode(bytes)
         val gate = stamps
         // With stamps asked for, two things get past here and nothing else: an ask whose stamp
@@ -242,7 +242,7 @@ class ExitRelay(
     }
 
     /** The answer to an ask for a transaction's answer, to the opening of a send, or to one of its parts. */
-    private suspend fun txAnswer(sender: Long, message: OffgridMessage): Answer? {
+    private suspend fun txAnswer(sender: RadioId, message: OffgridMessage): Answer? {
         val network = networkOf(message)
         val press = Press(sender, message.sessionId, message.attempt, network)
         val answered = keptAnswer(sender, message.sessionId, message.attempt, network)
@@ -293,7 +293,7 @@ class ExitRelay(
      * had its answer and hears nothing more. A transaction the node may have taken, from
      * whichever press or radio, gets no such answer.
      */
-    private fun notOpenedAnswer(sender: Long, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
+    private fun notOpenedAnswer(sender: RadioId, part: OffgridMessage.TxPart, joined: TxReassembler.Outcome): Answer? {
         if (joined != TxReassembler.Outcome.Dropped(TxReassembler.DropReason.NOT_OPENED)) return null
         val press = Press(sender, part.sessionId, part.attempt, part.network)
         if (part.index != part.count - 1 || press in ended || maybeSent.has(part.sessionId, part.network)) return null
@@ -309,7 +309,7 @@ class ExitRelay(
      * "sent" from any of its presses: that one is true for every press meant for the same
      * [network], and for no other.
      */
-    private fun keptAnswer(sender: Long, sessionId: Int, attempt: Int, network: Int): Kept? {
+    private fun keptAnswer(sender: RadioId, sessionId: Int, attempt: Int, network: Int): Kept? {
         val now = nowMs()
         kept.removeAll { now - it.takenMs >= KEEP_ANSWER_MS }
         val ofTransaction = kept.filter { it.sender == sender && it.sessionId == sessionId && it.network == network }
@@ -321,7 +321,7 @@ class ExitRelay(
      * Which network the node on this phone runs, or that none runs: what a transaction sent
      * now would meet. It hands nothing to the node, so it is paid from [extraAnswers].
      */
-    private fun statusAnswer(sender: Long, attempt: Int): Answer? {
+    private fun statusAnswer(sender: RadioId, attempt: Int): Answer? {
         val nodeNetwork = runningNode()?.let { OffgridNetwork.fromName(it.network) }
         val status = OffgridMessage.Status(attempt, nodeNetwork?.code ?: OffgridMessage.Status.NO_NODE)
         val state = stateFor(sender)
@@ -345,7 +345,7 @@ class ExitRelay(
      * and the lookup shares the server tests' time budget, so asks can't hold up sends.
      */
     @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun confirmAnswer(sender: Long, ask: OffgridMessage.ConfirmAsk): Answer? {
+    private suspend fun confirmAnswer(sender: RadioId, ask: OffgridMessage.ConfirmAsk): Answer? {
         val state = stateFor(sender)
         val now = nowMs()
         pruneRepeats(state, now)
@@ -428,7 +428,7 @@ class ExitRelay(
         while (state.repeatsMs.isNotEmpty() && now - state.repeatsMs.first() >= WINDOW_MS) state.repeatsMs.removeFirst()
     }
 
-    private fun stateFor(sender: Long): SenderState =
+    private fun stateFor(sender: RadioId): SenderState =
         senders[sender] ?: SenderState(sender).also {
             if (senders.size >= MAX_TRACKED_SENDERS) senders.remove(senders.keys.first())
             senders[sender] = it
@@ -439,7 +439,7 @@ class ExitRelay(
      * [MAX_TEXT_ATTEMPTS_PER_WINDOW] of the window's places, and the rest stay for stamped senders.
      * Of all places [PAYER_PLACES_PER_WINDOW] are kept for [payers] while there are any.
      */
-    private fun withinLimits(sender: Long, isText: Boolean = false): Boolean {
+    private fun withinLimits(sender: RadioId, isText: Boolean = false): Boolean {
         val now = nowMs()
         while (recentAttempts.isNotEmpty() && now - recentAttempts.first().atMs >= WINDOW_MS) {
             recentAttempts.removeFirst()
@@ -451,7 +451,7 @@ class ExitRelay(
         return senderIsFree && !textsAreFull && !othersAreFull && recentAttempts.size < MAX_ATTEMPTS_PER_WINDOW
     }
 
-    private fun noteAttempt(sender: Long, state: SenderState, takenMs: Long, isText: Boolean = false) {
+    private fun noteAttempt(sender: RadioId, state: SenderState, takenMs: Long, isText: Boolean = false) {
         state.toldBusy = false
         recentAttempts.addLast(Attempt(takenMs, sender, isText, sender in payers))
     }
@@ -460,7 +460,7 @@ class ExitRelay(
      * "Too many requests" and repeated answers cost airtime and hand nothing to the node. A new
      * radio id gets a fresh sender record, so they are also limited for all senders together.
      */
-    private fun withinExtraAnswers(sender: Long, isText: Boolean = false): Boolean {
+    private fun withinExtraAnswers(sender: RadioId, isText: Boolean = false): Boolean {
         val now = nowMs()
         if (extraAnswers.room(sender, now) < 1) return false
         // An answer to a text was paid for by no stamp: while stamps are asked for, texts get
@@ -475,7 +475,7 @@ class ExitRelay(
     }
 
     /** Takes one of the repeats kept for transactions the node took or may have taken, when one is left. */
-    private fun withinNodeRepeats(sender: Long): Boolean {
+    private fun withinNodeRepeats(sender: RadioId): Boolean {
         val now = nowMs()
         if (nodeRepeats.room(sender, now) < 1) return false
         nodeRepeats.note(sender, now)

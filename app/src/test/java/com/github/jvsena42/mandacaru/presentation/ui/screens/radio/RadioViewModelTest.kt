@@ -19,6 +19,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CompletableDeferred
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import kotlinx.coroutines.CoroutineScope
@@ -953,7 +954,7 @@ class RadioViewModelTest {
         idle()
 
         assertEquals(listOf(Triple(RADIO, "Hilltop station number one", "Hilltop station btc exit")), link.nameWrites)
-        assertEquals("$RADIO Hilltop station number one", prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
+        assertEquals("${RADIO.stored()} Hilltop station number one", prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
         assertNull(state.nameOffer)
         assertFalse(state.isSettingName)
         assertTrue(state.nameMessage, state.nameMessage.contains("\"Hilltop station btc exit\" was sent to radio !a1b2c3d4, which restarts now"))
@@ -1605,7 +1606,7 @@ class RadioViewModelTest {
     @Test
     fun `a kept name that cannot be read is not taken for none kept`() {
         exitWithRadioNamed("Hilltop station btc exit")
-        prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES] = "$RADIO Hilltop station number one"
+        prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES] = "${RADIO.stored()} Hilltop station number one"
         prefs.failReads = true
 
         viewModel.onAction(RadioAction.OnClickTakeExitNameOff)
@@ -1990,10 +1991,10 @@ class RadioViewModelTest {
     }
 
     private companion object {
-        const val EXIT = 0x0000_00E1L
+        val EXIT = mesh(0x0000_00E1L)
         const val CODE = 482_913
-        const val RADIO = 0xA1B2C3D4L
-        const val OTHER_RADIO = 0x0BADF00DL
-        const val OTHER_EXIT = 0x0000_00E2L
+        val RADIO = mesh(0xA1B2C3D4L)
+        val OTHER_RADIO = mesh(0x0BADF00DL)
+        val OTHER_EXIT = mesh(0x0000_00E2L)
     }
 }

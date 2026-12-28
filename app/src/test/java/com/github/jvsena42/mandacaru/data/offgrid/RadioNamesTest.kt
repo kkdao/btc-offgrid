@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,40 +18,40 @@ class RadioNamesTest {
 
     @Test
     fun `a kept name is read back for its radio only, also by a new start of the app`() = runTest {
-        assertTrue(names.save(0xA1L, "Hilltop station number one"))
-        assertTrue(names.save(0xB2L, "Valley"))
+        assertTrue(names.save(mesh(0xA1L), "Hilltop station number one"))
+        assertTrue(names.save(mesh(0xB2L), "Valley"))
 
-        assertEquals("Hilltop station number one", RadioNames(prefs).saved(0xA1L))
-        assertEquals("Valley", names.saved(0xB2L))
-        assertNull(names.saved(0xC3L))
+        assertEquals("Hilltop station number one", RadioNames(prefs).saved(mesh(0xA1L)))
+        assertEquals("Valley", names.saved(mesh(0xB2L)))
+        assertNull(names.saved(mesh(0xC3L)))
     }
 
     @Test
     fun `a newer name for the same radio takes the older one's place`() = runTest {
-        assertTrue(names.save(0xA1L, "First"))
-        assertTrue(names.save(0xA1L, "Second name"))
+        assertTrue(names.save(mesh(0xA1L), "First"))
+        assertTrue(names.save(mesh(0xA1L), "Second name"))
 
-        assertEquals("Second name", names.saved(0xA1L))
+        assertEquals("Second name", names.saved(mesh(0xA1L)))
     }
 
     @Test
     fun `a tagged, blank or two line name is not kept, and the one kept before stays`() = runTest {
-        assertTrue(names.save(0xA1L, "Hilltop"))
+        assertTrue(names.save(mesh(0xA1L), "Hilltop"))
 
-        assertFalse(names.save(0xA1L, "Hilltop btc exit"))
-        assertFalse(names.save(0xA1L, " "))
-        assertFalse(names.save(0xA1L, "Hill\ntop"))
+        assertFalse(names.save(mesh(0xA1L), "Hilltop btc exit"))
+        assertFalse(names.save(mesh(0xA1L), " "))
+        assertFalse(names.save(mesh(0xA1L), "Hill\ntop"))
 
-        assertEquals("Hilltop", names.saved(0xA1L))
+        assertEquals("Hilltop", names.saved(mesh(0xA1L)))
     }
 
     @Test
     fun `storage that cannot be read keeps nothing and says so`() = runTest {
         prefs.failReads = true
 
-        assertFalse(names.save(0xA1L, "Hilltop"))
+        assertFalse(names.save(mesh(0xA1L), "Hilltop"))
         // Not "none kept": the caller must not take a failed read for a radio with no kept name.
-        assertTrue(runCatching { names.saved(0xA1L) }.isFailure)
+        assertTrue(runCatching { names.saved(mesh(0xA1L)) }.isFailure)
         assertNull(prefs.strings[PreferenceKeys.OFFGRID_RADIO_NAMES])
     }
 
@@ -60,6 +61,6 @@ class RadioNamesTest {
             override suspend fun setString(key: PreferenceKeys, value: String) = Unit
         }
 
-        assertFalse(RadioNames(dropsWrites).save(0xA1L, "Hilltop"))
+        assertFalse(RadioNames(dropsWrites).save(mesh(0xA1L), "Hilltop"))
     }
 }

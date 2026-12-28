@@ -19,7 +19,7 @@ class ExitSends(private val nowMs: () -> Long = System::currentTimeMillis) {
      * or the exit stopped it. [stopped] when the server's test stopped it and nothing was
      * broadcast. [note] is a fixed phrase about the server's test, "" when it allowed it.
      */
-    data class Sent(val txid: String, val from: Long, val atMs: Long, val stopped: Boolean = false, val note: String = "")
+    data class Sent(val txid: String, val from: RadioId, val atMs: Long, val stopped: Boolean = false, val note: String = "")
 
     private val _list = MutableStateFlow<List<Sent>>(emptyList())
     val list: StateFlow<List<Sent>> = _list.asStateFlow()
@@ -36,7 +36,7 @@ class ExitSends(private val nowMs: () -> Long = System::currentTimeMillis) {
      * Waits for room rather than drop a send its notification has not shown yet. A stopped one
      * goes in the list only: nothing was sent, so nothing is notified.
      */
-    suspend fun add(txid: String, from: Long, stopped: Boolean = false, note: String = "") {
+    suspend fun add(txid: String, from: RadioId, stopped: Boolean = false, note: String = "") {
         val sent = Sent(txid, from, nowMs(), stopped, note)
         _list.update { (listOf(sent) + it).take(MAX_SENDS) }
         if (!stopped) _new.emit(sent)

@@ -5,6 +5,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
@@ -98,9 +99,9 @@ class MeshtasticRadioLink(
     private val log: RadioLog,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     /** Whether a key, as hex, may be used for an exit: asked before every message to one, on the key it would use. */
-    private val checkKey: suspend (Long, String) -> KeyCheck = { _, _ -> KeyCheck.OK },
+    private val checkKey: suspend (RadioId, String) -> KeyCheck = { _, _ -> KeyCheck.OK },
     /** Whether a radio's message used another key, as hex, than the one kept for it. */
-    private val isOtherKey: (Long, String) -> Boolean = { _, _ -> false },
+    private val isOtherKey: (RadioId, String) -> Boolean = { _, _ -> false },
 ) : RadioLink {
 
     private val _state = MutableStateFlow<RadioState>(RadioState.Disconnected)
@@ -182,17 +183,18 @@ class MeshtasticRadioLink(
         log.add("Radio: disconnected")
     }
 
-    override suspend fun send(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, checkKey)
+    override suspend fun send(to: RadioId, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, checkKey)
 
-    override suspend fun answer(to: Long, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, ANY_KEY)
+    override suspend fun answer(to: RadioId, bytes: ByteArray): SendResult = sendOn(to, bytes, PortNum.PRIVATE_APP, ANY_KEY)
 
-    override suspend fun sendText(to: Long, text: String): SendResult =
+    override suspend fun sendText(to: RadioId, text: String): SendResult =
         sendOn(to, text.toByteArray(Charsets.UTF_8), PortNum.TEXT_MESSAGE_APP, ANY_KEY)
 
-    private suspend fun sendOn(to: Long, bytes: ByteArray, port: PortNum, check: suspend (Long, String) -> KeyCheck): SendResult {
+    private suspend fun sendOn(to: RadioId, bytes: ByteArray, port: PortNum, check: suspend (RadioId, String) -> KeyCheck): SendResult {
         val current = client?.takeIf { it.connection.value is ConnectionState.Connected }
             ?: return SendResult.Failed(SendFailureReason.NOT_CONNECTED)
-        val target = NodeId(to.toInt())
+        // An exit picked while the other kind of radio was in use is no Meshtastic radio.
+        val target = to.meshtasticNumber?.let(::NodeId) ?: return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
         val key = runSuspendCatching { current.nodeSnapshot()[target]?.user?.public_key }.getOrNull()
         keyRefusal(to, key, check)?.let { return it }
         key ?: return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
@@ -205,7 +207,7 @@ class MeshtasticRadioLink(
      * The library first reads the radio's Bluetooth settings and sends nothing when that fails,
      * so whether the new settings were built tells a change never sent from one that may have left.
      */
-    override suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult {
+    override suspend fun setPairingCode(radioId: RadioId, code: Int): RadioSettingResult {
         val current = connectedTo(radioId) ?: return RadioSettingResult.NOT_SENT
         var built = false
         val result = runSuspendCatching {
@@ -223,7 +225,7 @@ class MeshtasticRadioLink(
      * Sets [region] on the connected radio, when it is [radioId]. Like the pairing code, the
      * library reads the radio's own radio settings first and changes only the region in them.
      */
-    override suspend fun setRegion(radioId: Long, region: String): RadioSettingResult {
+    override suspend fun setRegion(radioId: RadioId, region: String): RadioSettingResult {
         val code = REGIONS.firstOrNull { it.name == region } ?: return RadioSettingResult.NOT_SENT
         val current = connectedTo(radioId) ?: return RadioSettingResult.NOT_SENT
         var built = false
@@ -242,7 +244,7 @@ class MeshtasticRadioLink(
      * After a write that may have left, the name counts as not read until the next connection.
      */
     override suspend fun rename(
-        radioId: Long,
+        radioId: RadioId,
         from: String,
         to: String,
         isStillWanted: () -> Boolean,
@@ -258,7 +260,7 @@ class MeshtasticRadioLink(
     }
 
     /** The client, while it is connected to the radio [radioId]. */
-    private fun connectedTo(radioId: Long): RadioClient? =
+    private fun connectedTo(radioId: RadioId): RadioClient? =
         client?.takeIf { it.connection.value is ConnectionState.Connected && _ownRadio.value?.id == radioId }
 
     /**
@@ -410,7 +412,7 @@ class MeshtasticRadioLink(
         return OwnRadio(
             nameRead = nameRead.name,
             isNameAnswered = nameRead.isAnswered,
-            id = unsigned(node.num),
+            id = radioIdOf(node.num),
             name = nameOf(node),
             region = regionOf(config?.configs?.firstNotNullOfOrNull { it.lora }),
             pairing = pairingOf(bluetooth),
@@ -419,7 +421,7 @@ class MeshtasticRadioLink(
     }
 
     private fun toRadioNode(node: NodeInfo) = RadioNode(
-        id = unsigned(node.num),
+        id = radioIdOf(node.num),
         name = nameOf(node),
         hasKey = node.user?.public_key?.size == PUBLIC_KEY_BYTES,
         lastHeard = lastHeardOf(node.last_heard),
@@ -427,7 +429,7 @@ class MeshtasticRadioLink(
     )
 
     private fun nameOf(node: NodeInfo): String =
-        cleanRadioName(node.user?.long_name) ?: radioIdText(unsigned(node.num))
+        cleanRadioName(node.user?.long_name) ?: radioIdText(radioIdOf(node.num))
 
     private fun toSendResult(error: Throwable): SendResult.Failed = when (error) {
         is MeshtasticException.NotConnected -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
@@ -440,14 +442,14 @@ class MeshtasticRadioLink(
         private const val PUBLIC_KEY_BYTES = 32
 
         // An exit answers whoever wrote to it: the key is that radio's own business.
-        private val ANY_KEY: suspend (Long, String) -> KeyCheck = { _, _ -> KeyCheck.OK }
+        private val ANY_KEY: suspend (RadioId, String) -> KeyCheck = { _, _ -> KeyCheck.OK }
 
         /** Whether [message] used the key kept for the radio it names, or none is kept or said. */
-        fun isFromKnownKey(message: RadioMessage, isOtherKey: (Long, String) -> Boolean): Boolean =
+        fun isFromKnownKey(message: RadioMessage, isOtherKey: (RadioId, String) -> Boolean): Boolean =
             message.key.isEmpty() || !isOtherKey(message.from, message.key)
 
         /** Why nothing may go to radio [to] with [key], or null when that is the key to use. */
-        suspend fun keyRefusal(to: Long, key: ByteString?, check: suspend (Long, String) -> KeyCheck): SendResult.Failed? {
+        suspend fun keyRefusal(to: RadioId, key: ByteString?, check: suspend (RadioId, String) -> KeyCheck): SendResult.Failed? {
             if (key == null || key.size != PUBLIC_KEY_BYTES) return SendResult.Failed(SendFailureReason.KEY_UNKNOWN)
             return when (check(to, key.hex())) {
                 KeyCheck.OK -> null
@@ -458,7 +460,6 @@ class MeshtasticRadioLink(
 
         /** 2024-01-01, in seconds since 1970: no real "last heard" time is older than this app. */
         private const val EARLIEST_REAL_TIME = 1_704_067_200L
-        private const val UNSIGNED_MASK = 0xFFFFFFFFL
         private val CONNECT_TIMEOUT = 90.seconds
         private val CLOSE_TIMEOUT = 10.seconds
         private const val NOT_CONFIRMED = "The other radio did not confirm it; a relay radio may have passed it on"
@@ -475,7 +476,7 @@ class MeshtasticRadioLink(
             Routing.Error.PKI_SEND_FAIL_PUBLIC_KEY,
         )
 
-        fun unsigned(nodeNum: Int): Long = nodeNum.toLong() and UNSIGNED_MASK
+        fun radioIdOf(nodeNum: Int): RadioId = RadioId.meshtastic(nodeNum.toLong())
 
         /** The region in the radio settings [lora]; null while they have not arrived. */
         fun regionOf(lora: LoRaConfig?): String? = lora?.region?.name
@@ -617,7 +618,7 @@ class MeshtasticRadioLink(
             val isForThisRadio = ownNodeNum != null && packet.to == ownNodeNum && packet.from != ownNodeNum
             if (data.portnum != port || !isForThisRadio) return null
             return RadioMessage(
-                from = unsigned(packet.from),
+                from = radioIdOf(packet.from),
                 bytes = data.payload.toByteArray(),
                 encrypted = packet.pki_encrypted,
                 // The radio fills this in with the key it decrypted the message with.

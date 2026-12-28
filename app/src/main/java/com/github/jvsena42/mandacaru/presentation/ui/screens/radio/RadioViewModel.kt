@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
@@ -49,10 +50,10 @@ class RadioViewModel(
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
-    private data class PairingOffer(val radioId: Long, val code: Int, val address: String?)
+    private data class PairingOffer(val radioId: RadioId, val code: Int, val address: String?)
 
     /** What the screen says about a code tried on the radio [radioId]; it names the code. */
-    private data class PairingResult(val radioId: Long, val address: String?, val text: String)
+    private data class PairingResult(val radioId: RadioId, val address: String?, val text: String)
 
     /** What only this screen knows: the running scan and whether a restart is owed. */
     private data class Local(
@@ -216,7 +217,7 @@ class RadioViewModel(
         if (isExit && nodeIsOff) local.update { it.copy(needsRestart = true) }
     }
 
-    private fun pickExit(radioId: Long) {
+    private fun pickExit(radioId: RadioId) {
         val node = link.nodes.value.firstOrNull { it.id == radioId }
         val pick = ++picks
         viewModelScope.launch {
@@ -235,7 +236,7 @@ class RadioViewModel(
         }
     }
 
-    private fun trustExitKey(radioId: Long, key: String) {
+    private fun trustExitKey(radioId: RadioId, key: String) {
         val keys = exitKeys ?: return
         viewModelScope.launch {
             // One step, not stopped half way when this screen goes away: a key saved with what the
@@ -277,7 +278,7 @@ class RadioViewModel(
     }
 
     /** Sets the region the user picked; one write to the radio at a time, whatever the setting. */
-    private fun setRegion(radioId: Long, region: String) {
+    private fun setRegion(radioId: RadioId, region: String) {
         if (isWritingSetting(local.value)) return
         val address = local.value.connectedAddress
         local.update { it.copy(isSettingRegion = true, regionMessage = "") }
@@ -336,7 +337,7 @@ class RadioViewModel(
      * The offer for a radio that gave [from] as its name; null when there is nothing to write
      * for it. Throws when the name kept for it cannot be read.
      */
-    private suspend fun nameOfferOf(radioId: Long, from: String, isTakeOff: Boolean, address: String?): RadioNameOffer? {
+    private suspend fun nameOfferOf(radioId: RadioId, from: String, isTakeOff: Boolean, address: String?): RadioNameOffer? {
         // Nothing to take off: the kept name is not read for it.
         if (isTakeOff && !ExitName.isTagged(from)) return null
         val to = if (isTakeOff) ExitName.untagged(from, names?.saved(radioId)) else ExitName.tagged(from)
@@ -349,7 +350,7 @@ class RadioViewModel(
      * radio is asked for its name again right before the write: when it gives another one than
      * the offer was worked out from, nothing is written and the new offer is shown.
      */
-    private fun setName(shownRadioId: Long, shownName: String) {
+    private fun setName(shownRadioId: RadioId, shownName: String) {
         // Only an offer that is on the tab can be confirmed.
         val offer = shownOffer(local.value.nameOffer, link.ownRadio.value, settings.exitMode.value)
             ?.takeIf { it.radioId == shownRadioId && it.to == shownName } ?: return
@@ -408,7 +409,7 @@ class RadioViewModel(
      * Sets the code the user was shown. The code never goes to the log, which users copy and
      * share; only the screen shows it.
      */
-    private fun setPairingCode(shownRadioId: Long, shownCode: Int) {
+    private fun setPairingCode(shownRadioId: RadioId, shownCode: Int) {
         // Only the code on screen, for the radio on screen, when the user tapped is ever set.
         val offer = local.value.pairingOffer?.takeIf { it.radioId == shownRadioId && it.code == shownCode } ?: return
         if (isWritingSetting(local.value)) return
@@ -497,7 +498,7 @@ class RadioViewModel(
 
     companion object {
         /** What the screen says after a pairing code was tried; the only place the code is shown again. */
-        fun pairingMessage(result: RadioSettingResult, radioId: Long, code: Int): String {
+        fun pairingMessage(result: RadioSettingResult, radioId: RadioId, code: Int): String {
             val radio = radioIdText(radioId)
             return when (result) {
                 RadioSettingResult.SENT ->
@@ -514,7 +515,7 @@ class RadioViewModel(
         }
 
         /** What the screen says after a region was tried. */
-        fun regionMessage(result: RadioSettingResult, radioId: Long, region: String): String {
+        fun regionMessage(result: RadioSettingResult, radioId: RadioId, region: String): String {
             val radio = radioIdText(radioId)
             return when (result) {
                 RadioSettingResult.SENT ->
@@ -579,7 +580,7 @@ class RadioViewModel(
 }
 
 /** What a check of [exitId] found, said for the user. */
-data class ExitCheck(val exitId: Long, val text: String, val isProblem: Boolean)
+data class ExitCheck(val exitId: RadioId, val text: String, val isProblem: Boolean)
 
 /** Added where the advice is something to do on the exit phone: a stranger's exit is not the user's to fix. */
 private const val NOT_YOURS = "If this is someone else's exit, pick another."
@@ -594,7 +595,7 @@ internal fun shownOffer(offer: RadioNameOffer?, own: OwnRadio?, isExit: Boolean)
     offer?.takeIf { own != null && it.radioId == own.id && it.from == own.nameRead && (it.isTakeOff || isExit) }
 
 /** The words for what [exitId] answered when asked which network its node runs. */
-internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
+internal fun exitCheckOf(exitId: RadioId, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
     fun name(n: OffgridNetwork) = if (n == OffgridNetwork.BITCOIN) "bitcoin (mainnet)" else n.name.lowercase()
     val (text, isProblem) = when (status) {
         is OffgridSender.ExitStatus.Answered -> when {

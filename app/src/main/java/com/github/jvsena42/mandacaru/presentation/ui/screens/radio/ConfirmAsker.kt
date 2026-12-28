@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_UNREADABLE_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
@@ -25,7 +26,7 @@ class ConfirmAsker(
      * again before its answer is logged: the radio, the exit or its key may have changed meanwhile.
      */
     @OptIn(ExperimentalStdlibApi::class)
-    suspend fun ask(txidHex: String, exit: Long, isWanted: () -> Boolean = { true }): String? {
+    suspend fun ask(txidHex: String, exit: RadioId, isWanted: () -> Boolean = { true }): String? {
         val txid = runCatching { txidHex.hexToByteArray() }.getOrNull()?.takeIf { it.size == TXID_BYTES } ?: return null
         // Asked for the wrong network, the exit's "doesn't know it" would say nothing true.
         val network = runSuspendCatching { settings.network() }.getOrNull() ?: return NETWORK_UNKNOWN

@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Report
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.Step
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -21,8 +22,8 @@ class OffgridSenderTest {
     private val link = FakeRadioLink()
     private val sender = OffgridSender(link, OffgridNetwork.BITCOIN, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
 
-    private val exit = 0xE817L
-    private val stranger = 0x5712A46E2L and 0xFFFFFFFFL
+    private val exit = mesh(0xE817L)
+    private val stranger = mesh(0x5712A46E2L)
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
     private val txid = ByteArray(OffgridCodec.TXID_BYTES) { it.toByte() }
     private val sessionId = TxChunker.sessionIdOf(rawTx)

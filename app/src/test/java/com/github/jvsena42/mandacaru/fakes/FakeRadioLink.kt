@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.fakes
 
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
@@ -19,7 +20,7 @@ import kotlinx.coroutines.flow.filter
  * Hand-rolled fake of [RadioLink]. Records what was sent, answers every send with [onSend]
  * (delivered by default) and lets a test push messages in with [receive].
  */
-class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
+class FakeRadioLink(val ownId: RadioId = mesh(0x0000_0001L)) : RadioLink {
 
     override val state = MutableStateFlow<RadioState>(RadioState.Connected)
     override val ownRadio = MutableStateFlow<OwnRadio?>(OwnRadio(ownId, "Fake radio", "JP"))
@@ -34,28 +35,28 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
 
     private val texts = MutableSharedFlow<RadioMessage>(extraBufferCapacity = 64)
     override val incomingText: Flow<RadioMessage> = texts
-    val sentTexts = mutableListOf<Pair<Long, String>>()
+    val sentTexts = mutableListOf<Pair<RadioId, String>>()
 
-    suspend fun receiveText(from: Long, text: String, encrypted: Boolean = true) {
+    suspend fun receiveText(from: RadioId, text: String, encrypted: Boolean = true) {
         texts.emit(RadioMessage(from, text.toByteArray(Charsets.UTF_8), encrypted))
     }
 
-    override suspend fun sendText(to: Long, text: String): SendResult {
+    override suspend fun sendText(to: RadioId, text: String): SendResult {
         sentTexts.add(to to text)
         return SendResult.Delivered
     }
 
     var foundRadios: List<FoundRadio> = emptyList()
     val connectedTo = mutableListOf<FoundRadio>()
-    val sent = mutableListOf<Pair<Long, ByteArray>>()
-    var onSend: suspend (to: Long, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
-    val pairingCodes = mutableListOf<Pair<Long, Int>>()
+    val sent = mutableListOf<Pair<RadioId, ByteArray>>()
+    var onSend: suspend (to: RadioId, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
+    val pairingCodes = mutableListOf<Pair<RadioId, Int>>()
     var onSetPairingCode: suspend (code: Int) -> RadioSettingResult = { RadioSettingResult.SENT }
     override val regions = listOf("JP", "EU_868", "US")
-    val regionWrites = mutableListOf<Pair<Long, String>>()
+    val regionWrites = mutableListOf<Pair<RadioId, String>>()
     var onSetRegion: suspend (region: String) -> RadioSettingResult = { RadioSettingResult.SENT }
 
-    suspend fun receive(from: Long, bytes: ByteArray, encrypted: Boolean = true, key: String = "") {
+    suspend fun receive(from: RadioId, bytes: ByteArray, encrypted: Boolean = true, key: String = "") {
         messages.emit(RadioMessage(from, bytes, encrypted, key))
     }
 
@@ -70,31 +71,31 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
         state.value = RadioState.Disconnected
     }
 
-    override suspend fun send(to: Long, bytes: ByteArray): SendResult {
+    override suspend fun send(to: RadioId, bytes: ByteArray): SendResult {
         sent.add(to to bytes)
         return onSend(to, bytes)
     }
 
-    val answered = mutableListOf<Pair<Long, ByteArray>>()
+    val answered = mutableListOf<Pair<RadioId, ByteArray>>()
 
-    override suspend fun answer(to: Long, bytes: ByteArray): SendResult {
+    override suspend fun answer(to: RadioId, bytes: ByteArray): SendResult {
         answered.add(to to bytes)
         return send(to, bytes)
     }
 
-    override suspend fun setPairingCode(radioId: Long, code: Int): RadioSettingResult {
+    override suspend fun setPairingCode(radioId: RadioId, code: Int): RadioSettingResult {
         pairingCodes.add(radioId to code)
         return onSetPairingCode(code)
     }
 
-    override suspend fun setRegion(radioId: Long, region: String): RadioSettingResult {
+    override suspend fun setRegion(radioId: RadioId, region: String): RadioSettingResult {
         regionWrites.add(radioId to region)
         return onSetRegion(region)
     }
 
     /** The name the radio gives when it is asked right before a write; null for a radio that gives none. */
     var nameOnRadio: String? = "Fake radio"
-    val nameWrites = mutableListOf<Triple<Long, String, String>>()
+    val nameWrites = mutableListOf<Triple<RadioId, String, String>>()
     var onRename: suspend (to: String) -> RadioNameResult = { RadioNameResult.Sent }
 
     /** Runs while the radio is asked for its name right before a write. */
@@ -104,7 +105,7 @@ class FakeRadioLink(val ownId: Long = 0x0000_0001L) : RadioLink {
      * Like the real link: nothing is written unless the radio's own name is still [from] and the
      * caller still wants it, another name is noted, and nothing is known of the name after a write.
      */
-    override suspend fun rename(radioId: Long, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult {
+    override suspend fun rename(radioId: RadioId, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult {
         if (ownRadio.value?.id != radioId) return RadioNameResult.NotSent
         onNameRead()
         val name = nameOnRadio ?: return RadioNameResult.NotSent

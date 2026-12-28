@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.DEFAULT_PAIRING_CODE
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
@@ -10,6 +11,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -47,7 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeshtasticRadioLinkTest {
 
-    private val exitId = 0x0BADF00DL
+    private val exitId = mesh(0x0BADF00DL)
     private val own = 0xA1B2C3D4.toInt()
     private val other = 0x0BADF00D
     private val payload = byteArrayOf(1, 2, 3)
@@ -63,7 +65,7 @@ class MeshtasticRadioLinkTest {
     @Test
     fun `nothing goes to a radio with no key, another key than before, or a saved key that can't be read`() = runTest {
         val key = ByteArray(32) { 7 }.toByteString()
-        val asked = mutableListOf<Pair<Long, String>>()
+        val asked = mutableListOf<Pair<RadioId, String>>()
         suspend fun refusal(answer: KeyCheck, with: okio.ByteString? = key) =
             MeshtasticRadioLink.keyRefusal(exitId, with) { id, hex -> asked += id to hex; answer }
 
@@ -84,7 +86,7 @@ class MeshtasticRadioLinkTest {
         val message = MeshtasticRadioLink.toRadioMessage(packet(key = key), own)!!
         assertEquals("07".repeat(32), message.key)
 
-        val asked = mutableListOf<Pair<Long, String>>()
+        val asked = mutableListOf<Pair<RadioId, String>>()
         assertFalse(MeshtasticRadioLink.isFromKnownKey(message) { id, hex -> asked += id to hex; true })
         assertEquals(listOf(exitId to "07".repeat(32)), asked)
         assertTrue(MeshtasticRadioLink.isFromKnownKey(message) { _, _ -> false })
@@ -169,7 +171,7 @@ class MeshtasticRadioLinkTest {
     fun `a pairing code is not sent with no radio connected`() = runTest {
         val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
 
-        assertEquals(RadioSettingResult.NOT_SENT, link.setPairingCode(0xA1B2C3D4L, 482_913))
+        assertEquals(RadioSettingResult.NOT_SENT, link.setPairingCode(mesh(0xA1B2C3D4L), 482_913))
     }
 
     @Test
@@ -356,7 +358,7 @@ class MeshtasticRadioLinkTest {
     fun `a region is not sent with no radio connected`() = runTest {
         val link = MeshtasticRadioLink(RadioLog(), backgroundScope)
 
-        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(0xA1B2C3D4L, "JP"))
+        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(mesh(0xA1B2C3D4L), "JP"))
     }
 
     @Test
@@ -364,7 +366,7 @@ class MeshtasticRadioLinkTest {
         val message = MeshtasticRadioLink.toRadioMessage(packet(), own)
 
         assertNotNull(message)
-        assertEquals(0x0BADF00DL, message!!.from)
+        assertEquals(mesh(0x0BADF00DL), message!!.from)
         assertArrayEquals(payload, message.bytes)
         assertTrue(message.encrypted)
     }
@@ -373,7 +375,7 @@ class MeshtasticRadioLinkTest {
     fun `a sender id above the signed range stays positive`() {
         val message = MeshtasticRadioLink.toRadioMessage(packet(from = 0xFEEDFACE.toInt()), own)
 
-        assertEquals(0xFEEDFACEL, message!!.from)
+        assertEquals(mesh(0xFEEDFACEL), message!!.from)
     }
 
     @Test

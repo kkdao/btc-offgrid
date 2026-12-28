@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import androidx.compose.runtime.Stable
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetTransactionResponse
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 
 @Stable
@@ -48,7 +49,7 @@ data class TransactionUiState(
     /** True when [radioCheck] is a warning. */
     val isRadioCheckWarning: Boolean = false,
     /** The exit [radioResult] came from; null when nothing went out. */
-    val radioResultExit: Long? = null,
+    val radioResultExit: RadioId? = null,
     val isRadioResultGood: Boolean = false,
     /** No node runs on this phone, so only a send by radio can carry a transaction. */
     val isNodeOff: Boolean = false,
@@ -84,7 +85,7 @@ data class RadioSendUi(
 enum class SendWay { NODE, RADIO }
 
 /** [text] about one try at sending [txid] by [way], through radio [exit] if any; [id] tells this card from any other. */
-data class SendNotice(val id: Long, val txid: String, val way: SendWay, val text: String, val exit: Long? = null)
+data class SendNotice(val id: Long, val txid: String, val way: SendWay, val text: String, val exit: RadioId? = null)
 
 /** [text] asks for the sent transaction of draft [draftId] to be recorded. */
 data class RecordNote(val draftId: String, val text: String)

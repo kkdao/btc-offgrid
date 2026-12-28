@@ -84,7 +84,7 @@ class ExitRunner(
     }
 
     /** Where [answer] to [sender] waits, with a place taken there. Null for a first answer, which needs none, and when all are taken. */
-    private fun placeFor(answer: ExitRelay.Answer, sender: Long, texts: Semaphore, payers: Semaphore, shared: Semaphore): Semaphore? {
+    private fun placeFor(answer: ExitRelay.Answer, sender: RadioId, texts: Semaphore, payers: Semaphore, shared: Semaphore): Semaphore? {
         val places = when {
             answer.isFirst -> emptyList()
             answer.isUnpaid -> listOf(texts)
@@ -94,7 +94,7 @@ class ExitRunner(
         return places.firstOrNull { it.tryAcquire() }
     }
 
-    private suspend fun sendAndLog(to: Long, bytes: ByteArray, from: String) = logResult(link.answer(to, bytes), from)
+    private suspend fun sendAndLog(to: RadioId, bytes: ByteArray, from: String) = logResult(link.answer(to, bytes), from)
 
     private fun logResult(result: SendResult, from: String) {
         when (result) {

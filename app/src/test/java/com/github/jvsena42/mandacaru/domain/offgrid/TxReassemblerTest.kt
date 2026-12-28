@@ -2,6 +2,8 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 
 import com.github.jvsena42.mandacaru.domain.offgrid.TxReassembler.DropReason
 import com.github.jvsena42.mandacaru.domain.offgrid.TxReassembler.Outcome
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,8 +16,8 @@ class TxReassemblerTest {
 
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
     private val parts = TxChunker.split(rawTx, TxChunker.MESH_MESSAGE_BYTES)
-    private val alice = 0xA11CEL
-    private val bob = 0xB0BL
+    private val alice = mesh(0xA11CEL)
+    private val bob = mesh(0xB0BL)
 
     private fun part(sessionId: Int, index: Int, count: Int, data: ByteArray) =
         OffgridMessage.TxPart(sessionId, index, count, data)
@@ -219,12 +221,12 @@ class TxReassemblerTest {
     fun `only sixteen senders are held and the oldest goes first`() {
         reassembler.accept(alice, parts[0])
         reassembler.accept(alice, parts[1])
-        (1..15).forEach { reassembler.accept(1000L + it, parts[0]) }
+        (1..15).forEach { reassembler.accept(mesh(1000L) + it, parts[0]) }
 
         // Sixteen held: alice is still there.
         assertEquals(Outcome.Waiting(2, 3), reassembler.accept(alice, parts[1]))
 
-        reassembler.accept(2000L, parts[0])
+        reassembler.accept(mesh(2000L), parts[0])
 
         // A seventeenth sender pushed alice out.
         assertEquals(Outcome.Waiting(1, 3), reassembler.accept(alice, parts[2]))
@@ -236,16 +238,16 @@ class TxReassemblerTest {
         val first = pressOf(0)
         val second = pressOf(1)
         (1..8).forEach { sender ->
-            reassembler.accept(sender.toLong(), first[0])
-            reassembler.accept(sender.toLong(), second[0])
+            reassembler.accept(mesh(sender.toLong()), first[0])
+            reassembler.accept(mesh(sender.toLong()), second[0])
         }
 
         // A ninth sender pushes out the oldest joining of all: sender 1's first press.
-        reassembler.accept(9L, first[0])
+        reassembler.accept(mesh(9L), first[0])
 
-        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(1L, second[1]))
-        assertEquals(Outcome.Waiting(1, 3), reassembler.accept(1L, first[1]))
-        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(2L, first[1]))
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(mesh(1L), second[1]))
+        assertEquals(Outcome.Waiting(1, 3), reassembler.accept(mesh(1L), first[1]))
+        assertEquals(Outcome.Waiting(2, 3), reassembler.accept(mesh(2L), first[1]))
     }
 
     @Test
