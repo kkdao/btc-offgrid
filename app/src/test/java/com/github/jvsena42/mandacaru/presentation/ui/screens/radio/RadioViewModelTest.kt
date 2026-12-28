@@ -690,6 +690,53 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a check waits for an ask to the same exit that was stopped and has not ended yet`() {
+        val checker = ExitChecker(link, settings, log)
+        val held = CompletableDeferred<Unit>()
+        link.onSend = { _, _ ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { held.await() }
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered
+        }
+        settings.setExitId(EXIT)
+        val first = scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        // Its screen went away. The ask is stopped, and cannot end until its send returns.
+        first.cancel()
+        dispatcher.scheduler.runCurrent()
+        assertFalse(first.isCompleted)
+        link.onSend = { _, _ -> com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Delivered }
+
+        scope.launch { checker.check() }
+        dispatcher.scheduler.runCurrent()
+        // Neither skipped as "already running" nor started beside the one that has not ended.
+        assertEquals(1, link.sent.size)
+
+        held.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(2, link.sent.size)
+        assertTrue(checker.isChecking.value)
+    }
+
+    @Test
+    fun `disconnecting the radio stops a check that still runs`() {
+        val checker = ExitChecker(link, settings, log)
+        viewModel = RadioViewModel(link, settings, log, checker = checker)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true))
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        dispatcher.scheduler.runCurrent()
+        assertTrue(state.isCheckingExit)
+
+        viewModel.onAction(RadioAction.OnClickDisconnect)
+        dispatcher.scheduler.runCurrent()
+
+        assertFalse(state.isCheckingExit)
+        assertEquals(0, state.logLines.count { it.contains("Sender: exit check") })
+        assertEquals(1, checker.radioChanges.value)
+    }
+
+    @Test
     fun `tapping another radio stops a check that still runs, so the exit can be checked again at once`() {
         val checker = ExitChecker(link, settings, log)
         viewModel = RadioViewModel(link, settings, log, checker = checker)
