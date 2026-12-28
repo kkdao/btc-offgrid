@@ -171,6 +171,21 @@ def check_kept(name):
     keep(name + "-key")
 
 
+def check_fee_hint():
+    """With no radio connected, the Send card says under the fee rate how to get one from an exit.
+    It sits below the first screenful, so the card is scrolled up to it."""
+    hint = "No fee rate from an exit yet"
+    tap("Wallet", kind="TextView")
+    wait_for("wallet", kind="TextView")
+    for _ in range(6):
+        if find(hint, whole=False):
+            break
+        shell("input swipe 540 1500 540 800 300")
+        time.sleep(1)
+    wait_for(hint, seconds=10, whole=False)
+    keep("new-fee-hint")
+
+
 def check_tab_asked():
     """A tap on the exit's "sent" notification opens the Radio tab. The emulator has no radio
     to make that notification, so its intent is sent by hand: to the open app, then to a closed one."""
@@ -183,6 +198,8 @@ def check_tab_asked():
     shell(f"am force-stop {PACKAGE}")
     shell(asked)
     wait_for("radio", kind="TextView")
+    # The opening screen covers the tab for its first four seconds.
+    time.sleep(5)
     keep("new-tab-asked-closed")
 
 
@@ -207,9 +224,10 @@ def main():
         wait_for(tab.lower(), kind="TextView")
         time.sleep(3)
         keep("new-" + tab.lower())
+    check_fee_hint()
     check_tab_asked()
     check_no_crash()
-    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the Radio tab opened when asked for")
+    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, the Radio tab opened when asked for")
 
 
 main()
