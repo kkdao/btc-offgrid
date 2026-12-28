@@ -1,9 +1,8 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.fakes.FakeRNode
+import com.github.jvsena42.mandacaru.fakes.FakeRNode.Companion.TURN_ON
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -22,41 +21,9 @@ class RNodeTest {
 
     private val settings = RNodeSettings.BY_REGION.getValue("PH_915")
 
-    /** A radio that keeps each setting and answers with it, as the firmware does, unless [answers] says otherwise. */
-    private class FakeRadio(val answers: Map<Int, ByteArray?> = emptyMap()) : RNodePort {
-        val asked = mutableListOf<KissFrame>()
-        private val out = Channel<ByteArray>(Channel.UNLIMITED)
-        private val decoder = Kiss.Decoder()
-        override val incoming: Flow<ByteArray> = out.receiveAsFlow()
-
-        fun say(command: Int, vararg payload: Byte) {
-            out.trySend(Kiss.encode(command, payload))
-        }
-
-        fun hangUp() {
-            out.close()
-        }
-
-        override suspend fun write(bytes: ByteArray) {
-            for (frame in decoder.feed(bytes)) {
-                asked += frame
-                val key = if (frame.command == 0x06 && frame.payload[0] == 1.toByte()) TURN_ON else frame.command
-                val answer = if (key in answers) answers[key] else usual(frame)
-                if (answer != null) say(frame.command, *answer)
-            }
-        }
-
-        private fun usual(frame: KissFrame): ByteArray? = when (frame.command) {
-            0x00 -> null
-            0x08 -> byteArrayOf(0x46)
-            0x50 -> byteArrayOf(1, 85)
-            else -> frame.payload
-        }
-    }
-
     private val heard = mutableListOf<ByteArray>()
 
-    private fun TestScope.start(radio: FakeRadio): RNode {
+    private fun TestScope.start(radio: FakeRNode): RNode {
         val node = RNode(radio, onPacket = { heard += it })
         backgroundScope.launch { node.run() }
         return node
@@ -64,7 +31,7 @@ class RNodeTest {
 
     @Test
     fun `a radio is turned off, set and turned on in that order`() = runTest {
-        val radio = FakeRadio()
+        val radio = FakeRNode()
         val node = start(radio)
         assertEquals(RNodeSetup.Ready("1.85"), node.setUp(settings))
         assertTrue(node.isOn.value)
@@ -86,7 +53,7 @@ class RNodeTest {
             TURN_ON to byteArrayOf(0),
         )
         for ((command, answer) in wrong.toList() + wrong.map { it.key to null }) {
-            val radio = FakeRadio(mapOf(command to answer))
+            val radio = FakeRNode(mapOf(command to answer))
             val node = start(radio)
             assertTrue("$command", node.setUp(settings) is RNodeSetup.Failed)
             assertFalse("$command", node.isOn.value)
@@ -99,7 +66,7 @@ class RNodeTest {
     @Test
     fun `a restart while it is being set up leaves it off`() = runTest {
         val radio = object : RNodePort {
-            val inner = FakeRadio()
+            val inner = FakeRNode()
             override val incoming = inner.incoming
             override suspend fun write(bytes: ByteArray) {
                 inner.write(bytes)
@@ -114,12 +81,12 @@ class RNodeTest {
 
     @Test
     fun `less power than asked for is fine`() = runTest {
-        assertTrue(start(FakeRadio(mapOf(0x03 to byteArrayOf(17)))).setUp(settings) is RNodeSetup.Ready)
+        assertTrue(start(FakeRNode(mapOf(0x03 to byteArrayOf(17)))).setUp(settings) is RNodeSetup.Ready)
     }
 
     @Test
     fun `packets go both ways only while the radio is on`() = runTest {
-        val radio = FakeRadio()
+        val radio = FakeRNode()
         val node = start(radio)
         radio.say(0x00, 1)
         runCurrent()
@@ -137,13 +104,13 @@ class RNodeTest {
 
     @Test
     fun `a radio that restarts, turns off or hangs up is off`() = runTest {
-        val ends = listOf<(FakeRadio) -> Unit>(
+        val ends = listOf<(FakeRNode) -> Unit>(
             { it.say(0x55, 0xF8.toByte()) },
             { it.say(0x06, 0) },
             { it.hangUp() },
         )
         for (end in ends) {
-            val radio = FakeRadio()
+            val radio = FakeRNode()
             val node = start(radio)
             node.setUp(settings)
             assertTrue(node.isOn.value)
@@ -151,10 +118,5 @@ class RNodeTest {
             runCurrent()
             assertFalse(node.isOn.value)
         }
-    }
-
-    private companion object {
-        /** Stands for the radio state command with "on" in it. */
-        const val TURN_ON = 0x106
     }
 }

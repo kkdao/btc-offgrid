@@ -1,0 +1,349 @@
+package com.github.jvsena42.mandacaru.data.offgrid
+
+import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
+import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
+import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.fakes.FakeRNode
+import com.github.jvsena42.mandacaru.fakes.FakeReticulum
+import com.github.jvsena42.mandacaru.fakes.FakeSecretBox
+import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.mesh
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReticulumRadioLinkTest {
+    private val preferences = MapPreferences().apply { strings[PreferenceKeys.OFFGRID_RETICULUM_REGION] = "PH_915" }
+    private val kept = ReticulumState(preferences, FakeSecretBox())
+    private val library = FakeReticulum()
+    private val isExit = MutableStateFlow(false)
+    private val picked = MutableStateFlow<RadioId?>(null)
+    private val log = RadioLog()
+    private var now = 1_700_000_000_000L
+
+    /** What each connection finds, in turn; the last one is found again. */
+    private var radios = listOf(FakeRNode())
+    private var connections = 0
+    private val sender get() = library.senders.last()
+    private val exit get() = library.exits.last()
+
+    private fun link(scope: CoroutineScope, blocking: kotlinx.coroutines.CoroutineDispatcher) = ReticulumRadioLink(
+        log, kept, library, isExit, picked, scope, blocking, { now },
+        connectionTo = { _, _ -> radios[minOf(connections++, radios.lastIndex)] },
+    )
+
+    private fun TestScope.link() = link(backgroundScope, StandardTestDispatcher(testScheduler))
+
+    private suspend fun TestScope.connected(): ReticulumRadioLink = link().also {
+        it.connect(RADIO)
+        runCurrent()
+    }
+
+    @Test
+    fun `a radio is set up for the kept region, and this phone's own id is the one shown`() = runTest {
+        val link = connected()
+        assertEquals(RadioState.Connected, link.state.value)
+        val own = link.ownRadio.value!!
+        assertEquals(id(FakeReticulum.SENDER_ID), own.id)
+        assertEquals("PH_915", own.region)
+        assertEquals(Pairing.RANDOM_CODE, own.pairing)
+        assertTrue(radios[0].isOn)
+    }
+
+    @Test
+    fun `with no region picked the radio stays off and nothing is sent`() = runTest {
+        preferences.strings.clear()
+        val link = connected()
+        assertEquals(RadioState.Connected, link.state.value)
+        assertEquals(REGION_UNSET, link.ownRadio.value!!.region)
+        val result = link.send(EXIT, byteArrayOf(1))
+        assertEquals(SendResult.Failed(SendFailureReason.NOT_CONNECTED), result)
+        assertTrue(runCatching { sender.transmit(byteArrayOf(1)) }.isFailure)
+        advanceTimeBy(60_000)
+        assertFalse(radios[0].isOn)
+        assertEquals(0, sender.sent.size)
+        assertEquals(0, radios[0].packets.size)
+    }
+
+    @Test
+    fun `picking a region turns the radio on and keeps it for the next start`() = runTest {
+        preferences.strings.clear()
+        val link = connected()
+        val own = link.ownRadio.value!!.id
+        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(EXIT, "JP"))
+        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(own, "US"))
+        assertFalse(radios[0].isOn)
+
+        assertEquals(RadioSettingResult.SENT, link.setRegion(own, "JP"))
+        runCurrent()
+        assertTrue(radios[0].isOn)
+        assertEquals("JP", link.ownRadio.value!!.region)
+        assertEquals("JP", kept.region())
+    }
+
+    @Test
+    fun `a region the radio does not take is not kept, and nothing is sent any more`() = runTest {
+        val link = connected()
+        radios[0].answers = mapOf(FREQUENCY to byteArrayOf(0, 0, 0, 1))
+        assertEquals(RadioSettingResult.NOT_CONFIRMED, link.setRegion(link.ownRadio.value!!.id, "JP"))
+        runCurrent()
+        assertEquals(REGION_UNSET, link.ownRadio.value!!.region)
+        assertEquals("PH_915", kept.region())
+        assertEquals(SendResult.Failed(SendFailureReason.NOT_CONNECTED), link.send(EXIT, byteArrayOf(1)))
+    }
+
+    @Test
+    fun `a radio that cannot be used the first time is not tried again`() = runTest {
+        for (radio in listOf(FakeRNode(isThere = false), FakeRNode(mapOf(DETECT to null)))) {
+            radios = listOf(radio)
+            connections = 0
+            val link = connected()
+            assertTrue("${link.state.value}", link.state.value is RadioState.Failed)
+            assertNull(link.ownRadio.value)
+            advanceTimeBy(60_000)
+            assertEquals(1, connections)
+            assertTrue(radio.isClosed)
+        }
+    }
+
+    @Test
+    fun `a radio that was lost is connected to again by itself`() = runTest {
+        radios = listOf(FakeRNode(), FakeRNode(isThere = false), FakeRNode())
+        val link = connected()
+        radios[0].hangUp()
+        runCurrent()
+        assertEquals(RadioState.Connecting, link.state.value)
+        assertEquals(SendResult.Failed(SendFailureReason.NOT_CONNECTED), link.send(EXIT, byteArrayOf(1)))
+        advanceTimeBy(20_000)
+        assertEquals(3, connections)
+        assertEquals(RadioState.Connected, link.state.value)
+        assertTrue(radios[2].isOn)
+
+        link.disconnect()
+        assertEquals(RadioState.Disconnected, link.state.value)
+        assertFalse(radios[2].isOn)
+        assertTrue(radios[2].isClosed)
+        assertTrue(sender.isStopped)
+    }
+
+    @Test
+    fun `a radio that restarted is set up again`() = runTest {
+        connected()
+        val before = radios[0].asked.size
+        radios[0].say(RESET, 0xF8.toByte())
+        runCurrent()
+        assertTrue(runCatching { sender.transmit(byteArrayOf(1)) }.isFailure)
+        advanceTimeBy(5_000)
+        assertTrue(radios[0].asked.size > before)
+        sender.transmit(byteArrayOf(1))
+        runCurrent()
+        assertEquals(1, radios[0].packets.size)
+    }
+
+    @Test
+    fun `packets go both ways between the radio and the library`() = runTest {
+        connected()
+        sender.transmit(byteArrayOf(1, 2, 3))
+        radios[0].say(DATA, 4, 5)
+        runCurrent()
+        assertArrayEquals(byteArrayOf(1, 2, 3), radios[0].packets.single())
+        assertArrayEquals(byteArrayOf(4, 5), sender.received.single())
+    }
+
+    @Test
+    fun `only what the library says was not sent is reported as not sent`() = runTest {
+        val link = connected()
+        val mayHaveLeft = mapOf(
+            ReticulumSend.NO_LINK to false,
+            ReticulumSend.UNKNOWN to false,
+            ReticulumSend.TOO_LARGE to false,
+            ReticulumSend.NOT_CONFIRMED to true,
+        )
+        for ((answer, expected) in mayHaveLeft) {
+            library.onSend = { answer }
+            assertEquals("$answer", expected, (link.send(EXIT, byteArrayOf(1)) as SendResult.Failed).mayHaveLeft)
+        }
+        library.onSend = { error("broken") }
+        assertTrue((link.send(EXIT, byteArrayOf(1)) as SendResult.Failed).mayHaveLeft)
+        library.onSend = { ReticulumSend.DELIVERED }
+        assertEquals(SendResult.Delivered, link.send(EXIT, byteArrayOf(9)))
+        assertEquals(EXIT.stored(), sender.sent.last().first)
+    }
+
+    @Test
+    fun `an exit picked on Meshtastic gets nothing`() = runTest {
+        val link = connected()
+        assertEquals(SendResult.Failed(SendFailureReason.KEY_UNKNOWN), link.send(mesh(7), byteArrayOf(1)))
+        assertEquals(0, sender.sent.size)
+    }
+
+    @Test
+    fun `an exit answers and sends nothing of its own, a sender the other way around`() = runTest {
+        val link = connected()
+        assertFalse((link.answer(EXIT, byteArrayOf(1)) as SendResult.Failed).mayHaveLeft)
+        assertEquals(0, sender.sent.size)
+
+        isExit.value = true
+        runCurrent()
+        assertTrue(sender.isStopped)
+        assertEquals(id(FakeReticulum.EXIT_ID), link.ownRadio.value!!.id)
+        assertArrayEquals("the same key in both roles", sender.key, exit.key)
+        assertFalse((link.send(PHONE, byteArrayOf(1)) as SendResult.Failed).mayHaveLeft)
+        assertEquals(0, exit.sent.size)
+        assertEquals(SendResult.Delivered, link.answer(PHONE, byteArrayOf(2)))
+        assertEquals(PHONE.stored(), exit.sent.single().first)
+    }
+
+    @Test
+    fun `a message says who sent it and with which key`() = runTest {
+        val link = connected()
+        val heard = mutableListOf<RadioMessage>()
+        backgroundScope.launch { link.incoming.collect { heard += it } }
+        runCurrent()
+        sender.events.onMessage("not an id", "aa", byteArrayOf(1))
+        sender.events.onMessage(EXIT.stored(), "aa", byteArrayOf(2))
+        runCurrent()
+        val one = heard.single()
+        assertEquals(EXIT, one.from)
+        assertEquals("aa", one.key)
+        assertTrue(one.encrypted)
+        assertArrayEquals(byteArrayOf(2), one.bytes)
+    }
+
+    @Test
+    fun `the exits heard are listed as exits and known again after a restart`() = runTest {
+        val link = connected()
+        sender.events.onExit(EXIT.stored(), "aa", 15.0)
+        runCurrent()
+        val node = link.nodes.value.single()
+        assertEquals(EXIT, node.id)
+        assertTrue(node.isNamedExit && node.hasKey)
+        assertEquals(now / 1000, node.lastHeard)
+
+        link.disconnect()
+        val next = connected()
+        assertEquals(listOf(KnownExit(EXIT.stored(), "aa", 15.0, now / 1000)), sender.remembered)
+        assertEquals(EXIT, next.nodes.value.single().id)
+    }
+
+    @Test
+    fun `however many exits are heard, the picked one stays`() = runTest {
+        val link = connected()
+        picked.value = EXIT
+        sender.events.onExit(EXIT.stored(), "aa", 15.0)
+        runCurrent()
+        repeat(ReticulumRadioLink.MAX_KNOWN + 5) {
+            sender.events.onExit("%032x".format(it), "bb", 15.0)
+            runCurrent()
+        }
+        val ids = link.nodes.value.map { it.id }
+        assertEquals(ReticulumRadioLink.MAX_KNOWN, ids.size)
+        assertTrue(EXIT in ids)
+        assertEquals(ids.size, kept.exits().size)
+    }
+
+    @Test
+    fun `an exit announces itself once it has its proof of work, and every quarter of an hour`() = runTest {
+        isExit.value = true
+        connected()
+        advanceTimeBy(60_000)
+        assertEquals(0, exit.announces)
+
+        library.found = byteArrayOf(1, 2, 3)
+        advanceTimeBy(2_000)
+        assertEquals(1, exit.announces)
+        assertArrayEquals(byteArrayOf(1, 2, 3), kept.stamp())
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_EVERY.inWholeMilliseconds)
+        assertEquals(2, exit.announces)
+        runCurrent()
+        assertEquals(2, radios[0].packets.size)
+    }
+
+    @Test
+    fun `an exit whose radio is off does not announce itself until it is on`() = runTest {
+        preferences.strings.clear()
+        isExit.value = true
+        library.found = byteArrayOf(1)
+        val link = connected()
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_EVERY.inWholeMilliseconds * 3)
+        assertEquals(0, exit.announces)
+        link.setRegion(link.ownRadio.value!!.id, "PH_915")
+        runCurrent()
+        assertEquals(1, exit.announces)
+    }
+
+    @Test
+    fun `an exit starts with the proof of work it kept`() = runTest {
+        kept.setStamp(byteArrayOf(7))
+        isExit.value = true
+        // Kept for the key made at the first start, not for a key that was never there.
+        kept.key(library::newKey)
+        kept.setStamp(byteArrayOf(7))
+        connected()
+        assertArrayEquals(byteArrayOf(7), exit.keptStamp)
+        assertEquals(1, exit.announces)
+    }
+
+    @Test
+    fun `a send that nobody waits for any more is ended`() = runBlocking {
+        val started = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        library.onSend = {
+            started.countDown()
+            if (ended.await(10, TimeUnit.SECONDS)) ReticulumSend.NOT_CONFIRMED else error("never ended")
+        }
+        library.onCancel = { ended.countDown() }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val link = link(scope, Dispatchers.IO)
+            withTimeout(5_000) { link.connect(RADIO) }
+            val sending: Job = scope.launch { link.send(EXIT, byteArrayOf(1)) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            withTimeout(5_000) { sending.cancelAndJoin() }
+            assertEquals(0, ended.count)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private companion object {
+        val RADIO = FoundRadio("RNode 1234", "AA:BB", -60)
+        fun id(hex: String) = RadioId.reticulum(hex)!!
+        val EXIT = id("ab".repeat(16))
+        val PHONE = id("cd".repeat(16))
+        const val DATA = 0x00
+        const val FREQUENCY = 0x01
+        const val DETECT = 0x08
+        const val RESET = 0x55
+    }
+}

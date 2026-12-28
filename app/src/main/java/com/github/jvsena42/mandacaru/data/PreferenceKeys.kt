@@ -32,6 +32,16 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
 
     /** The name each radio had before this app named it as an exit: "radioId name" lines. */
     OFFGRID_RADIO_NAMES(stringPreferencesKey("OFFGRID_RADIO_NAMES")),
+
+    /** This phone's own Reticulum key, locked with a key only this phone has. */
+    OFFGRID_RETICULUM_KEY(stringPreferencesKey("OFFGRID_RETICULUM_KEY")),
+
+    /** The proof of work this phone's announces carry as an exit, made for that key. */
+    OFFGRID_RETICULUM_STAMP(stringPreferencesKey("OFFGRID_RETICULUM_STAMP")),
+    OFFGRID_RETICULUM_REGION(stringPreferencesKey("OFFGRID_RETICULUM_REGION")),
+
+    /** The exits heard on Reticulum: "id key linkCost lastHeard" lines, the last one heard first. */
+    OFFGRID_RETICULUM_EXITS(stringPreferencesKey("OFFGRID_RETICULUM_EXITS")),
     OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
     OFFGRID_OWN_SERVER(stringPreferencesKey("OFFGRID_OWN_SERVER")),
 

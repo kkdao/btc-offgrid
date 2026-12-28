@@ -33,7 +33,7 @@ import kotlin.uuid.Uuid
  * Not tried on a real radio yet.
  */
 @OptIn(ExperimentalUuidApi::class)
-class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNodePort {
+class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNodeConnection {
 
     private val peripheral = Peripheral(address) { mtu = MTU }
     private val received = Channel<ByteArray>(Channel.UNLIMITED)
@@ -41,8 +41,7 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
 
     override val incoming: Flow<ByteArray> = received.receiveAsFlow()
 
-    /** Connects and starts reading. Throws [IOException] when the radio could not be reached or paired. */
-    suspend fun open() {
+    override suspend fun open() {
         repeat(TRIES) { last ->
             if (tryOpen()) return
             drop()
@@ -78,8 +77,7 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
         }
     } ?: false
 
-    /** Returns when the connection is gone. */
-    suspend fun awaitLost() {
+    override suspend fun awaitLost() {
         peripheral.state.first { it is State.Disconnected }
     }
 
@@ -90,8 +88,7 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
         }
     }
 
-    /** Ends the connection for good: a new one needs a new object. */
-    suspend fun close() {
+    override suspend fun close() {
         drop()
         peripheral.close()
     }
