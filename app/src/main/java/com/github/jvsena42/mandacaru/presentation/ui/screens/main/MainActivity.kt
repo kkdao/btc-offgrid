@@ -391,10 +391,13 @@ private fun MainScreen(
     // A notification asked for a tab. Waits until the phone's role is read, since that decides
     // which tabs there are, then shows it once. A tab this phone doesn't have is let go.
     val currentOnTabShown by rememberUpdatedState(onTabShown)
+    var isSentListAsked by remember { mutableStateOf(false) }
     LaunchedEffect(tabAsked, isNodeOff) {
         if (tabAsked == null || isNodeOff == null) return@LaunchedEffect
         val index = pages.indexOf(tabAsked)
         if (index >= 0) pagerState.scrollToPage(index)
+        // The sent notice is about the list at the foot of the Radio tab.
+        if (index >= 0 && tabAsked == Destinations.RADIO) isSentListAsked = true
         currentOnTabShown()
     }
     val coroutineScope = rememberCoroutineScope()
@@ -520,6 +523,8 @@ private fun MainScreen(
                     Destinations.RADIO -> ScreenRadio(
                         restartApplication = restartApplication,
                         bottomContentPadding = bottomBarPadding,
+                        isSentListAsked = isSentListAsked,
+                        onSentListShown = { isSentListAsked = false },
                     )
                     Destinations.SETTINGS -> ScreenSettings(
                         restartApplication = restartApplication,

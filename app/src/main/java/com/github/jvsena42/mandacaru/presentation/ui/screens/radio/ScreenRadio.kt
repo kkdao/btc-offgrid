@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -36,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +103,8 @@ import java.time.format.DateTimeFormatter
 fun ScreenRadio(
     restartApplication: () -> Unit,
     bottomContentPadding: Dp = 0.dp,
+    isSentListAsked: Boolean = false,
+    onSentListShown: () -> Unit = {},
     viewModel: RadioViewModel = koinViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -108,6 +113,8 @@ fun ScreenRadio(
         onAction = viewModel::onAction,
         restartApplication = restartApplication,
         bottomContentPadding = bottomContentPadding,
+        isSentListAsked = isSentListAsked,
+        onSentListShown = onSentListShown,
     )
 }
 
@@ -118,8 +125,19 @@ fun ScreenRadioContent(
     restartApplication: () -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    isSentListAsked: Boolean = false,
+    onSentListShown: () -> Unit = {},
 ) {
     val layout = rememberAdaptiveLayout()
+    // The exit's sent notice opens this tab for the list of what it sent, which sits below the
+    // first screenful: scrolled to once, when the phone is an exit and so has the list.
+    val sentList = remember { BringIntoViewRequester() }
+    val currentOnSentListShown by rememberUpdatedState(onSentListShown)
+    LaunchedEffect(isSentListAsked, uiState.isExit) {
+        if (!isSentListAsked || !uiState.isExit) return@LaunchedEffect
+        sentList.bringIntoView()
+        currentOnSentListShown()
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -141,7 +159,9 @@ fun ScreenRadioContent(
             LinkPanel(uiState = uiState, onAction = onAction)
             RolePanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
             ExitPanel(uiState = uiState, onAction = onAction)
-            if (uiState.isExit) ExitSendsPanel(sends = uiState.exitSends)
+            if (uiState.isExit) {
+                Box(modifier = Modifier.bringIntoViewRequester(sentList)) { ExitSendsPanel(sends = uiState.exitSends) }
+            }
             LogPanel(lines = uiState.logLines)
         }
     }
