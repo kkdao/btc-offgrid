@@ -16,7 +16,8 @@ import kotlinx.coroutines.sync.Semaphore
  * [MAX_ANSWERS_IN_FLIGHT] places, so strangers cannot queue up work; the first answer to a
  * transaction handed to the node always goes out. On an exit that asks for stamps, an answer
  * to a text was paid for by no stamp, so those wait in [MAX_TEXT_ANSWERS_IN_FLIGHT] place of
- * their own and leave the others to stamped asks.
+ * their own and leave the others to stamped asks. A radio the relay keeps places for has
+ * [MAX_PAYER_ANSWERS_IN_FLIGHT] more to itself, so answers waiting on others don't cost it its own.
  */
 class ExitRunner(
     private val link: RadioLink,
@@ -27,6 +28,7 @@ class ExitRunner(
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
         val extraAnswers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
+        val payerAnswers = Semaphore(MAX_PAYER_ANSWERS_IN_FLIGHT)
         val textAnswers = if (relay.asksForStamps) Semaphore(MAX_TEXT_ANSWERS_IN_FLIGHT) else extraAnswers
         // Text from any Meshtastic app goes through the same loop, so the relay sees one message at a time.
         merge(link.incoming.map { it to false }, link.incomingText.map { it to true }).collect { (message, isText) ->
@@ -62,8 +64,9 @@ class ExitRunner(
             if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
             // A first answer is never dropped: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
-            val hasPlace = answer.isFirst || extraAnswers.tryAcquire()
-            if (!hasPlace) {
+            val places = listOfNotNull(payerAnswers.takeIf { relay.isPayer(message.from) }, extraAnswers)
+            val place = if (answer.isFirst) null else places.firstOrNull { it.tryAcquire() }
+            if (!answer.isFirst && place == null) {
                 log.add("Exit: too many answers waiting, this one was dropped")
                 return@collect
             }
@@ -75,7 +78,7 @@ class ExitRunner(
                     sendAndLog(message.from, reply, from)
                     extra?.join()
                 } finally {
-                    if (!answer.isFirst) extraAnswers.release()
+                    place?.release()
                 }
             }
         }
@@ -136,6 +139,9 @@ class ExitRunner(
 
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4
+
+        /** Beside those, how many wait at once for radios the relay keeps places for. */
+        const val MAX_PAYER_ANSWERS_IN_FLIGHT = 2
 
         /** On an exit that asks for stamps: how many answers to texts wait at once. */
         const val MAX_TEXT_ANSWERS_IN_FLIGHT = 1

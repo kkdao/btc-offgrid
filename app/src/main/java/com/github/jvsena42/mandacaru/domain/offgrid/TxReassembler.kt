@@ -14,7 +14,11 @@ import java.io.ByteArrayOutputStream
  *
  * Not thread safe: call it from one coroutine.
  */
-class TxReassembler(private val nowMs: () -> Long) {
+class TxReassembler(
+    /** Senders whose unfinished sends are dropped last when there is no room. */
+    private val isKept: (Long) -> Boolean = { false },
+    private val nowMs: () -> Long,
+) {
 
     sealed interface Outcome {
         /** Stored, or a repeat of a part already held; more parts are needed. */
@@ -96,12 +100,14 @@ class TxReassembler(private val nowMs: () -> Long) {
         sessions.values.removeAll { now - it.startedMs >= TIMEOUT_MS }
     }
 
-    /** The session of this press; a new one first makes room by dropping the oldest. */
+    /** The session of this press; a new one first makes room by dropping the oldest, one of a kept sender last. */
     private fun sessionFor(key: Key, count: Int, network: Int): Session {
         sessions[key]?.let { return it }
         val ofSender = sessions.keys.filter { it.sender == key.sender }
         if (ofSender.size >= MAX_PER_SENDER) sessions.remove(ofSender.first())
-        if (sessions.size >= MAX_SESSIONS) sessions.remove(sessions.keys.first())
+        if (sessions.size >= MAX_SESSIONS) {
+            sessions.remove(sessions.keys.firstOrNull { !isKept(it.sender) } ?: sessions.keys.first())
+        }
         return Session(key.sessionId, key.attempt, count, network, nowMs()).also { sessions[key] = it }
     }
 
