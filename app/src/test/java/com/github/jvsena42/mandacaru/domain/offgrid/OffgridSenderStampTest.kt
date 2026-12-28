@@ -165,6 +165,22 @@ class OffgridSenderStampTest {
     }
 
     @Test
+    fun `a link with no exits from before stamps gets no plain ask, and waits as long`() = runTest {
+        val newLink = object : RadioLink by link {
+            override val mayHaveOldExits = false
+        }
+        val sender = OffgridSender(newLink, OffgridNetwork.SIGNET, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT }, stamper = stamper)
+        val status = async { sender.askStatus(exit) }.also { runCurrent() }
+
+        advanceTimeBy(TIMEOUT_MS - 1)
+        assertFalse(status.isCompleted)
+        advanceTimeBy(2)
+
+        assertEquals(OffgridSender.ExitStatus.NoAnswer, status.await())
+        assertStampCounts(sentMessages().single())
+    }
+
+    @Test
     fun `a status heard inside 15 seconds sends no plain ask`() = runTest {
         val status = async { sender.askStatus(exit) }.also { runCurrent() }
         advanceTimeBy(OffgridSender.PLAIN_ASK_AFTER_MS - 1)

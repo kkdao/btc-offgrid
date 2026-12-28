@@ -289,12 +289,13 @@ class OffgridSender(
     /**
      * Waits for [answer] once an ask was sent. When that ask was stamped, [plain] is the same
      * ask without a stamp: an exit from before stamps answers only that one, so it follows when
-     * nothing was heard for [PLAIN_ASK_AFTER_MS]. An exit that asks for stamps ignores it. The
+     * nothing was heard for [PLAIN_ASK_AFTER_MS], unless the link has no such exits
+     * ([RadioLink.mayHaveOldExits]). An exit that asks for stamps ignores it. The
      * wait ends when it did before stamps, so an exit from before them has that much less of
      * it to answer in.
      */
     private suspend fun <T : Any> awaitOrAskPlain(exit: RadioId, plain: OffgridMessage?, answer: Deferred<T>): T? {
-        if (plain == null) return withTimeoutOrNull(resultTimeoutMs) { answer.await() }
+        if (plain == null || !link.mayHaveOldExits) return withTimeoutOrNull(resultTimeoutMs) { answer.await() }
         return coroutineScope {
             val asking = launch {
                 delay(PLAIN_ASK_AFTER_MS)

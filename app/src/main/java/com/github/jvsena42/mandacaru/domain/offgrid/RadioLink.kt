@@ -36,6 +36,12 @@ interface RadioLink {
      */
     val stamper: Stamper? get() = null
 
+    /**
+     * Whether an exit on this link may be from before stamps, and so answer only a plain ask.
+     * With false, none follows a stamped ask that stays unanswered.
+     */
+    val mayHaveOldExits: Boolean get() = true
+
     /** Direct text messages to this radio, as any Meshtastic app sends them. None by default. */
     val incomingText: Flow<RadioMessage> get() = emptyFlow()
 
@@ -61,18 +67,18 @@ interface RadioLink {
 
     /**
      * Asks the radio [radioId] to pair over Bluetooth with [code] from now on. Nothing is sent
-     * unless that radio is the one connected.
+     * unless that radio is the one connected. Not by default.
      */
-    suspend fun setPairingCode(radioId: RadioId, code: Int): RadioSettingResult
+    suspend fun setPairingCode(radioId: RadioId, code: Int): RadioSettingResult = RadioSettingResult.NOT_SENT
 
-    /** The regions a radio can be set to, by name, for example JP or EU_868. */
-    val regions: List<String>
+    /** The regions a radio can be set to, by name, for example JP or EU_868. None by default. */
+    val regions: List<String> get() = emptyList()
 
     /**
      * Asks the radio [radioId] to use [region], one of [regions], from now on. Nothing is sent
-     * unless that radio is the one connected.
+     * unless that radio is the one connected. Not by default.
      */
-    suspend fun setRegion(radioId: RadioId, region: String): RadioSettingResult
+    suspend fun setRegion(radioId: RadioId, region: String): RadioSettingResult = RadioSettingResult.NOT_SENT
 
     /**
      * Reads the name of the radio [radioId] from the radio itself and, only when it reads [from],
@@ -80,9 +86,11 @@ interface RadioLink {
      * its name changed. Nothing is sent unless that radio is the one connected. [isStillWanted]
      * is asked only once the radio, still the one connected, gave the name [from], with nothing
      * waited for between that and the write: a no then gives [RadioNameResult.Dropped]. When
-     * the radio is gone, gives no name or gives another one, it is not asked.
+     * the radio is gone, gives no name or gives another one, it is not asked. By default no
+     * radio is renamed.
      */
-    suspend fun rename(radioId: RadioId, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult
+    suspend fun rename(radioId: RadioId, from: String, to: String, isStillWanted: () -> Boolean): RadioNameResult =
+        RadioNameResult.NotSent
 }
 
 /** How a write of one radio setting ended. */
