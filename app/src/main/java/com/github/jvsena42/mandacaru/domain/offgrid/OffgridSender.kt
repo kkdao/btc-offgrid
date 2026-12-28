@@ -265,21 +265,24 @@ class OffgridSender(
      */
     private suspend fun firstAsk(exit: Long, ask: OffgridMessage): FirstAsk? {
         if (stamper == null) return FirstAsk(OffgridCodec.encode(ask), false)
-        return stamped(exit, ask)?.let { FirstAsk(it, true) }
+        return stamped(exit, ask)?.let { FirstAsk(it.bytes, true) }
     }
 
+    /** A stamped ask as the bytes to send. Its stamp counts only when the radio [from] sends it. */
+    private class StampedAsk(val bytes: ByteArray, val from: Long)
+
     /**
-     * [ask] with a stamp for [exit], as the bytes to send. Null when no stamps are made, or
-     * this radio's id is not known to make one for.
+     * [ask] with a stamp for [exit]. Null when no stamps are made, or this radio's id is not
+     * known to make one for.
      */
-    private suspend fun stamped(exit: Long, ask: OffgridMessage): ByteArray? {
+    private suspend fun stamped(exit: Long, ask: OffgridMessage): StampedAsk? {
         val maker = stamper ?: return null
         while (true) {
             val own = link.ownRadio.value?.id ?: return null
             val message = maker.stamp(exit, own, ask)
             // The work took a while, and the stamp counts for one radio id only: it is used
             // when that radio is still the one connected, and made again when it is not.
-            if (link.ownRadio.value?.id == own) return OffgridCodec.encode(message)
+            if (link.ownRadio.value?.id == own) return StampedAsk(OffgridCodec.encode(message), own)
         }
     }
 
@@ -376,8 +379,7 @@ class OffgridSender(
             // An exit that asks for stamps joins only a send opened with one. No part has left
             // the phone when the opening cannot be made or fails, and the report says so: the
             // send is one that left nothing, whatever became of the opening.
-            val opening = stamped(exit, OffgridMessage.Open(first.sessionId, first.count, first.attempt, first.network))
-                ?: return Report.PartNotDelivered(0, first.count, NO_RADIO, mayHaveArrived = false)
+            val opening = OffgridMessage.Open(first.sessionId, first.count, first.attempt, first.network)
             sendOpening(exit, opening, onStep)?.let { return Report.PartNotDelivered(0, first.count, it, mayHaveArrived = false) }
         }
         for (part in parts) {
@@ -389,14 +391,21 @@ class OffgridSender(
 
     private class Undelivered(val failure: SendResult.Failed, val mayHaveArrived: Boolean)
 
-    /** Sends the stamped [opening] of a send, tried again like a part. Returns the last failure, or null once it was acknowledged. */
-    private suspend fun sendOpening(exit: Long, opening: ByteArray, onStep: (Step) -> Unit): SendResult.Failed? {
+    /**
+     * Sends [opening] with a stamp, tried again like a part. Returns the last failure, or null
+     * once it was acknowledged. The stamp and the parts after it count for one radio only, so
+     * when another one was connected meanwhile, that one opens the send with a stamp of its own.
+     */
+    private suspend fun sendOpening(exit: Long, opening: OffgridMessage.Open, onStep: (Step) -> Unit): SendResult.Failed? {
         var failure = SendResult.Failed(SendFailureReason.OTHER)
+        var ask: StampedAsk? = null
         repeat(MAX_TRIES_PER_PART) { tried ->
             // The first try shows nothing new. A later one comes after a wait the user has seen.
             if (tried > 0) onStep(Step.OpeningAgain(tried + 1))
-            when (val result = link.send(exit, opening)) {
-                SendResult.Delivered -> return null
+            val own = ask?.takeIf { it.from == link.ownRadio.value?.id } ?: stamped(exit, opening) ?: return NO_RADIO
+            ask = own
+            when (val result = link.send(exit, own.bytes)) {
+                SendResult.Delivered -> if (own.from == link.ownRadio.value?.id) return null
                 is SendResult.Failed -> {
                     failure = result
                     if (result.reason in NO_RETRY) return result
@@ -456,7 +465,7 @@ class OffgridSender(
         // otherwise the full wait for the answer starts once the ask is acknowledged, as before.
         return coroutineScope {
             val reply = async { answer() }
-            val asking = launch { link.send(exit, stamped ?: OffgridCodec.encode(ask)) }
+            val asking = launch { link.send(exit, stamped?.bytes ?: OffgridCodec.encode(ask)) }
             val early = select {
                 reply.onAwait { it }
                 asking.onJoin { null }

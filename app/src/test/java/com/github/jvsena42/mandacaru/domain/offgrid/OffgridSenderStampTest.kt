@@ -228,6 +228,36 @@ class OffgridSenderStampTest {
     }
 
     @Test
+    fun `a radio connected between two tries of the opening opens the send itself`() = runTest {
+        link.onSend = { _, _ ->
+            if (link.sent.size > 1) SendResult.Delivered else {
+                link.ownRadio.value = OwnRadio(OTHER, "Other radio", "JP")
+                SendResult.Failed(SendFailureReason.NO_ACK)
+            }
+        }
+
+        val report = startSend()
+
+        assertStampCounts(sentMessages()[0])
+        assertStampCounts(sentMessages()[1], from = OTHER)
+        assertEquals("then every part", 2 + parts.size, link.sent.size)
+        report.cancel()
+    }
+
+    @Test
+    fun `a radio connected while the opening was acknowledged opens the send before any part`() = runTest {
+        link.onSend = { _, _ -> SendResult.Delivered.also { link.ownRadio.value = OwnRadio(OTHER, "Other radio", "JP") } }
+
+        val report = startSend()
+
+        assertStampCounts(sentMessages()[0])
+        assertStampCounts(sentMessages()[1], from = OTHER)
+        assertTrue(sentMessages()[2] is OffgridMessage.TxPart)
+        assertEquals(2 + parts.size, link.sent.size)
+        report.cancel()
+    }
+
+    @Test
     fun `while this radio's id is not known nothing is sent, and each call ends as not connected`() = runTest {
         // A plain ask or parts with no opening would leave an exit that asks for stamps silent.
         link.ownRadio.value = null
