@@ -648,6 +648,23 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a check that fails because this phone can't read the exit's kept key says that, not that the radios are too far`() {
+        viewModel = RadioViewModel(link, settings, log)
+        scope.launch { viewModel.uiState.collect {} }
+        link.state.value = RadioState.Connected
+        link.nodes.value = listOf(RadioNode(EXIT, "Exit radio", hasKey = true))
+        link.onSend = { _, _ ->
+            com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_UNREADABLE)
+        }
+
+        viewModel.onAction(RadioAction.OnPickExit(EXIT))
+        idle()
+
+        assertTrue(state.exitCheckText, state.exitCheckText.startsWith("This phone couldn't read the key it keeps for the exit radio"))
+        assertFalse(state.exitCheckText, state.exitCheckText.contains("Move the radios closer"))
+    }
+
+    @Test
     fun `an exit whose key can't be saved is not picked`() {
         val keys = com.github.jvsena42.mandacaru.data.offgrid.ExitKeys(prefs)
         viewModel = RadioViewModel(link, settings, RadioLog(), exitKeys = keys)

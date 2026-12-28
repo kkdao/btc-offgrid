@@ -157,6 +157,18 @@ class SendViewModelTest {
     }
 
     @Test
+    fun `a question this phone could not send for want of the exit's kept key says that`() {
+        val text = com.github.jvsena42.mandacaru.presentation.ui.screens.radio.confirmText(
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender.ConfirmStatus.NotDelivered(
+                com.github.jvsena42.mandacaru.domain.offgrid.SendResult.Failed(
+                    com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason.KEY_UNREADABLE,
+                ),
+            ),
+        )
+        assertTrue(text, text.startsWith("This phone couldn't read the key it keeps for the exit radio"))
+    }
+
+    @Test
     fun `a new key accepted for the picked exit drops what it said about sends before`() = runTest(dispatcher) {
         val link = com.github.jvsena42.mandacaru.fakes.FakeRadioLink()
         val radioScope = kotlinx.coroutines.CoroutineScope(dispatcher + kotlinx.coroutines.Job())

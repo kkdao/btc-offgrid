@@ -87,6 +87,7 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
                 "A usable key for the exit radio was unavailable for this send. $KEY_ADVICE"
             }
         SendFailureReason.KEY_CHANGED -> KEY_CHANGED_TEXT
+        SendFailureReason.KEY_UNREADABLE -> "$part was not sent: this phone couldn't read the key it keeps for the exit radio."
         SendFailureReason.TOO_LARGE -> "$part is too large for this radio."
         else -> "$part was not confirmed by the exit radio."
     }
@@ -104,6 +105,10 @@ private fun notDeliveredText(report: Report.PartNotDelivered): String {
 private val STOP_PHRASES = setOf(ServerCheck.ABSURD_FEE, ServerCheck.BAD_SCRIPT)
 /** Why nothing goes to an exit whose key is not the one it had before. */
 internal const val KEY_CHANGED_TEXT = "The exit radio's key has changed. See the Radio tab before sending to it."
+
+/** The phone's own storage failed, not the radios: moving them closer would not help. */
+internal const val KEY_UNREADABLE_TEXT =
+    "This phone couldn't read the key it keeps for the exit radio, so the exit was not asked. Try again, or close the app and open it again."
 private const val SAFE_AGAIN = "Sending the same transaction again is safe."
 private const val KEY_ADVICE = "Leave both radios switched on near each other for a minute, then try again."
 

@@ -303,6 +303,9 @@ enum class SendFailureReason(val isAfterSending: Boolean) {
 
     /** The exit radio's key is not the one it had before: nothing goes to it until the user says so. */
     KEY_CHANGED(false),
+
+    /** This phone could not read or keep the key it holds for the exit, so nothing was sent. */
+    KEY_UNREADABLE(false),
     NO_ACK(true),
     NO_ROUTE(true),
     TOO_LARGE(false),

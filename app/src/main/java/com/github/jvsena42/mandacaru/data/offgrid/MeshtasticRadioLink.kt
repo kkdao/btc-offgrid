@@ -448,7 +448,7 @@ class MeshtasticRadioLink(
             return when (check(to, key.hex())) {
                 KeyCheck.OK -> null
                 KeyCheck.CHANGED -> SendResult.Failed(SendFailureReason.KEY_CHANGED)
-                KeyCheck.UNREADABLE -> SendResult.Failed(SendFailureReason.OTHER, "couldn't read the exit's saved key", mayHaveLeft = false)
+                KeyCheck.UNREADABLE -> SendResult.Failed(SendFailureReason.KEY_UNREADABLE, "couldn't read the exit's saved key")
             }
         }
 

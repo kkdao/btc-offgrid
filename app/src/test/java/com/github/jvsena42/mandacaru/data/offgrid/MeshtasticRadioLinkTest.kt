@@ -71,7 +71,7 @@ class MeshtasticRadioLinkTest {
         assertEquals(listOf(exitId to "07".repeat(32)), asked)
         assertEquals(SendFailureReason.KEY_UNKNOWN, refusal(KeyCheck.OK, with = null)!!.reason)
         assertEquals(SendFailureReason.KEY_UNKNOWN, refusal(KeyCheck.OK, with = ByteArray(31).toByteString())!!.reason)
-        listOf(KeyCheck.CHANGED to SendFailureReason.KEY_CHANGED, KeyCheck.UNREADABLE to SendFailureReason.OTHER).forEach { (found, why) ->
+        listOf(KeyCheck.CHANGED to SendFailureReason.KEY_CHANGED, KeyCheck.UNREADABLE to SendFailureReason.KEY_UNREADABLE).forEach { (found, why) ->
             val refused = refusal(found)!!
             assertEquals(why, refused.reason)
             assertFalse("nothing left the phone", refused.mayHaveLeft)

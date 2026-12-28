@@ -107,6 +107,14 @@ class RadioSendTextTest {
     }
 
     @Test
+    fun `a key this phone could not read is said as that, not as a radio out of reach`() {
+        val text = notDelivered(index = 0, reason = SendFailureReason.KEY_UNREADABLE, mayHaveArrived = false)
+
+        assertTrue(text, text.startsWith("Part 1 of 3 was not sent: this phone couldn't read the key it keeps for the exit radio."))
+        assertFalse(text, text.contains("not confirmed by the exit radio"))
+    }
+
+    @Test
     fun `an earlier part that was not confirmed makes no claim that it did not arrive`() {
         val text = notDelivered(index = 0, reason = SendFailureReason.NO_ACK, mayHaveArrived = true)
 

@@ -13,6 +13,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.KeyCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
+import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_UNREADABLE_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
@@ -604,6 +605,7 @@ internal fun exitCheckOf(exitId: Long, status: OffgridSender.ExitStatus, mine: O
             SendFailureReason.KEY_UNKNOWN ->
                 "This radio doesn't know the exit radio's key yet. Wait until the exit shows key known, then check again." to true
             SendFailureReason.KEY_CHANGED -> KEY_CHANGED_TEXT to true
+            SendFailureReason.KEY_UNREADABLE -> KEY_UNREADABLE_TEXT to true
             else -> "The exit radio didn't confirm the question. Move the radios closer or check again." to true
         }
     }

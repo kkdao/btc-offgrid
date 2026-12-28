@@ -3,6 +3,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_CHANGED_TEXT
+import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.KEY_UNREADABLE_TEXT
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -53,6 +54,7 @@ fun confirmText(status: OffgridSender.ConfirmStatus): String = when (status) {
         SendFailureReason.NOT_CONNECTED -> "This phone's radio is not connected."
         SendFailureReason.KEY_UNKNOWN -> "This radio doesn't know the exit radio's key yet."
         SendFailureReason.KEY_CHANGED -> KEY_CHANGED_TEXT
+        SendFailureReason.KEY_UNREADABLE -> KEY_UNREADABLE_TEXT
         else -> "The exit radio didn't confirm the question. Move the radios closer or ask again."
     }
 }
