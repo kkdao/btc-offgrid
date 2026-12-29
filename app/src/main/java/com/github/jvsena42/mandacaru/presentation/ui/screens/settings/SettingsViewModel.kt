@@ -336,12 +336,15 @@ class SettingsViewModel(
 
     private fun handleMobileDataToggled(action: SettingsAction.OnToggleMobileData) {
         viewModelScope.launch(dispatchers.io) {
-            preferencesDataSource.setBoolean(
-                PreferenceKeys.USE_ALSO_MOBILE_DATA,
-                action.enabled
-            )
-            _uiState.update { it.copy(useAlsoMobileData = action.enabled, isLoading = true) }
-            restarts.askSoon()
+            // Finished also when the app is closed meanwhile, or the node runs on without it.
+            withContext(NonCancellable) {
+                preferencesDataSource.setBoolean(
+                    PreferenceKeys.USE_ALSO_MOBILE_DATA,
+                    action.enabled
+                )
+                _uiState.update { it.copy(useAlsoMobileData = action.enabled, isLoading = true) }
+                restarts.askSoon()
+            }
         }
     }
 
@@ -366,29 +369,34 @@ class SettingsViewModel(
      * The birthday is where Floresta starts rescans from, but it does not rescan already loaded
      * descriptors when it changes, so a search is asked for with it. Not stopped half way when the
      * screen goes: the node would run on with the year before.
+     * Whether the year is kept, and the restart asked for.
      */
-    private suspend fun searchFromAndRestart(year: Int) = withContext(NonCancellable) {
+    private suspend fun searchFromAndRestart(year: Int): Boolean = withContext(NonCancellable) {
         if (runSuspendCatching { walletSearch.askFrom(year) }.isFailure) {
             _uiState.update { it.copy(snackBarMessage = YEAR_NOT_KEPT, pendingBirthdayYear = null, isLoading = false) }
-            return@withContext
+            return@withContext false
         }
         _uiState.update {
             it.copy(walletBirthdayYear = year, pendingBirthdayYear = null, loadFromYear = null, isLoading = true)
         }
         restarts.askSoon()
+        true
     }
 
     fun handleNetworkSelected(action: SettingsAction.OnNetworkSelected) {
         viewModelScope.launch(dispatchers.io) {
-            //TODO MOVE TO A REPOSITORY
-            preferencesDataSource.setString(PreferenceKeys.CURRENT_NETWORK, action.network)
-            preferencesDataSource.setString(
-                PreferenceKeys.CURRENT_RPC_PORT,
-                action.network.getNetwork().getRpcPort()
-            )
-            _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
-            updateElectrumAddress()
-            restarts.askSoon()
+            // Finished also when the app is closed meanwhile: a network without its port reaches no node.
+            withContext(NonCancellable) {
+                //TODO MOVE TO A REPOSITORY
+                preferencesDataSource.setString(PreferenceKeys.CURRENT_NETWORK, action.network)
+                preferencesDataSource.setString(
+                    PreferenceKeys.CURRENT_RPC_PORT,
+                    action.network.getNetwork().getRpcPort()
+                )
+                _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
+                updateElectrumAddress()
+                restarts.askSoon()
+            }
         }
     }
 
@@ -425,9 +433,12 @@ class SettingsViewModel(
         }
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch(dispatchers.io) {
-            preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
-            updateElectrumAddress()
-            restarts.askSoon()
+            // Finished also when the app is closed meanwhile, or the node runs on without it.
+            withContext(NonCancellable) {
+                preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
+                updateElectrumAddress()
+                restarts.askSoon()
+            }
         }
     }
 
@@ -552,8 +563,8 @@ class SettingsViewModel(
                 }
                 return@launch
             }
-            // Finished also when the app is closed meanwhile: the node has the wallet by then, and
-            // without its year the older coins would never be looked for.
+            // Finished also when the app is closed meanwhile: the node can have the wallet by then,
+            // and without its year the older coins would never be looked for.
             withContext(NonCancellable) {
                 // A year picked meanwhile is for the next wallet.
                 val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
@@ -564,9 +575,7 @@ class SettingsViewModel(
                         result.onSuccess { _ ->
                             isLoaded = true
                             onSuccess()
-                            // The node has it; the send card needs the phone's copy too.
                             _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
-                            walletDescriptorRepository.refresh()
                             Log.d(TAG, "loadDescriptorString: success")
                         }.onFailure { error ->
                             // One the node has already can still ask for an older year.
@@ -574,17 +583,19 @@ class SettingsViewModel(
                             Log.d(TAG, "loadDescriptorString: failed")
                             _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
                         }
-
-                        delay(2.seconds)
-                        _uiState.update { it.copy(isLoading = false) }
                     }
                 }.onFailure { error ->
                     _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
                 }
                 // Only once the node has the wallet: the restart is for looking up its older coins.
-                // Asked again, so a year set meanwhile that is older still stands.
+                // Asked again, so a year set meanwhile that is older still stands. Before any other
+                // wait, as any restart meanwhile would lose the year.
                 val isStillOlder = olderYear != null && olderYear < _uiState.value.walletBirthdayYear
-                if (isLoaded && isStillOlder) searchFromAndRestart(olderYear) else _uiState.update { it.copy(isLoading = false) }
+                if (isLoaded && isStillOlder && searchFromAndRestart(olderYear)) return@withContext
+                // The node has it; the send card needs the phone's copy too.
+                if (isLoaded) runSuspendCatching { walletDescriptorRepository.refresh() }
+                delay(2.seconds)
+                _uiState.update { it.copy(isLoading = false) }
             }
         }
     }

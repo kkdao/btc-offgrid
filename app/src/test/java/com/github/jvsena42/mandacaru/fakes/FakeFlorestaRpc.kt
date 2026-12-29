@@ -36,6 +36,9 @@ open class FakeFlorestaRpc : FlorestaRpc {
     var listDescriptorsResults: List<Result<ListDescriptorsResponse>> = emptyList()
     var loadDescriptorResult: Result<JSONObject>? = null
 
+    /** Runs before the answer, to hold it back as a slow node does. */
+    var beforeLoadAnswer: suspend () -> Unit = {}
+
     val getTransactionCalls = mutableListOf<String>()
     val sentRawTransactions = mutableListOf<String>()
     val loadedDescriptors = mutableListOf<String>()
@@ -68,6 +71,7 @@ open class FakeFlorestaRpc : FlorestaRpc {
 
     override fun loadDescriptor(descriptor: String): Flow<Result<JSONObject>> = flow {
         loadedDescriptors.add(descriptor)
+        beforeLoadAnswer()
         loadDescriptorResult?.let { emit(it) }
     }
 

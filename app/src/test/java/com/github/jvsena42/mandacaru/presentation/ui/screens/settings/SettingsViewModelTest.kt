@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.settings
 
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -360,7 +361,11 @@ class SettingsViewModelTest {
         assertEquals("50002", vm.uiState.value.electrumPortText)
     }
 
-    private suspend fun kotlinx.coroutines.test.TestScope.loadWithYear(year: Int, result: Result<JSONObject>?): SettingsViewModel {
+    private suspend fun kotlinx.coroutines.test.TestScope.loadWithYear(
+        year: Int,
+        result: Result<JSONObject>?,
+        holdMs: Long = LOADING_HOLD_MS,
+    ): SettingsViewModel {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = result
         val vm = buildViewModel()
@@ -369,7 +374,7 @@ class SettingsViewModelTest {
         vm.onAction(SettingsAction.OnClickUpdateDescriptor)
         runCurrent()
         assertEquals(1, rpc.loadedDescriptors.size)
-        advanceTimeBy(LOADING_HOLD_MS)
+        advanceTimeBy(holdMs)
         runCurrent()
         return vm
     }
@@ -389,7 +394,7 @@ class SettingsViewModelTest {
 
     @Test
     fun `the restart for an older year is asked for with nobody on the page, and after the page has gone`() = runTest(dispatcher) {
-        val vm = loadWithYear(2019, Result.success(JSONObject()))
+        val vm = loadWithYear(2019, Result.success(JSONObject()), holdMs = 0)
         assertEquals("2019", searchedFrom())
         var asks = 0
         val reader = launch { restarts.asked.collect { asks++ } }
@@ -404,9 +409,11 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `an app closed right after the wallet loaded still keeps its older year`() = runTest(dispatcher) {
+    fun `an app closed while the wallet loads still keeps its older year, saved with no pause`() = runTest(dispatcher) {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = Result.success(JSONObject())
+        val answer = CompletableDeferred<Unit>()
+        rpc.beforeLoadAnswer = { answer.await() }
         val vm = buildViewModel()
         vm.onAction(SettingsAction.OnLoadYearSelected(2019))
         vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
@@ -416,15 +423,18 @@ class SettingsViewModelTest {
         assertEquals("2024", searchedFrom())
 
         vm.viewModelScope.cancel()
-        advanceTimeBy(LOADING_HOLD_MS + RESTART_HOLD_MS)
+        answer.complete(Unit)
         runCurrent()
+        // No time has passed since the node's answer.
         assertEquals("2019", searchedFrom())
         assertTrue(isRescanOwed())
+        advanceTimeBy(RESTART_HOLD_MS)
+        runCurrent()
         assertEquals(Unit, withTimeoutOrNull(1) { restarts.asked.first() })
     }
 
     @Test
-    fun `the network, mobile data and the server port ask for a restart too`() = runTest(dispatcher) {
+    fun `the network, mobile data and the server port ask for a restart too, also when the app is closed`() = runTest(dispatcher) {
         val changes = listOf<(SettingsViewModel) -> Unit>(
             { it.onAction(SettingsAction.OnNetworkSelected("SIGNET")) },
             { it.onAction(SettingsAction.OnToggleMobileData(true)) },
@@ -436,7 +446,13 @@ class SettingsViewModelTest {
         for (change in changes) {
             preferences = FakePreferences()
             val vm = buildViewModel()
+            val held = CompletableDeferred<Unit>()
+            preferences.beforeWrite = { held.await() }
             change(vm)
+            runCurrent()
+            // The app is closed while the setting is being saved.
+            vm.viewModelScope.cancel()
+            held.complete(Unit)
             runCurrent()
             advanceTimeBy(RESTART_HOLD_MS)
             runCurrent()
@@ -543,13 +559,18 @@ class SettingsViewModelTest {
         private val strings = mutableMapOf<PreferenceKeys, String>()
         private val booleans = mutableMapOf<PreferenceKeys, Boolean>()
         var fullFor: PreferenceKeys? = null
+
+        /** Runs before each write, to hold it back. */
+        var beforeWrite: suspend () -> Unit = {}
         override suspend fun setString(key: PreferenceKeys, value: String) {
+            beforeWrite()
             if (key == fullFor) throw java.io.IOException("no space left")
             strings[key] = value
         }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) {
+            beforeWrite()
             if (key == fullFor) throw java.io.IOException("no space left")
             booleans[key] = value
         }
