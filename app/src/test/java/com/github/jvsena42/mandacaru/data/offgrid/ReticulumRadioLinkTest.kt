@@ -16,11 +16,14 @@ import com.github.jvsena42.mandacaru.fakes.FakeReticulum
 import com.github.jvsena42.mandacaru.fakes.FakeSecretBox
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.github.jvsena42.mandacaru.fakes.mesh
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -41,6 +44,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReticulumRadioLinkTest {
@@ -58,7 +62,7 @@ class ReticulumRadioLinkTest {
     private val sender get() = library.senders.last()
     private val exit get() = library.exits.last()
 
-    private fun link(scope: CoroutineScope, blocking: kotlinx.coroutines.CoroutineDispatcher) = ReticulumRadioLink(
+    private fun link(scope: CoroutineScope, blocking: CoroutineDispatcher) = ReticulumRadioLink(
         log, kept, library, isExit, picked, scope, blocking, { now },
         connectionTo = { _, _ -> radios[minOf(connections++, radios.lastIndex)] },
     )
@@ -270,6 +274,75 @@ class ReticulumRadioLinkTest {
         assertEquals(SendResult.Delivered, link.answer(PHONE, byteArrayOf(2)))
         assertEquals(PHONE.stored(), exit.sent.single().first)
         assertEquals("a phone that never confirms is not tried for long", ReticulumRadioLink.ANSWER_TIMEOUT_MS, library.timeoutMs)
+    }
+
+    @Test
+    fun `answers to a phone that never confirms are given up in time, and others do not wait for it`() = runTest {
+        whileCallsAreHeld { link, calls ->
+            val silent = List(3) { async { link.answer(PHONE, byteArrayOf(1)) } }
+            val toOther = async { link.answer(id("0".repeat(32)), byteArrayOf(2)) }
+            runCurrent()
+            assertEquals("one answer to each phone is on its way", 2, calls.held.size)
+
+            advanceTimeBy(ReticulumRadioLink.TURN_TIMEOUT)
+            runCurrent()
+            val ended = silent.filter { it.isCompleted }
+            assertEquals("the two that waited have ended", 2, ended.size)
+            assertTrue(ended.none { (it.await() as SendResult.Failed).mayHaveLeft })
+            assertEquals("and never reached the radio", 2, calls.held.size)
+
+            calls.letGo()
+            assertEquals(SendResult.Delivered, toOther.await())
+            assertEquals("the phone can be answered again", SendResult.Delivered, link.answer(PHONE, byteArrayOf(3)))
+            assertEquals(ReticulumRadioLink.ANSWER_TIMEOUT_MS, library.timeoutMs)
+        }
+    }
+
+    @Test
+    fun `an answer that waited for the one before it goes out with less time`() = runTest {
+        whileCallsAreHeld { link, calls ->
+            val answers = List(2) { async { link.answer(PHONE, byteArrayOf(it.toByte())) } }
+            advanceTimeBy(ReticulumRadioLink.ANSWER_TIMEOUT_MS)
+            calls.letGo()
+            runCurrent()
+            assertTrue(answers.all { it.isCompleted && it.await() == SendResult.Delivered })
+            assertEquals(2, exit.sent.size)
+            assertEquals(ReticulumRadioLink.LATE_ANSWER_TIMEOUT_MS, library.timeoutMs)
+        }
+    }
+
+    /** Runs [test] on an exit that is ready, with every call to the library waiting until it is let go. */
+    private suspend fun TestScope.whileCallsAreHeld(test: suspend (ReticulumRadioLink, HeldDispatcher) -> Unit) {
+        val calls = HeldDispatcher(StandardTestDispatcher(testScheduler))
+        isExit.value = true
+        library.found = byteArrayOf(1)
+        val link = link(backgroundScope, calls)
+        link.connect(RADIO)
+        runCurrent()
+        assertEquals(1, exit.announces)
+        calls.isHeld = true
+        // Let go also when a check fails: what is held could not even be cancelled.
+        try {
+            test(link, calls)
+        } finally {
+            calls.letGo()
+        }
+    }
+
+    /** Stands for calls that block their thread: while [isHeld], what is handed to it waits. */
+    private class HeldDispatcher(private val runs: CoroutineDispatcher) : CoroutineDispatcher() {
+        var isHeld = false
+        val held = mutableListOf<() -> Unit>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (isHeld) held += { runs.dispatch(context, block) } else runs.dispatch(context, block)
+        }
+
+        fun letGo() {
+            isHeld = false
+            held.forEach { it() }
+            held.clear()
+        }
     }
 
     @Test

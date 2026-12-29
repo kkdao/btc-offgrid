@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
@@ -117,6 +118,9 @@ class ReticulumRadioLink(
 
     /** One send at a time, so that ending one never ends another. */
     private val sending = Mutex()
+
+    /** To whom an exit is sending an answer now, one each: what waits for that one is given up in time. */
+    private val answering = MutableStateFlow<Set<RadioId>>(emptySet())
 
     override fun scan(): Flow<FoundRadio> = scanner()
 
@@ -399,9 +403,41 @@ class ReticulumRadioLink(
     }
 
     override suspend fun answer(to: RadioId, bytes: ByteArray): SendResult = when (val running = node.value) {
-        is ReticulumExit -> onRadio(to) { withContext(blocking) { sendWith(running, to, bytes, ANSWER_TIMEOUT_MS) } }
+        is ReticulumExit -> onRadio(to) {
+            inTurn(to) { timeoutMs -> withContext(blocking) { sendWith(running, to, bytes, timeoutMs) } }
+        }
         null -> SendResult.Failed(SendFailureReason.NOT_CONNECTED)
         else -> SendResult.Failed(SendFailureReason.OTHER, "this phone is not an exit", mayHaveLeft = false)
+    }
+
+    /**
+     * Runs [send] once no other answer to that phone is on its way. The wait has an end, so a phone
+     * that asks often and never confirms does not take up every place for answers.
+     */
+    private suspend fun inTurn(to: RadioId, send: suspend (Long) -> ReticulumSend): ReticulumSend {
+        var isMine = takeTurn(to)
+        val timeoutMs = if (isMine) ANSWER_TIMEOUT_MS else LATE_ANSWER_TIMEOUT_MS
+        try {
+            if (!isMine) {
+                withTimeoutOrNull(TURN_TIMEOUT) {
+                    answering.first {
+                        isMine = takeTurn(to)
+                        isMine
+                    }
+                }
+            }
+            return if (isMine) send(timeoutMs) else ReticulumSend.NO_LINK
+        } finally {
+            if (isMine) answering.update { it - to }
+        }
+    }
+
+    private fun takeTurn(to: RadioId): Boolean {
+        while (true) {
+            val now = answering.value
+            if (to in now) return false
+            if (answering.compareAndSet(now, now + to)) return true
+        }
     }
 
     /** Runs [send] when there is a radio to send with and an id of this network to send to. */
@@ -432,6 +468,12 @@ class ReticulumRadioLink(
 
         /** Three tries: a phone that never confirms must not fill the air. One that missed its answer asks again. */
         const val ANSWER_TIMEOUT_MS = 30_000L
+
+        /** One try, for an answer that waited because the one before it was not confirmed at once. */
+        const val LATE_ANSWER_TIMEOUT_MS = 10_000L
+
+        /** A little longer than the answer before it can take. */
+        val TURN_TIMEOUT = 35.seconds
         private val CANCEL_AGAIN_AFTER = 1.seconds
 
         /** Short, since nothing can end this wait early when the phone stops being an exit. */
