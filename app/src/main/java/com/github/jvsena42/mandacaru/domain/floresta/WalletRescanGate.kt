@@ -13,9 +13,10 @@ import kotlin.time.TimeSource
  * Filter sync usually catches up to chain sync within seconds, but
  * matched-block downloads add tail latency, so we wait out [grace] after the
  * chain reports fully synced before rescanning. Failed attempts back off
- * geometrically and give up after [maxAttempts]: the UI now reports "not
- * synced" while a rescan is owed, so an unfixable failure (e.g. filters
- * disabled) must not pin it there forever.
+ * geometrically. Ones the node refuses are given up on after [maxAttempts]: the
+ * UI reports "not synced" while a rescan is owed, so an unfixable refusal (e.g.
+ * filters disabled) must not pin it there forever. Ones it takes and then fails
+ * go on, every [maxBackoff] at the latest, as it can do them.
  *
  * Timing runs off a monotonic [TimeSource], not the wall clock — an NTP
  * correction mid-session would otherwise make a long backoff fire immediately
@@ -31,6 +32,7 @@ class WalletRescanGate(
     private var fullySyncedSince: TimeMark? = null
     private var lastAttempt: TimeMark? = null
     private var failures = 0
+    private var failedScans = 0
 
     fun shouldTrigger(
         chainFullySynced: Boolean,
@@ -47,7 +49,7 @@ class WalletRescanGate(
         return since.elapsedNow() >= backoff()
     }
 
-    /** The rescan RPC was accepted; the attempt budget resets. */
+    /** The rescan RPC was accepted; the attempt budget resets, not the wait between scans that fail. */
     fun onTriggered() {
         lastAttempt = timeSource.markNow()
         failures = 0
@@ -65,9 +67,24 @@ class WalletRescanGate(
         return failures >= maxAttempts
     }
 
+    /**
+     * The node accepted the rescan and then failed it. Tried again ever later and never given up
+     * on: the wallet's older coins are still not looked for.
+     */
+    fun onScanFailed() {
+        lastAttempt = timeSource.markNow()
+        failedScans++
+    }
+
+    /** The rescan ran to its end. */
+    fun onCompleted() {
+        failedScans = 0
+    }
+
     private fun backoff(): Duration {
-        if (failures <= 0) return grace
-        val doublings = failures.coerceAtMost(MAX_DOUBLINGS)
+        val inARow = maxOf(failures, failedScans)
+        if (inARow <= 0) return grace
+        val doublings = inARow.coerceAtMost(MAX_DOUBLINGS)
         val scaled = grace * (1L shl doublings).toDouble()
         return minOf(scaled, maxBackoff)
     }

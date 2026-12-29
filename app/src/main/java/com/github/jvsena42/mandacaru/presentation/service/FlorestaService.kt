@@ -414,18 +414,19 @@ class FlorestaService : Service() {
      * Clears [PreferenceKeys.WALLET_NEEDS_RESCAN] only once the rescan we triggered
      * is reported over without an error, and only when none was asked for since from
      * another year. One lost to a node restart is triggered again by the gate; one
-     * that failed counts against the gate's budget.
+     * that failed too, ever later.
      */
     private suspend fun settleTriggeredRescan(info: BlockchainInfo) {
         when (val outcome = rescanCompletion.onPoll(info.rescanInProgress, info.rescanError)) {
             null -> Unit
             RescanOutcome.Completed -> {
                 walletSearch.ended(searchedFrom)
+                walletRescanGate.onCompleted()
                 Log.i(TAG, "Wallet rescan completed")
             }
             is RescanOutcome.Failed -> {
                 Log.w(TAG, "Wallet rescan failed on the node: ${outcome.reason}")
-                giveUpOnRescanIfExhausted(searchedFrom)
+                walletRescanGate.onScanFailed()
             }
         }
     }

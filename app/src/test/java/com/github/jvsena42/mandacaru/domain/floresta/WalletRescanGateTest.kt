@@ -143,4 +143,21 @@ class WalletRescanGateTest {
         timeSource += 1.seconds
         assertTrue(readyToTrigger())
     }
+
+    @Test
+    fun `scans the node takes and then fails are tried ever later, until one runs to its end`() {
+        armAndReachGrace()
+        for (gap in listOf(2.minutes, 4.minutes, 8.minutes, 16.minutes, 30.minutes, 30.minutes)) {
+            gate.onTriggered()
+            gate.onScanFailed()
+            timeSource += gap - 1.seconds
+            assertFalse("tried again before $gap", readyToTrigger())
+            timeSource += 1.seconds
+            assertTrue("not tried again after $gap", readyToTrigger())
+        }
+        gate.onTriggered()
+        gate.onCompleted()
+        timeSource += 60.seconds
+        assertTrue(readyToTrigger())
+    }
 }
