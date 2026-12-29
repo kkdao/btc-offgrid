@@ -134,8 +134,10 @@ class RadioViewModel(
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
         choice?.let { viewModelScope.launch { it.chosen.collect { kind -> local.update { it.copy(chosenKind = kind) } } } }
         viewModelScope.launch {
+            var before = settings.notKept.value
             settings.notKept.collect { choices ->
-                if (choices.isNotEmpty()) log.add("Couldn't save your last choice on this phone, so a restart undoes it")
+                (choices - before).forEach { log.add("Couldn't save ${it.inWords} on this phone, so a restart undoes it") }
+                before = choices
                 local.update { it.copy(notKept = choices) }
             }
         }

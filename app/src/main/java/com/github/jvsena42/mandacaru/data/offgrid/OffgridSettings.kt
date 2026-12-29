@@ -54,7 +54,11 @@ class OffgridSettings(
     val senderOnly: StateFlow<Boolean> = _senderOnly.asStateFlow()
 
     /** What the user can choose here, as told apart by [notKept]. */
-    enum class Choice { ROLE, EXIT, RADIO }
+    enum class Choice(val inWords: String) {
+        ROLE("this phone's role"),
+        EXIT("the exit you picked"),
+        RADIO("the radio you picked"),
+    }
 
     private val _notKept = MutableStateFlow(emptySet<Choice>())
 
@@ -125,11 +129,7 @@ class OffgridSettings(
                 isSenderOnlyChosen = true
                 _senderOnly.value = false
             }
-            store(Choice.ROLE) {
-                // The other role goes off first: stopped half way, the phone is stored as neither, never both.
-                if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
-                preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, on)
-            }
+            storeRoles()
         }
     }
 
@@ -141,10 +141,7 @@ class OffgridSettings(
                 isExitModeChosen = true
                 _exitMode.value = false
             }
-            store(Choice.ROLE) {
-                if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
-                preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, on)
-            }
+            storeRoles()
         }
     }
 
@@ -164,6 +161,18 @@ class OffgridSettings(
             _exitId.value = id
             store(Choice.EXIT) { preferences.setString(exitIdKey, id?.stored().orEmpty()) }
         }
+    }
+
+    /**
+     * Stores every role chosen in this run, as they are now and in one write: also one whose own
+     * write failed before, and never both on. One that was not chosen may not be read yet, so it is left as it is.
+     */
+    private fun storeRoles() {
+        val roles = buildMap {
+            if (isExitModeChosen) put(PreferenceKeys.OFFGRID_EXIT_MODE, _exitMode.value)
+            if (isSenderOnlyChosen) put(PreferenceKeys.OFFGRID_SENDER_ONLY, _senderOnly.value)
+        }
+        store(Choice.ROLE) { preferences.setAll(strings = emptyMap(), booleans = roles) }
     }
 
     /**

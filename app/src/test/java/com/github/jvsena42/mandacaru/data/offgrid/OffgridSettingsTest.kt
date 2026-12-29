@@ -296,6 +296,27 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `a role undone after a write that failed is stored as it is shown`() = runTest {
+        settings().setExitMode(true)
+        val settings = settings()
+        prefs.isFull = true
+        settings.setSenderOnly(true)
+        prefs.isFull = false
+        settings.setSenderOnly(false)
+        assertTrue(settings.notKept.value.isEmpty())
+        assertFalse(settings.exitMode.value)
+        assertFalse("the exit is off after a restart too", settings().exitMode.value)
+
+        settings().setSenderOnly(true)
+        val other = settings()
+        prefs.isFull = true
+        other.setExitMode(true)
+        prefs.isFull = false
+        other.setExitMode(false)
+        assertFalse("and so is sender only", settings().senderOnly.value)
+    }
+
+    @Test
     fun `a failed write does not stop the next one`() = runTest {
         val failing = FailingOncePreferences()
         val settings = OffgridSettings(failing, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))

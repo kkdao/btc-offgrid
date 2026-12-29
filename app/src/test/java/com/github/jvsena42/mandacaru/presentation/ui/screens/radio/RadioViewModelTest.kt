@@ -94,12 +94,17 @@ class RadioViewModelTest {
         viewModel.onAction(RadioAction.OnToggleSenderOnly(true))
         idle()
         assertEquals(setOf(OffgridSettings.Choice.ROLE), state.notKept)
-        assertTrue(log.lines.value.last().contains("Couldn't save your last choice"))
+        assertTrue(log.lines.value.last().contains("Couldn't save this phone's role"))
+        settings.setRadioAddress("AA:BB:CC:DD:EE:01")
+        idle()
+        assertTrue(log.lines.value.last().contains("Couldn't save the radio you picked"))
 
         prefs.isFull = false
+        val lines = log.lines.value.size
         viewModel.onAction(RadioAction.OnToggleSenderOnly(true))
         idle()
-        assertTrue(state.notKept.isEmpty())
+        assertEquals(setOf(OffgridSettings.Choice.RADIO), state.notKept)
+        assertEquals("nothing is said of a choice that was saved", lines, log.lines.value.size)
     }
 
     @Test

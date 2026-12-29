@@ -1,7 +1,5 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
-import com.github.jvsena42.mandacaru.common.runSuspendCatching
-
 sealed interface RescanOutcome {
     data object Completed : RescanOutcome
     data class Failed(val reason: String) : RescanOutcome
@@ -38,6 +36,8 @@ class RescanCompletionTracker {
      * poll says Completed again: the note is what is tried again, not the whole rescan.
      */
     suspend fun noteCompleted(save: suspend () -> Unit) {
-        runSuspendCatching { save() }.onFailure { awaiting = true }.getOrThrow()
+        awaiting = true
+        save()
+        awaiting = false
     }
 }

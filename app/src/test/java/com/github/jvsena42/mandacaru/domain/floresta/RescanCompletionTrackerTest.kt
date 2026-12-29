@@ -1,5 +1,9 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -49,6 +53,16 @@ class RescanCompletionTrackerTest {
         tracker.noteCompleted { saved++ }
         assertEquals(1, saved)
         assertNull(tracker.onPoll(rescanInProgress = false, rescanError = null))
+    }
+
+    @Test
+    fun `a note cut off by a new poll is said again too`() = runTest {
+        tracker.onTriggered()
+        tracker.onPoll(rescanInProgress = false, rescanError = null)
+        val poll = launch { tracker.noteCompleted { awaitCancellation() } }
+        runCurrent()
+        poll.cancelAndJoin()
+        assertEquals(RescanOutcome.Completed, tracker.onPoll(rescanInProgress = false, rescanError = null))
     }
 
     @Test
