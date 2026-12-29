@@ -2,7 +2,6 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.fakes.FakeRNode
 import com.github.jvsena42.mandacaru.fakes.FakeRNode.Companion.TURN_ON
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -82,9 +81,7 @@ class RNodeTest {
 
     @Test
     fun `a write Android never answers ends the set up`() = runTest {
-        val stuck = object : RNodeConnection by FakeRNode() {
-            override suspend fun write(bytes: ByteArray) = awaitCancellation()
-        }
+        val stuck = FakeRNode().apply { isStuck = true }
         val result = RNode(stuck, onPacket = {}).setUp(RNodeSettings.BY_REGION.getValue("JP"))
         assertEquals(RNodeSetup.Failed("the radio did not take what was sent to it"), result)
     }

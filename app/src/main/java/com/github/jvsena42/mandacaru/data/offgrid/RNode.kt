@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,8 @@ class RNode(
     /** How often the radio restarted or hung up, so that one during a set up is not missed. */
     @Volatile
     private var losses = 0
+
+    private val stuck = CompletableDeferred<Unit>()
 
     private val _isOn = MutableStateFlow(false)
 
@@ -157,7 +160,20 @@ class RNode(
 
     /** Android can leave a write unanswered, and nothing may wait on it for good. */
     private suspend fun write(bytes: ByteArray) = writing.withLock {
-        withTimeoutOrNull(WRITE_TIMEOUT) { port.write(bytes) } ?: throw IOException("the radio did not take what was sent to it")
+        val isTaken = withTimeoutOrNull(WRITE_TIMEOUT) { port.write(bytes) } != null
+        if (!isTaken) {
+            stuck.complete(Unit)
+            throw IOException(NOT_TAKEN)
+        }
+    }
+
+    /**
+     * Returns once a write got no answer, with what to say about it. The writes after it may get
+     * none either, so the connection is of no more use.
+     */
+    suspend fun awaitStuck(): String {
+        stuck.await()
+        return NOT_TAKEN
     }
 
     companion object {
@@ -165,6 +181,7 @@ class RNode(
         const val MAX_PACKET = 508
 
         private val WRITE_TIMEOUT = 10.seconds
+        private const val NOT_TAKEN = "the radio did not take what was sent to it"
 
         private const val DATA = 0x00
         private const val FREQUENCY = 0x01

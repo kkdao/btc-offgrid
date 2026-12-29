@@ -176,6 +176,32 @@ class ReticulumRadioLinkTest {
     }
 
     @Test
+    fun `a radio in use that takes nothing more is connected to anew`() = runTest {
+        radios = listOf(FakeRNode(), FakeRNode())
+        val link = connected()
+        radios[0].isStuck = true
+        sender.transmit(byteArrayOf(1))
+        advanceTimeBy(60_000)
+        assertTrue(radios[0].isClosed)
+        assertEquals(2, connections)
+        assertEquals(RadioState.Connected, link.state.value)
+        sender.transmit(byteArrayOf(2))
+        runCurrent()
+        assertArrayEquals(byteArrayOf(2), radios[1].packets.single())
+    }
+
+    @Test
+    fun `a radio that gets stuck while its region changes is connected to anew`() = runTest {
+        radios = listOf(FakeRNode(), FakeRNode())
+        val link = connected()
+        radios[0].isStuck = true
+        assertEquals(RadioSettingResult.NOT_CONFIRMED, link.setRegion(link.ownRadio.value!!.id, "JP"))
+        advanceTimeBy(60_000)
+        assertEquals(2, connections)
+        assertEquals("the region picked before", "PH_915", link.ownRadio.value!!.region)
+    }
+
+    @Test
     fun `a radio that does not take its settings again is connected to anew`() = runTest {
         radios = listOf(FakeRNode(), FakeRNode())
         val link = connected()

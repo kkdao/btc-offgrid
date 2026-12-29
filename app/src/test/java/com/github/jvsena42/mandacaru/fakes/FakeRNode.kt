@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.Kiss
 import com.github.jvsena42.mandacaru.data.offgrid.KissFrame
 import com.github.jvsena42.mandacaru.data.offgrid.RNodeConnection
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -18,6 +19,9 @@ class FakeRNode(var answers: Map<Int, ByteArray?> = emptyMap(), private val isTh
     private val out = Channel<ByteArray>(Channel.UNLIMITED)
     private val decoder = Kiss.Decoder()
     private val lost = CompletableDeferred<Unit>()
+
+    /** Whether a write gets no answer any more. */
+    var isStuck = false
     var isClosed = false
         private set
 
@@ -49,6 +53,7 @@ class FakeRNode(var answers: Map<Int, ByteArray?> = emptyMap(), private val isTh
     }
 
     override suspend fun write(bytes: ByteArray) {
+        if (isStuck) awaitCancellation()
         for (frame in decoder.feed(bytes)) {
             asked += frame
             val key = if (frame.command == STATE && frame.payload[0] == ON) TURN_ON else frame.command

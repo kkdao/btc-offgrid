@@ -202,6 +202,8 @@ class ReticulumRadioLink(
                     if (problem == null) {
                         launch { sendOutbox(rnode) }
                         launch { keepOn(rnode) }
+                        // Ends this connection, and with it "connected" on the screen. The next one starts over.
+                        launch { throw IOException(rnode.awaitStuck()) }
                         lost.join()
                     }
                     coroutineContext.cancelChildren()
