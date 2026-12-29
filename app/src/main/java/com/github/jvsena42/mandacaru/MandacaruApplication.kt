@@ -148,6 +148,7 @@ val presentationModule = module {
             torProxyProbe = get(),
             exitMode = get<OffgridSettings>().exitMode,
             exitSends = get<ExitSends>().list,
+            restarts = get(),
         )
     }
     viewModel {

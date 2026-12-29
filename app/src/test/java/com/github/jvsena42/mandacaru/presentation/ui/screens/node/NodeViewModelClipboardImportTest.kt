@@ -8,10 +8,13 @@ import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.floresta.SnapshotPreview
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -37,6 +40,7 @@ class NodeViewModelClipboardImportTest {
     private lateinit var snapshotService: FakeSnapshotService
     private lateinit var preferences: FakePreferences
     private lateinit var networkPolicy: FakeNetworkPolicy
+    private val restarts = RestartRequests()
 
     @Before
     fun setUp() {
@@ -63,6 +67,7 @@ class NodeViewModelClipboardImportTest {
             peerCountryLookup = { null },
             torProxyProbe = { true },
             ioDispatcher = dispatcher,
+            restarts = restarts,
         )
         // Let the init poll settle to its first delay (RPC fakes emit nothing).
         dispatcher.scheduler.runCurrent()
@@ -111,6 +116,14 @@ class NodeViewModelClipboardImportTest {
         assertTrue("daemon should be stopped before import", daemon.stopped)
         assertTrue("daemon should be prepared for import", daemon.prepared)
         assertNull(vm.uiState.value.pendingSnapshotPayload)
+
+        // The node is stopped now, so the restart is asked for whatever page is open.
+        var asks = 0
+        val reader = CoroutineScope(dispatcher).launch { restarts.asked.collect { asks++ } }
+        dispatcher.scheduler.advanceTimeBy(1_001)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, asks)
+        reader.cancel()
     }
 
     private fun preview(height: Long) = SnapshotPreview(

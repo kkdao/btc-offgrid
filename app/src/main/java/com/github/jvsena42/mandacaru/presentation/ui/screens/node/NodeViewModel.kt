@@ -27,6 +27,7 @@ import com.github.jvsena42.mandacaru.domain.settings.isAdvancedFeaturesEnabled
 import com.github.jvsena42.mandacaru.domain.settings.torRoute
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlow
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlowImpl
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import com.github.jvsena42.mandacaru.presentation.utils.countryCodeToFlagEmoji
 import com.github.jvsena42.mandacaru.presentation.utils.toHumanReadableDifficulty
 import com.github.jvsena42.mandacaru.presentation.utils.toSyncPercentageString
@@ -57,6 +58,7 @@ class NodeViewModel(
     private val exitMode: Flow<Boolean> = flowOf(false),
     private val exitSends: Flow<List<ExitSends.Sent>> = flowOf(emptyList()),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val restarts: RestartRequests = RestartRequests(),
 ) : ViewModel(), EventFlow<NodeEvents> by EventFlowImpl() {
 
     private val _uiState = MutableStateFlow(NodeUiState())
@@ -404,7 +406,7 @@ class NodeViewModel(
                     return@launch
                 }
             Log.i(TAG, "onConfirmImport: OK — restart pending")
-            with(viewModelScope) { sendEvent(NodeEvents.OnSnapshotApplied) }
+            restarts.askSoon()
         }
     }
 

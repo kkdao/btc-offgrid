@@ -45,7 +45,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalClipboardManager
 import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
@@ -125,12 +124,10 @@ fun ScreenNode(
     val clipboard = LocalClipboardManager.current
     val copy = rememberCopy()
     val snackbarHostState = remember { SnackbarHostState() }
-    val currentRestartApplication by rememberUpdatedState(restartApplication)
 
     LaunchedEffect(Unit) {
         viewModel.eventFlow.collect { event ->
             when (event) {
-                NodeEvents.OnSnapshotApplied -> currentRestartApplication()
                 is NodeEvents.OnShareAccumulator -> {
                     val share = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -284,7 +281,7 @@ fun ScreenNode(
                 onClickCopyExport = viewModel::onClickCopyExport,
                 onClickShareExport = viewModel::onClickShareExport,
                 onDismissExportQrSheet = viewModel::onDismissExportQrSheet,
-                onRestartApplication = currentRestartApplication,
+                onRestartApplication = restartApplication,
             )
         }
     }
