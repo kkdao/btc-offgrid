@@ -128,7 +128,7 @@ class ReticulumRadioLink(
         close()
         log.add("Radio: connecting to ${radio.name ?: radio.address}")
         _state.value = RadioState.Connecting
-        // Null once connected, else why not. Only a radio that did connect is connected to again by itself.
+        // Null once connected, else why not. Only a radio that did connect is connected to again from here.
         val first = CompletableDeferred<String?>()
         session = scope.launch {
             val failure = runSuspendCatching { hold(radio, first) }.exceptionOrNull()
@@ -412,7 +412,7 @@ class ReticulumRadioLink(
 
     /**
      * Runs [send] once no other answer to that phone is on its way. The wait has an end, so a phone
-     * that asks often and never confirms does not take up every place for answers.
+     * that asks often and never confirms holds its places for answers for a short time only.
      */
     private suspend fun inTurn(to: RadioId, send: suspend (Long) -> ReticulumSend): ReticulumSend {
         var isMine = takeTurn(to)

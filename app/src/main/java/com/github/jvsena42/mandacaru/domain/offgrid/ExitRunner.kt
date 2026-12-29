@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Runs an exit: feeds every message the radio receives to [ExitRelay], one at a time, and
@@ -14,10 +15,13 @@ import kotlinx.coroutines.sync.Semaphore
  * Answers are sent on the side so a sender that never acknowledges cannot hold up the next
  * transaction. Answers that only cost airtime ("too many requests", repeats) get at most
  * [MAX_ANSWERS_IN_FLIGHT] places, so strangers cannot queue up work; the first answer to a
- * transaction handed to the node always goes out. On an exit that asks for stamps, an answer
+ * transaction handed to the node needs none. On an exit that asks for stamps, an answer
  * to a text or to parts nobody opened was paid for by no stamp, so those wait in [MAX_TEXT_ANSWERS_IN_FLIGHT] place of
  * their own and leave the others to stamped asks. A radio the relay keeps places for has
  * [MAX_PAYER_ANSWERS_IN_FLIGHT] more to itself, so answers waiting on others don't cost it its own.
+ *
+ * On Reticulum the answers to one phone go out one after another, so they wait longer. There one
+ * phone holds at most [MAX_SHARED_PLACES_EACH] of the shared places.
  */
 class ExitRunner(
     private val link: RadioLink,
@@ -27,9 +31,9 @@ class ExitRunner(
 ) {
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
-        val extraAnswers = Semaphore(MAX_ANSWERS_IN_FLIGHT)
+        val extraAnswers = SharedPlaces()
         val payerAnswers = Semaphore(MAX_PAYER_ANSWERS_IN_FLIGHT)
-        val textAnswers = if (relay.asksForStamps) Semaphore(MAX_TEXT_ANSWERS_IN_FLIGHT) else extraAnswers
+        val textAnswers = if (relay.asksForStamps) Semaphore(MAX_TEXT_ANSWERS_IN_FLIGHT) else extraAnswers.places
         // Text from any Meshtastic app goes through the same loop, so the relay sees one message at a time.
         merge(link.incoming.map { it to false }, link.incomingText.map { it to true }).collect { (message, isText) ->
             val from = radioIdText(message.from)
@@ -62,7 +66,7 @@ class ExitRunner(
             answer.extra?.let { log.add("Exit: answer for $from: ${describe(it)}") }
             // Only the first answer: a sender asking again gets the same answer, not a new send.
             if (answer.isFirst) answer.record?.let { sends.add(it.txid, message.from, it.stopped, it.note) }
-            // A first answer is never dropped: the relay already limits how many transactions
+            // A first answer is never dropped here: the relay already limits how many transactions
             // reach the node. Only the other answers share the few places.
             val place = placeFor(answer, message.from, textAnswers, payerAnswers, extraAnswers)
             if (!answer.isFirst && place == null) {
@@ -77,21 +81,41 @@ class ExitRunner(
                     sendAndLog(message.from, reply, from)
                     extra?.join()
                 } finally {
-                    place?.release()
+                    place?.invoke()
                 }
             }
         }
     }
 
-    /** Where [answer] to [sender] waits, with a place taken there. Null for a first answer, which needs none, and when all are taken. */
-    private fun placeFor(answer: ExitRelay.Answer, sender: RadioId, texts: Semaphore, payers: Semaphore, shared: Semaphore): Semaphore? {
-        val places = when {
-            answer.isFirst -> emptyList()
-            answer.isUnpaid -> listOf(texts)
-            relay.isPayer(sender) -> listOf(payers, shared)
-            else -> listOf(shared)
+    /**
+     * Takes a place where [answer] to [sender] can wait, and returns what gives it back. Null for a
+     * first answer, which needs none, and when all are taken.
+     */
+    private fun placeFor(answer: ExitRelay.Answer, sender: RadioId, texts: Semaphore, payers: Semaphore, shared: SharedPlaces): (() -> Unit)? =
+        when {
+            answer.isFirst -> null
+            answer.isUnpaid -> take(texts)
+            relay.isPayer(sender) -> take(payers) ?: shared.take(sender)
+            else -> shared.take(sender)
         }
-        return places.firstOrNull { it.tryAcquire() }
+
+    private fun take(places: Semaphore): (() -> Unit)? = if (places.tryAcquire()) places::release else null
+
+    /** The places all senders share. One phone on Reticulum holds at most [MAX_SHARED_PLACES_EACH] of them. */
+    private class SharedPlaces {
+        val places = Semaphore(MAX_ANSWERS_IN_FLIGHT)
+        private val held = ConcurrentHashMap<RadioId, Int>()
+
+        fun take(sender: RadioId): (() -> Unit)? {
+            val isLimited = !sender.isMeshtastic
+            if (isLimited && held.getOrDefault(sender, 0) >= MAX_SHARED_PLACES_EACH) return null
+            if (!places.tryAcquire()) return null
+            if (isLimited) held.merge(sender, 1, Int::plus)
+            return {
+                if (isLimited) held.computeIfPresent(sender) { _, count -> (count - 1).takeIf { it > 0 } }
+                places.release()
+            }
+        }
     }
 
     private suspend fun sendAndLog(to: RadioId, bytes: ByteArray, from: String) = logResult(link.answer(to, bytes), from)
@@ -149,6 +173,9 @@ class ExitRunner(
 
     companion object {
         const val MAX_ANSWERS_IN_FLIGHT = 4
+
+        /** Of those, how many one phone on Reticulum holds at once. */
+        const val MAX_SHARED_PLACES_EACH = 2
 
         /** Beside those, how many wait at once for radios the relay keeps places for. */
         const val MAX_PAYER_ANSWERS_IN_FLIGHT = 2

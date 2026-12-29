@@ -44,7 +44,8 @@ class ExitRunnerTest {
     }
     private val log = RadioLog(nowMs = { 0L })
     private val sends = ExitSends(nowMs = { 0L })
-    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { 0L }, log, sends)
+    private var now = 0L
+    private val runner = ExitRunner(exitRadio, ExitRelay(decoder, rpc, { RunningNode("BITCOIN", "8332", java.io.File("cookie")) }) { now }, log, sends)
     private val sender = OffgridSender(senderRadio, OffgridNetwork.BITCOIN)
 
     private val rawTx = ByteArray(500) { (it * 7).toByte() }
@@ -225,6 +226,41 @@ class ExitRunnerTest {
         twoTransactionsFrom(ExitRunner.MAX_ANSWERS_IN_FLIGHT + 1)
         runCurrent()
         assertEquals("the freed place is used", ExitRunner.MAX_ANSWERS_IN_FLIGHT + 1, busyAnswersSent())
+    }
+
+    @Test
+    fun `one phone on Reticulum leaves places for others, and gets its own back`() = runTest {
+        val silent = checkNotNull(RadioId.reticulum("ab".repeat(16)))
+        val other = checkNotNull(RadioId.reticulum("cd".repeat(16)))
+        startExit()
+        val waiting = mutableListOf<CompletableDeferred<SendResult>>()
+        exitRadio.onSend = { to, _ -> if (to == other) SendResult.Delivered else CompletableDeferred<SendResult>().also { waiting += it }.await() }
+        fun answersTo(id: RadioId) = exitRadio.sent.count { it.first == id && OffgridCodec.decode(it.second) is OffgridMessage.Status }
+
+        for (attempt in 1..2) exitRadio.receive(silent, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
+        runCurrent()
+        assertEquals(ExitRunner.MAX_SHARED_PLACES_EACH, answersTo(silent))
+        exitRadio.receive(silent, OffgridCodec.encode(OffgridMessage.StatusAsk(3)))
+        exitRadio.receive(other, OffgridCodec.encode(OffgridMessage.StatusAsk(1)))
+        runCurrent()
+        assertEquals("the third one is dropped", ExitRunner.MAX_SHARED_PLACES_EACH, answersTo(silent))
+        assertEquals("the other phone is answered", 1, answersTo(other))
+
+        waiting.toList().forEach { it.complete(SendResult.Failed(SendFailureReason.NO_ACK)) }
+        runCurrent()
+        now += ExitRelay.WINDOW_MS
+        exitRadio.receive(silent, OffgridCodec.encode(OffgridMessage.StatusAsk(4)))
+        runCurrent()
+        assertEquals("its places came back", ExitRunner.MAX_SHARED_PLACES_EACH + 1, answersTo(silent))
+    }
+
+    @Test
+    fun `one Meshtastic radio is answered as often as before`() = runTest {
+        startExit()
+        exitRadio.onSend = { _, _ -> awaitCancellation() }
+        for (attempt in 1..ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW) exitRadio.receive(STRANGERS, OffgridCodec.encode(OffgridMessage.StatusAsk(attempt)))
+        runCurrent()
+        assertEquals(ExitRelay.MAX_REPEATED_ANSWERS_PER_WINDOW, exitRadio.sent.size)
     }
 
     @Test
