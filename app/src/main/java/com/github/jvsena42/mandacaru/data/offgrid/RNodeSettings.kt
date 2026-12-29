@@ -48,7 +48,8 @@ data class RNodeSettings(
             "PH_868" to usual(frequencyHz = 868_700_000, powerDbm = 14),
             "PH_915" to usual(frequencyHz = 916_500_000, powerDbm = 22),
             "KZ_433" to usual(frequencyHz = 433_925_000, powerDbm = 10),
-            "KZ_863" to usual(frequencyHz = 865_500_000, powerDbm = 22),
+            // The firmware's row says 30, the note above it 25 mW, which is 14.
+            "KZ_863" to usual(frequencyHz = 865_500_000, powerDbm = 14),
             "NP_865" to usual(frequencyHz = 866_500_000, powerDbm = 22),
             "BR_902" to usual(frequencyHz = 904_750_000, powerDbm = 22),
         )

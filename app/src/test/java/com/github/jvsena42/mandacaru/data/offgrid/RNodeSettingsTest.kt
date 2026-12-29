@@ -20,11 +20,12 @@ class RNodeSettingsTest {
 
     @Test
     fun `the power stays within what each region allows`() {
-        // The power limits of the Meshtastic firmware, src/mesh/RadioInterface.cpp.
+        // The power limits of the Meshtastic firmware, src/mesh/RadioInterface.cpp. Its row for
+        // KZ_863 says 30, but the note above that row says 25 mW, which is 14.
         val allowed = mapOf(
             "US" to 30, "EU_433" to 10, "EU_868" to 27, "CN" to 19, "JP" to 13, "ANZ" to 30, "RU" to 20, "KR" to 23,
             "TW" to 27, "IN" to 30, "NZ_865" to 36, "TH" to 27, "UA_433" to 10, "MY_433" to 20, "MY_919" to 27,
-            "SG_923" to 20, "PH_868" to 14, "PH_915" to 24, "KZ_433" to 10, "KZ_863" to 30, "NP_865" to 30, "BR_902" to 30,
+            "SG_923" to 20, "PH_868" to 14, "PH_915" to 24, "KZ_433" to 10, "KZ_863" to 14, "NP_865" to 30, "BR_902" to 30,
         )
         assertEquals(allowed.mapValues { minOf(it.value, 22) }, RNodeSettings.BY_REGION.mapValues { it.value.powerDbm })
     }

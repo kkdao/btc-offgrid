@@ -162,8 +162,9 @@ class RNode(
             Triple("bandwidth", BANDWIDTH, number(settings.bandwidthHz)),
             Triple("spreading factor", SPREADING_FACTOR, byteArrayOf(settings.spreadingFactor.toByte())),
             Triple("coding rate", CODING_RATE, byteArrayOf(settings.codingRate.toByte())),
-            // The radio counts the hour itself, and what is too much waits in it. Also said where
-            // there is no limit: the radio may still hold the one of the region before.
+            // The radio counts the hour itself, from its last start, and on ESP32 boards from when
+            // it was last turned on. Past the limit it starts no new sending. Also said where there
+            // is no limit: the radio may still hold the one of the region before.
             Triple("limit on how much it sends", HOUR_LIMIT, hourLimit(settings.hourPercent)),
         )
         for ((name, command, value) in exact) {

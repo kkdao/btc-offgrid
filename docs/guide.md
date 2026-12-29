@@ -152,7 +152,7 @@ radio never hear each other.
    tap yours and type the code.
 4. **Set the region** on each phone with **change region**. The radio stays off
    until you do. Both phones need the same region. Some regions, such as Europe,
-   limit how long a radio may send. The radio keeps to that and then waits.
+   limit how long a radio may send in an hour. A radio that reached it waits.
 5. **Turn on the exit** as above. The first time, it needs a while to get ready.
    The log on the Radio tab says **announced itself** when senders can hear it.
 6. **Pick the exit on the sender.** Compare the whole id under its name with the
