@@ -163,7 +163,7 @@ class NodeViewModel(
                         )
                     }
                     if (!data.result.ibd) {
-                        clearPendingSnapshotIfAny()
+                        clearPendingSnapshotIfAny(data.result.networkName)
                     }
                 }
                 updatePeerInfo()
@@ -495,11 +495,12 @@ class NodeViewModel(
         ).toFlorestaNetwork()
     }
 
-    private suspend fun clearPendingSnapshotIfAny() {
+    /** Lets go of an imported snapshot of [syncedNetwork], the network of the node that said it is synced: another one can be picked by now. */
+    private suspend fun clearPendingSnapshotIfAny(syncedNetwork: String) {
         val existing = preferencesDataSource
             .getString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
         // One of another network is still to be used there.
-        if (isSnapshotOf(currentNetwork(), existing)) {
+        if (isSnapshotOf(syncedNetwork, existing)) {
             Log.i(TAG, "clearPendingSnapshotIfAny: clearing ${existing.length}-char snapshot (ibd=false)")
             // Tried again at the next poll.
             runSuspendCatching { preferencesDataSource.setString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "") }

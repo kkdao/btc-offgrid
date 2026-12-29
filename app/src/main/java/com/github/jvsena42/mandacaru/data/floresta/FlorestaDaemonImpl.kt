@@ -55,7 +55,7 @@ class FlorestaDaemonImpl(
             // One imported before another network was picked waits for its own.
             val pendingSnapshot = preferencesDataSource
                 .getString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
-                .takeIf { isSnapshotOf(network, it) }
+                .takeIf { isSnapshotOf(network.name.lowercase(), it) }
             val walletYear = walletYearFor(network)
             val filtersStartHeight = walletYear?.let(WalletBirthday::bitcoinHeightForYear)
             val userAgent = "/Floresta:${Constants.FLORESTA_VERSION}/"
@@ -249,6 +249,6 @@ class FlorestaDaemonImpl(
     }
 }
 
-/** Whether [json], a snapshot as the import saves it, says it is of [network]. */
-internal fun isSnapshotOf(network: FlorestaNetwork, json: String): Boolean =
-    runCatching { JSONObject(json).getString("network") == network.name.lowercase() }.getOrDefault(false)
+/** Whether [json], a snapshot as the import saves it, says it is of the [network] the node calls so. */
+internal fun isSnapshotOf(network: String, json: String): Boolean =
+    runCatching { JSONObject(json).getString("network") == network }.getOrDefault(false)

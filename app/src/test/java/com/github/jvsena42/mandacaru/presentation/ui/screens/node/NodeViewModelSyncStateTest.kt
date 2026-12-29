@@ -97,6 +97,16 @@ class NodeViewModelSyncStateTest {
         }
     }
 
+    @Test
+    fun `a node of the network before leaves the snapshot of the one just picked`() {
+        preferences.setStringNow(PreferenceKeys.CURRENT_NETWORK, "BITCOIN")
+        val waiting = """{"network":"bitcoin"}"""
+        preferences.setStringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, waiting)
+        rpc.blockchainInfoResults = listOf(Result.success(syncedResponse(chain = "signet")))
+        buildViewModelAndPoll()
+        assertEquals(waiting, preferences.stringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT))
+    }
+
     // Inside runTest, which fails on what nobody caught: that ends the app on a phone. On a clock of
     // its own, as the page polls on.
     @Test
@@ -269,12 +279,12 @@ class NodeViewModelSyncStateTest {
         return vm.uiState.value
     }
 
-    private fun syncedResponse() = GetBlockchainInfoResponse(
+    private fun syncedResponse(chain: String = "main") = GetBlockchainInfoResponse(
         id = 1,
         jsonrpc = "2.0",
         result = BlockchainInfo(
             bestBlock = "00".repeat(32),
-            chain = "main",
+            chain = chain,
             difficulty = 1f,
             height = 947_390,
             ibd = false,

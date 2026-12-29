@@ -13,8 +13,8 @@ class SnapshotNetworkTest {
             Network.TESTNET4 to "testnet4", Network.REGTEST to "regtest",
         )
         for ((of, tag) in tags) for (picked in tags.keys) {
-            assertEquals(of == picked, isSnapshotOf(picked, """{"version":1,"network":"$tag","height":1}"""))
+            assertEquals(of == picked, isSnapshotOf(picked.name.lowercase(), """{"version":1,"network":"$tag","height":1}"""))
         }
-        for (text in listOf("", "{}", "no json")) assertEquals(false, isSnapshotOf(Network.BITCOIN, text))
+        for (text in listOf("", "{}", "no json")) assertEquals(false, isSnapshotOf("bitcoin", text))
     }
 }
