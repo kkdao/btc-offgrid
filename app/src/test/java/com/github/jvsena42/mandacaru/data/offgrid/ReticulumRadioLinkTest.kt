@@ -228,6 +228,31 @@ class ReticulumRadioLinkTest {
     }
 
     @Test
+    fun `a radio that was lost and found again gets no more than the hour allows`() = runTest {
+        preferences.strings[PreferenceKeys.OFFGRID_RETICULUM_REGION] = "EU_868"
+        radios = listOf(FakeRNode(), FakeRNode())
+        connected()
+        suspend fun sendMany() = repeat(100) {
+            sender.transmit(ByteArray(RNode.MAX_PACKET))
+            runCurrent()
+        }
+        sendMany()
+        val sent = radios[0].packets.size
+        assertTrue(sent * HourOfSending.airtimeMs(RNode.MAX_PACKET, RNodeSettings.BY_REGION.getValue("EU_868")) in 350_000..360_000)
+        assertEquals(1, log.lines.value.count { "allows in an hour" in it })
+
+        radios[0].hangUp()
+        advanceTimeBy(10_000)
+        assertEquals(2, connections)
+        assertTrue(radios[1].isOn)
+        sendMany()
+        assertEquals(0, radios[1].packets.size)
+        now += 70 * 60_000L
+        sendMany()
+        assertEquals(sent, radios[1].packets.size)
+    }
+
+    @Test
     fun `what is sent the moment a radio is ready goes out`() = runTest {
         var isTaken = false
         backgroundScope.launch {
@@ -575,6 +600,38 @@ class ReticulumRadioLinkTest {
         assertEquals(2, exit.announces)
         runCurrent()
         assertEquals(2, radios[0].packets.size)
+    }
+
+    @Test
+    fun `an exit with little left of its hour says that it could not announce itself`() = runTest {
+        preferences.strings[PreferenceKeys.OFFGRID_RETICULUM_REGION] = "EU_868"
+        kept.setSentMinutes(mapOf(now / 60_000 to 350_000L))
+        isExit.value = true
+        library.found = byteArrayOf(1)
+        connected()
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds * 5)
+        assertEquals(0, exit.announces)
+        assertEquals(1, log.lines.value.count { "could not announce itself" in it })
+        now += 70 * 60_000L
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds)
+        runCurrent()
+        assertEquals(1, exit.announces)
+        assertEquals("it went out", 1, radios[0].packets.size)
+    }
+
+    @Test
+    fun `an announce waits while the count can't be read`() = runTest {
+        preferences.strings[PreferenceKeys.OFFGRID_RETICULUM_REGION] = "EU_868"
+        isExit.value = true
+        connected()
+        preferences.failReads = true
+        library.found = byteArrayOf(1)
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds * 3)
+        assertEquals(0, exit.announces)
+        assertEquals(1, log.lines.value.count { "could not announce itself, storage can't be read" in it })
+        preferences.failReads = false
+        advanceTimeBy(ReticulumRadioLink.ANNOUNCE_AGAIN_AFTER.inWholeMilliseconds)
+        assertEquals(1, exit.announces)
     }
 
     @Test

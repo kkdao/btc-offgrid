@@ -19,7 +19,8 @@ interface SecretBox {
 
 /**
  * What this phone keeps for Reticulum: its own key, locked with [box], the proof of work its
- * announces carry as an exit, the region of its radio, and the exits it heard.
+ * announces carry as an exit, the region of its radio, how long that sent in the last hour, and
+ * the exits it heard.
  */
 @OptIn(ExperimentalStdlibApi::class)
 class ReticulumState(private val preferences: PreferencesDataSource, private val box: SecretBox) {
@@ -66,6 +67,19 @@ class ReticulumState(private val preferences: PreferencesDataSource, private val
     suspend fun setExits(exits: List<KnownExit>) = preferences.setString(
         PreferenceKeys.OFFGRID_RETICULUM_EXITS,
         exits.joinToString("\n") { "${it.id} ${it.key} ${it.linkCost} ${it.lastHeard}" },
+    )
+
+    /** The milliseconds the radio sent in each minute since 1970 that [HourOfSending] still counts. */
+    suspend fun sentMinutes(): Map<Long, Long> =
+        preferences.getString(PreferenceKeys.OFFGRID_RETICULUM_SENT, "").lines().mapNotNull { line ->
+            val minute = line.substringBefore(' ').toLongOrNull()
+            val ms = line.substringAfter(' ').toLongOrNull()
+            if (minute == null || ms == null) null else minute to ms
+        }.toMap()
+
+    suspend fun setSentMinutes(sent: Map<Long, Long>) = preferences.setString(
+        PreferenceKeys.OFFGRID_RETICULUM_SENT,
+        sent.entries.joinToString("\n") { "${it.key} ${it.value}" },
     )
 
     private companion object {

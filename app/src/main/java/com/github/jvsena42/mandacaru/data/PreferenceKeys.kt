@@ -46,6 +46,9 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
 
     /** The exits heard on Reticulum: "id key linkCost lastHeard" lines, the last one heard first. */
     OFFGRID_RETICULUM_EXITS(stringPreferencesKey("OFFGRID_RETICULUM_EXITS")),
+
+    /** How long the radio sent in the last hour, where a region limits it: "minute milliseconds" lines. */
+    OFFGRID_RETICULUM_SENT(stringPreferencesKey("OFFGRID_RETICULUM_SENT")),
     OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
     OFFGRID_OWN_SERVER(stringPreferencesKey("OFFGRID_OWN_SERVER")),
 

@@ -161,7 +161,8 @@ use it already, or have someone near who does.
    Android's Bluetooth settings, then connect again.
 4. **Set the region** on each phone with **change region**. The radio stays off
    until you do. Both phones need the same region. Some regions, such as Europe,
-   limit how long a radio may send in an hour. A radio that reached it waits.
+   limit how long a radio may send in an hour. Past that it sends nothing until
+   there is room again.
 5. **Turn on the exit** as above. The first time, it needs a while to get ready.
    The log on the Radio tab says **announced itself** when senders can hear it.
 6. **Pick the exit on the sender.** Compare the whole id under its name with the

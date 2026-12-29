@@ -121,6 +121,8 @@ class ReticulumRadioLink(
     /** One send at a time, so that ending one never ends another. */
     private val sending = Mutex()
 
+    private val hour = HourOfSending(kept, nowMs)
+
     /** One answer of an exit to the phone [to]. */
     private class Turn(val to: RadioId)
 
@@ -272,11 +274,21 @@ class ReticulumRadioLink(
         }
 
     private suspend fun sendOutbox(rnode: RNode) {
+        var isHeld = false
         for (packet in outbox) {
-            // A packet the radio did not take is one that was lost on the way.
-            runSuspendCatching { rnode.send(packet) }.onFailure { log.add("Radio: ${it.message}") }
+            // A packet the radio did not take, or must not send now, is one that was lost on the way.
+            runSuspendCatching {
+                val isAllowed = hour.take(packet.size, settingsNow())
+                if (isAllowed) rnode.send(packet)
+                if (!isAllowed && !isHeld) log.add("Radio: it sent for as long as this region allows in an hour, and sends no more for now")
+                isHeld = !isAllowed
+            }.onFailure { log.add("Radio: ${it.message}") }
         }
     }
+
+    /** What the radio is set to. Throws while its region is not set or changes. */
+    private fun settingsNow(): RNodeSettings =
+        up.value?.region?.let(RNodeSettings.BY_REGION::getValue) ?: throw IOException("the radio is not on")
 
     /** Whether the radio sends, with a region the user picked. */
     private fun isRadioOn(): Boolean = up.value?.let { it.region != null && it.rnode.isOn.value } == true
@@ -400,9 +412,17 @@ class ReticulumRadioLink(
             log.add(if (isKept) "Exit: found the proof of work" else "Exit: found the proof of work, but could not keep it")
         }
         up.flatMapLatest { if (it?.region == null) flowOf(false) else it.rnode.isOn }.distinctUntilChanged().collectLatest { isOn ->
+            var said: String? = null
             while (isOn) {
-                val result = runSuspendCatching { withContext(blocking) { exit.announce() } }
-                log.add(if (result.isSuccess) "Exit: announced itself" else "Exit: could not announce itself, ${result.exceptionOrNull()?.message}")
+                val result = runSuspendCatching {
+                    // With room for all that can wait in front of it, it is not held back later. The rest is for answers.
+                    if (!hour.hasRoomFor(OUTBOX, settingsNow())) throw IOException("it used most of what this region allows in an hour")
+                    withContext(blocking) { exit.announce() }
+                }
+                val line = if (result.isSuccess) "Exit: announced itself" else "Exit: could not announce itself, ${result.exceptionOrNull()?.message}"
+                // Tried again every minute, the same reason is said once.
+                if (result.isSuccess || line != said) log.add(line)
+                said = line
                 delay(if (result.isSuccess) ANNOUNCE_EVERY else ANNOUNCE_AGAIN_AFTER)
             }
         }
