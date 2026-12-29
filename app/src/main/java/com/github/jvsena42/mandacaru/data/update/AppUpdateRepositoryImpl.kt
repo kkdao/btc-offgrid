@@ -50,7 +50,7 @@ class AppUpdateRepositoryImpl(
     override suspend fun markUpdateSeen() {
         val latest = _updateStatus.value.latestVersion
         if (latest.isEmpty()) return
-        // Not kept with no space left: the badge is back at the next start.
+        // Not kept with no space left: the badge is back at the next check.
         runSuspendCatching { preferencesDataSource.setString(PreferenceKeys.UPDATE_SEEN_VERSION, latest) }
             .onFailure { error -> Log.w(TAG, "markUpdateSeen: could not save it", error) }
         _updateStatus.update { it.copy(isBadgeVisible = false) }

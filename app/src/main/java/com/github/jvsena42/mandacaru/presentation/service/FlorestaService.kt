@@ -422,7 +422,8 @@ class FlorestaService : Service() {
         when (val outcome = rescanCompletion.onPoll(info.rescanInProgress, info.rescanError)) {
             null -> Unit
             RescanOutcome.Completed -> {
-                walletSearch.ended(searchedFrom)
+                // Throws when it can't be saved, which ends this poll before it starts another rescan.
+                rescanCompletion.noteCompleted { walletSearch.ended(searchedFrom) }
                 walletRescanGate.onCompleted()
                 Log.i(TAG, "Wallet rescan completed")
             }

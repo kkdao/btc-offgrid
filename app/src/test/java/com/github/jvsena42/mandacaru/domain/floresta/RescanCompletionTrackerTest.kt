@@ -1,8 +1,11 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class RescanCompletionTrackerTest {
 
@@ -32,6 +35,20 @@ class RescanCompletionTrackerTest {
             tracker.onPoll(rescanInProgress = false, rescanError = "rescan ticket was not found"),
         )
         assertNull(tracker.onPoll(rescanInProgress = false, rescanError = "rescan ticket was not found"))
+    }
+
+    @Test
+    fun `a completed rescan that could not be noted is said again until it is, with no new trigger`() = runTest {
+        tracker.onTriggered()
+        assertEquals(RescanOutcome.Completed, tracker.onPoll(rescanInProgress = false, rescanError = null))
+        val failed = runCatching { tracker.noteCompleted { throw IOException("no space left") } }
+        assertTrue("the poll ends there", failed.exceptionOrNull() is IOException)
+
+        assertEquals(RescanOutcome.Completed, tracker.onPoll(rescanInProgress = false, rescanError = null))
+        var saved = 0
+        tracker.noteCompleted { saved++ }
+        assertEquals(1, saved)
+        assertNull(tracker.onPoll(rescanInProgress = false, rescanError = null))
     }
 
     @Test

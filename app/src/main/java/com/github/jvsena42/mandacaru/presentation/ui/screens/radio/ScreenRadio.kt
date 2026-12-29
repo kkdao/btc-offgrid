@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitName
@@ -580,6 +581,7 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
             if (uiState.usesServer == true) OwnServerRow(uiState, onAction)
             KeepRunning()
         }
+        NotKeptNote(isShown = OffgridSettings.Choice.ROLE in uiState.notKept, tag = "radio_role_not_kept")
         if (uiState.needsRestart) {
             TerminalButton(
                 text = stringResource(R.string.radio_restart),
@@ -591,6 +593,12 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
             )
         }
     }
+}
+
+/** Says that a choice just made could not be saved, so that nobody counts on it after a restart. */
+@Composable
+private fun NotKeptNote(isShown: Boolean, tag: String) {
+    if (isShown) TerminalHint(stringResource(R.string.radio_not_kept), color = TerminalColors.Amber, modifier = Modifier.testTag(tag))
 }
 
 /** The exit's own server address, in place of mempool.space, checked by its block 0 on save. */
@@ -639,6 +647,7 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
         }
         val keepId = uiState.exitId.takeUnless { uiState.isExit }
         val nodes = uiState.nodes.recentFirst(nowSeconds, keepId)
+        NotKeptNote(isShown = !uiState.isExit && OffgridSettings.Choice.EXIT in uiState.notKept, tag = "radio_exit_not_kept")
         if (nodes.isEmpty()) {
             // A radio that is not connected has no list to show yet.
             val empty = when {

@@ -89,6 +89,20 @@ class RadioViewModelTest {
     }
 
     @Test
+    fun `a role the phone could not save is said on the screen and in the log`() {
+        prefs.isFull = true
+        viewModel.onAction(RadioAction.OnToggleSenderOnly(true))
+        idle()
+        assertEquals(setOf(OffgridSettings.Choice.ROLE), state.notKept)
+        assertTrue(log.lines.value.last().contains("Couldn't save your last choice"))
+
+        prefs.isFull = false
+        viewModel.onAction(RadioAction.OnToggleSenderOnly(true))
+        idle()
+        assertTrue(state.notKept.isEmpty())
+    }
+
+    @Test
     fun `another kind of radio is only used after a restart, and one that can't be kept is said`() {
         var canKeep = true
         val choice = RadioChoice(read = { null }, write = { canKeep })

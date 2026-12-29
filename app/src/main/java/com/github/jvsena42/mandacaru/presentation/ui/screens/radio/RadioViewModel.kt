@@ -65,6 +65,7 @@ class RadioViewModel(
         val scanMessage: String = "",
         val isLocationOff: Boolean = false,
         val needsRestart: Boolean = false,
+        val notKept: Set<OffgridSettings.Choice> = emptySet(),
         val pairingOffer: PairingOffer? = null,
         val isSettingPairingCode: Boolean = false,
         val pairingResult: PairingResult? = null,
@@ -132,6 +133,12 @@ class RadioViewModel(
         // The send form can ask the exit too: both show the one ask and its result.
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
         choice?.let { viewModelScope.launch { it.chosen.collect { kind -> local.update { it.copy(chosenKind = kind) } } } }
+        viewModelScope.launch {
+            settings.notKept.collect { choices ->
+                if (choices.isNotEmpty()) log.add("Couldn't save your last choice on this phone, so a restart undoes it")
+                local.update { it.copy(notKept = choices) }
+            }
+        }
         viewModelScope.launch { checker.last.collect { check -> local.update { it.copy(exitCheck = check) } } }
     }
 
@@ -151,6 +158,7 @@ class RadioViewModel(
             scanMessage = local.scanMessage,
             isLocationOff = local.isLocationOff,
             needsRestart = local.needsRestart,
+            notKept = local.notKept,
             // An offer shows only beside the radio it was made for.
             pairingCodeOffer = local.pairingOffer?.takeIf { it.radioId == radio.ownRadio?.id }?.code,
             isSettingPairingCode = local.isSettingPairingCode,

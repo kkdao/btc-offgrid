@@ -277,6 +277,25 @@ class OffgridSettingsTest {
     }
 
     @Test
+    fun `a choice that could not be saved is told, each on its own, until it is saved`() = runTest {
+        val settings = settings()
+        prefs.isFull = true
+        settings.setSenderOnly(true)
+        assertEquals(setOf(OffgridSettings.Choice.ROLE), settings.notKept.value)
+        settings.setExitId(EXIT)
+        settings.setRadioAddress(ADDRESS)
+        assertEquals(OffgridSettings.Choice.entries.toSet(), settings.notKept.value)
+        assertFalse("the one before is back after a restart", settings().senderOnly.value)
+
+        prefs.isFull = false
+        settings.setRadioAddress(ADDRESS)
+        assertEquals(setOf(OffgridSettings.Choice.ROLE, OffgridSettings.Choice.EXIT), settings.notKept.value)
+        settings.setExitMode(true)
+        settings.setExitId(EXIT)
+        assertTrue(settings.notKept.value.isEmpty())
+    }
+
+    @Test
     fun `a failed write does not stop the next one`() = runTest {
         val failing = FailingOncePreferences()
         val settings = OffgridSettings(failing, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))

@@ -14,6 +14,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -51,6 +52,14 @@ class OffgridSettings(
 
     private val _senderOnly = MutableStateFlow(false)
     val senderOnly: StateFlow<Boolean> = _senderOnly.asStateFlow()
+
+    /** What the user can choose here, as told apart by [notKept]. */
+    enum class Choice { ROLE, EXIT, RADIO }
+
+    private val _notKept = MutableStateFlow(emptySet<Choice>())
+
+    /** The choices this phone could not save: they hold until the app ends, then the ones before are back. */
+    val notKept: StateFlow<Set<Choice>> = _notKept.asStateFlow()
 
     private val _nodeOff = MutableStateFlow<Boolean?>(null)
 
@@ -116,7 +125,7 @@ class OffgridSettings(
                 isSenderOnlyChosen = true
                 _senderOnly.value = false
             }
-            store {
+            store(Choice.ROLE) {
                 // The other role goes off first: stopped half way, the phone is stored as neither, never both.
                 if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, false)
                 preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, on)
@@ -132,7 +141,7 @@ class OffgridSettings(
                 isExitModeChosen = true
                 _exitMode.value = false
             }
-            store {
+            store(Choice.ROLE) {
                 if (on) preferences.setBoolean(PreferenceKeys.OFFGRID_EXIT_MODE, false)
                 preferences.setBoolean(PreferenceKeys.OFFGRID_SENDER_ONLY, on)
             }
@@ -145,7 +154,7 @@ class OffgridSettings(
 
     fun setRadioAddress(address: String?) {
         synchronized(lock) {
-            store { preferences.setString(addressKey, address.orEmpty()) }
+            store(Choice.RADIO) { preferences.setString(addressKey, address.orEmpty()) }
         }
     }
 
@@ -153,15 +162,19 @@ class OffgridSettings(
         synchronized(lock) {
             isExitIdChosen = true
             _exitId.value = id
-            store { preferences.setString(exitIdKey, id?.stored().orEmpty()) }
+            store(Choice.EXIT) { preferences.setString(exitIdKey, id?.stored().orEmpty()) }
         }
     }
 
     /**
      * Queues a write. Always called while [lock] is held, together with the change in memory,
      * so two callers on different threads are stored in the order their changes were made.
+     * One that fails puts [choice] in [notKept], until a later one for it goes through.
      */
-    private fun store(write: suspend () -> Unit) {
-        work.trySend(write)
+    private fun store(choice: Choice, write: suspend () -> Unit) {
+        work.trySend {
+            val isKept = runSuspendCatching { write() }.isSuccess
+            _notKept.update { if (isKept) it - choice else it + choice }
+        }
     }
 }

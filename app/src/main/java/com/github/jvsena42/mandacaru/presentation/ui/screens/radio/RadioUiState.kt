@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import androidx.compose.runtime.Stable
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
@@ -29,6 +30,8 @@ data class RadioUiState(
     val isExit: Boolean = false,
     val isSenderOnly: Boolean = false,
     val needsRestart: Boolean = false,
+    /** The choices this phone could not save, gone at the next start of the app. */
+    val notKept: Set<OffgridSettings.Choice> = emptySet(),
     /** A new pairing code shown for the user to write down before it is set, or null. */
     val pairingCodeOffer: Int? = null,
     val isSettingPairingCode: Boolean = false,
