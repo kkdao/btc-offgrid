@@ -155,11 +155,16 @@ class RNode(
         write(Kiss.encode(RADIO_STATE, byteArrayOf(OFF)))
     }
 
-    private suspend fun write(bytes: ByteArray) = writing.withLock { port.write(bytes) }
+    /** Android can leave a write unanswered, and nothing may wait on it for good. */
+    private suspend fun write(bytes: ByteArray) = writing.withLock {
+        withTimeoutOrNull(WRITE_TIMEOUT) { port.write(bytes) } ?: throw IOException("the radio did not take what was sent to it")
+    }
 
     companion object {
         /** The largest packet an RNode sends, as two radio frames. */
         const val MAX_PACKET = 508
+
+        private val WRITE_TIMEOUT = 10.seconds
 
         private const val DATA = 0x00
         private const val FREQUENCY = 0x01
