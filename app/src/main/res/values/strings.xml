@@ -492,6 +492,7 @@
     <string name="ready_exit_none">No exit picked. Pick one on the Radio tab.</string>
     <string name="ready_exit_needs_radio">The exit can be asked once the radio is ready.</string>
     <string name="ready_exit_new_key">The exit\'s key has changed. Check it on the Radio tab.</string>
+    <string name="ready_exit_no_key">The radio does not know the exit\'s key yet. Wait until the Radio tab says key known.</string>
     <string name="ready_exit_asking">Asking the exit now</string>
     <string name="ready_exit_silent">The exit has not answered yet. Tap Ask the exit for fee rates.</string>
     <string name="ready_network_same">The exit\'s node runs on this phone\'s network</string>

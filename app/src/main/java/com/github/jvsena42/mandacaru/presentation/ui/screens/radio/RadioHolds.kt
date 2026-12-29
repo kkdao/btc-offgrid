@@ -14,11 +14,18 @@ data class RadioHolds(
     val isRegionMissing: Boolean = false,
     /** The exit has another key than the one kept for it, and the user has not accepted it. */
     val isExitKeyChanged: Boolean = false,
+    /** The radio does not know the exit's key, as after it forgot the exit, so nothing can be sent to it. */
+    val isExitKeyMissing: Boolean = false,
 )
 
 fun radioHolds(link: RadioLink, knownKeys: Flow<Map<RadioId, String>>, exitId: Flow<RadioId?>): Flow<RadioHolds> =
     combine(link.ownRadio, link.nodes, knownKeys, exitId) { own, nodes, keys, exit ->
-        RadioHolds(own?.region == REGION_UNSET, changedExitKey(nodes, keys, exit) != null)
+        RadioHolds(
+            isRegionMissing = own?.region == REGION_UNSET,
+            isExitKeyChanged = changedExitKey(nodes, keys, exit) != null,
+            // A Reticulum exit is looked up by the library itself, the list is not what a send goes by.
+            isExitKeyMissing = exit?.isMeshtastic == true && nodes.none { it.id == exit && it.hasKey },
+        )
     }.distinctUntilChanged()
 
 /** The key [exit] has now when it is not the one kept for it, or null. */

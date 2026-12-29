@@ -22,6 +22,7 @@ class RadioHoldsTest {
 
     @Test
     fun `a radio with no region set holds a send, one that has not said its region does not`() = runTest {
+        link.nodes.value = listOf(RadioNode(exit, "Exit", hasKey = true, key = "08"))
         for ((region, isMissing) in listOf("JP" to false, null to false, REGION_UNSET to true)) {
             link.ownRadio.value = OwnRadio(link.ownId, "Radio", region)
             assertEquals(RadioHolds(isRegionMissing = isMissing), now())
@@ -36,7 +37,22 @@ class RadioHoldsTest {
         assertEquals(RadioHolds(), now())
         keys.value = mapOf(exit to "07")
         assertEquals(RadioHolds(isExitKeyChanged = true), now())
-        picked.value = RadioId.meshtastic(5L)
+        picked.value = null
+        assertEquals(RadioHolds(), now())
+    }
+
+    @Test
+    fun `an exit the radio has no key for holds a send, also when it knew it before`() = runTest {
+        keys.value = mapOf(exit to "08")
+        link.nodes.value = listOf(RadioNode(exit, "Exit", hasKey = true, key = "08"))
+        assertEquals(RadioHolds(), now())
+        // The radio connected again and its list came back without the exit, or without its key.
+        for (list in listOf(emptyList(), listOf(RadioNode(exit, "Exit", hasKey = false)))) {
+            link.nodes.value = list
+            assertEquals(RadioHolds(isExitKeyMissing = true), now())
+        }
+        // The Reticulum library looks its exits up itself.
+        picked.value = RadioId.reticulum("ab".repeat(16))
         assertEquals(RadioHolds(), now())
     }
 }

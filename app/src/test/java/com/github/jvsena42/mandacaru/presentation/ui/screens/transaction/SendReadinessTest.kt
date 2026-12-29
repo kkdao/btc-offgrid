@@ -62,6 +62,12 @@ class SendReadinessTest {
     }
 
     @Test
+    fun `an exit whose key the radio does not know is not ready, whatever it said before`() {
+        val lines = readiness(ready.copy(radioHolds = RadioHolds(isExitKeyMissing = true)), nowMs = 0L)
+        assertEquals(listOf(ReadyLine.RADIO_ON, ReadyLine.EXIT_NO_KEY, ReadyLine.NETWORK_UNKNOWN), lines.take(3))
+    }
+
+    @Test
     fun `an exit that did not answer, or on another network, or with no node, is not ready`() {
         val silent = exitCheckOf(exit, OffgridSender.ExitStatus.NoAnswer, OffgridNetwork.BITCOIN)
         assertEquals(ReadyLine.EXIT_SILENT, readiness(ready.copy(exitCheck = silent), 0L)[1])

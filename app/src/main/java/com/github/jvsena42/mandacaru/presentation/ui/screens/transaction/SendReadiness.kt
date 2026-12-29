@@ -38,6 +38,7 @@ internal enum class ReadyLine(val text: Int, val isOk: Boolean) {
     EXIT_NONE(R.string.ready_exit_none, false),
     EXIT_NEEDS_RADIO(R.string.ready_exit_needs_radio, false),
     EXIT_NEW_KEY(R.string.ready_exit_new_key, false),
+    EXIT_NO_KEY(R.string.ready_exit_no_key, false),
     EXIT_ASKING(R.string.ready_exit_asking, false),
     EXIT_SILENT(R.string.ready_exit_silent, false),
     NETWORK_SAME(R.string.ready_network_same, true),
@@ -51,26 +52,19 @@ internal enum class ReadyLine(val text: Int, val isOk: Boolean) {
  * What a send by radio needs, as things stand at [nowMs]. It only informs: a transaction can be
  * built and signed with none of it, and the exit's answer to the send itself still decides.
  * The exit's answer and network count only while the radio is connected with a region set, and
- * while the exit has the key kept for it: nothing goes out otherwise.
+ * while the radio knows the exit's key and it is the one kept for it: nothing goes out otherwise.
  */
 internal fun readiness(uiState: SendUiState, nowMs: Long): List<ReadyLine> {
     val isRadioReady = uiState.isRadioConnected && !uiState.radioHolds.isRegionMissing
-    val isKeyChanged = uiState.radioHolds.isExitKeyChanged
-    val check = uiState.exitCheck?.takeIf { isRadioReady && !isKeyChanged && it.isAnswered }
+    val isKeyRight = uiState.radioHolds.run { !isExitKeyChanged && !isExitKeyMissing }
+    val check = uiState.exitCheck?.takeIf { isRadioReady && isKeyRight && it.isAnswered }
     return listOf(
         when {
             !uiState.isRadioConnected -> ReadyLine.RADIO_OFF
             isRadioReady -> ReadyLine.RADIO_ON
             else -> ReadyLine.RADIO_NO_REGION
         },
-        when {
-            !uiState.isExitPicked -> ReadyLine.EXIT_NONE
-            !isRadioReady -> ReadyLine.EXIT_NEEDS_RADIO
-            isKeyChanged -> ReadyLine.EXIT_NEW_KEY
-            uiState.isAskingExit -> ReadyLine.EXIT_ASKING
-            check != null -> ReadyLine.EXIT_ANSWERED
-            else -> ReadyLine.EXIT_SILENT
-        },
+        exitLine(uiState, isRadioReady, isAnswered = check != null),
         when {
             check == null || uiState.isAskingExit -> ReadyLine.NETWORK_UNKNOWN
             check.canSendForThisPhone -> ReadyLine.NETWORK_SAME
@@ -78,6 +72,16 @@ internal fun readiness(uiState: SendUiState, nowMs: Long): List<ReadyLine> {
         },
         if (exitRateOffer(uiState.exitRates, nowMs)?.halfHourTenths != null) ReadyLine.RATES_HERE else ReadyLine.RATES_NONE,
     )
+}
+
+private fun exitLine(uiState: SendUiState, isRadioReady: Boolean, isAnswered: Boolean): ReadyLine = when {
+    !uiState.isExitPicked -> ReadyLine.EXIT_NONE
+    !isRadioReady -> ReadyLine.EXIT_NEEDS_RADIO
+    uiState.radioHolds.isExitKeyChanged -> ReadyLine.EXIT_NEW_KEY
+    uiState.radioHolds.isExitKeyMissing -> ReadyLine.EXIT_NO_KEY
+    uiState.isAskingExit -> ReadyLine.EXIT_ASKING
+    isAnswered -> ReadyLine.EXIT_ANSWERED
+    else -> ReadyLine.EXIT_SILENT
 }
 
 /** The list above the send form. Not on an exit, which sends through its own node. */
