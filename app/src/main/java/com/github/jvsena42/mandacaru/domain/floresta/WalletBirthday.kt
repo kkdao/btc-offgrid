@@ -1,13 +1,15 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
-import java.time.Year
-
 object WalletBirthday {
     const val MIN_YEAR = 2009
-    const val DEFAULT_YEARS_BACK = 2
     private const val BLOCKS_PER_YEAR = 52_560
 
-    fun defaultYear(): Int = Year.now().value - DEFAULT_YEARS_BACK
+    /**
+     * The year searched from until the user picks one. A fixed year: the releases of 2026 worked
+     * it out as two years back and showed 2024 without storing it, so a later one here would skip
+     * coins of wallets loaded under that promise.
+     */
+    const val DEFAULT_YEAR = 2024
 
     /**
      * The years a wallet being loaded may ask for, newest first: [current], the year searched

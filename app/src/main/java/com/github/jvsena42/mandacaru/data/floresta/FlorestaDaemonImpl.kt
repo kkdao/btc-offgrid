@@ -120,7 +120,7 @@ class FlorestaDaemonImpl(
         val year = preferencesDataSource
             .getString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "")
             .toIntOrNull()
-            ?: WalletBirthday.defaultYear()
+            ?: WalletBirthday.DEFAULT_YEAR
         return WalletBirthday.bitcoinHeightForYear(year)
     }
 

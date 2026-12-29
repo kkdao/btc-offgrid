@@ -93,7 +93,7 @@ class SettingsViewModel(
             val birthdayYear = preferencesDataSource
                 .getString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "")
                 .toIntOrNull()
-                ?: WalletBirthday.defaultYear()
+                ?: WalletBirthday.DEFAULT_YEAR
             val useAlsoMobileData = preferencesDataSource
                 .getBoolean(PreferenceKeys.USE_ALSO_MOBILE_DATA, false)
             val enableAdvancedFeatures = preferencesDataSource.isAdvancedFeaturesEnabled()

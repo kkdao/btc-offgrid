@@ -354,7 +354,7 @@ class SettingsViewModelTest {
         assertEquals("50002", vm.uiState.value.electrumPortText)
     }
 
-    private suspend fun kotlinx.coroutines.test.TestScope.loadWithYear(year: Int, result: Result<JSONObject>): SettingsViewModel {
+    private suspend fun kotlinx.coroutines.test.TestScope.loadWithYear(year: Int, result: Result<JSONObject>?): SettingsViewModel {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = result
         val vm = buildViewModel()
@@ -383,12 +383,16 @@ class SettingsViewModelTest {
 
     @Test
     fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = runTest(dispatcher) {
-        val vm = loadWithYear(2019, Result.failure(Exception("Invalid descriptor")))
-        assertEquals("2024", searchedFrom())
-        assertFalse(isRescanOwed())
-        assertEquals(2019, vm.uiState.value.loadFromYear)
-        assertFalse(vm.uiState.value.isLoading)
-        vm.viewModelScope.cancel()
+        // Refused, then no answer at all.
+        for (result in listOf(Result.failure<JSONObject>(Exception("Invalid descriptor")), null)) {
+            rpc.loadedDescriptors.clear()
+            val vm = loadWithYear(2019, result)
+            assertEquals("2024", searchedFrom())
+            assertFalse(isRescanOwed())
+            assertEquals(2019, vm.uiState.value.loadFromYear)
+            assertFalse(vm.uiState.value.isLoading)
+            vm.viewModelScope.cancel()
+        }
     }
 
     @Test
@@ -401,22 +405,37 @@ class SettingsViewModelTest {
 
     @Test
     fun `a year the phone could not save is said, and the pick stays`() = runTest(dispatcher) {
-        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
-        preferences.fullFor = PreferenceKeys.WALLET_BIRTHDAY_YEAR
-        rpc.loadDescriptorResult = Result.success(JSONObject())
+        for (full in listOf(PreferenceKeys.WALLET_NEEDS_RESCAN, PreferenceKeys.WALLET_BIRTHDAY_YEAR)) {
+            preferences = FakePreferences()
+            rpc.loadedDescriptors.clear()
+            preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+            preferences.fullFor = full
+            rpc.loadDescriptorResult = Result.success(JSONObject())
+            val vm = buildViewModel()
+            vm.onAction(SettingsAction.OnLoadYearSelected(2019))
+            vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+            vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+            runCurrent()
+            assertEquals(1, rpc.loadedDescriptors.size)
+            advanceTimeBy(LOADING_HOLD_MS)
+            runCurrent()
+            assertEquals("2024", searchedFrom())
+            // The note comes first, so it is there only when the year is what failed.
+            assertEquals(full == PreferenceKeys.WALLET_BIRTHDAY_YEAR, isRescanOwed())
+            assertEquals(2024, vm.uiState.value.walletBirthdayYear)
+            assertEquals(2019, vm.uiState.value.loadFromYear)
+            assertTrue(vm.uiState.value.snackBarMessage.startsWith("Couldn't save the year"))
+            assertFalse(vm.uiState.value.isLoading)
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `with no year picked the fixed one is shown`() = runTest(dispatcher) {
         val vm = buildViewModel()
-        vm.onAction(SettingsAction.OnLoadYearSelected(2019))
-        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
-        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
         runCurrent()
-        assertEquals(1, rpc.loadedDescriptors.size)
-        advanceTimeBy(LOADING_HOLD_MS)
-        runCurrent()
-        assertEquals("2024", searchedFrom())
+        assertEquals("", searchedFrom())
         assertEquals(2024, vm.uiState.value.walletBirthdayYear)
-        assertEquals(2019, vm.uiState.value.loadFromYear)
-        assertTrue(vm.uiState.value.snackBarMessage.startsWith("Couldn't save the year"))
-        assertFalse(vm.uiState.value.isLoading)
         vm.viewModelScope.cancel()
     }
 
@@ -466,7 +485,10 @@ class SettingsViewModelTest {
         }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
-        override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
+        override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) {
+            if (key == fullFor) throw java.io.IOException("no space left")
+            booleans[key] = value
+        }
         override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean): Boolean =
             booleans[key] ?: defaultValue
     }

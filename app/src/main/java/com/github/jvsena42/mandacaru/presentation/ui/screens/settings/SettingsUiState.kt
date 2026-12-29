@@ -42,7 +42,7 @@ data class SettingsUiState(
     val isNodeExpanded: Boolean = false,
     val isAboutExpanded: Boolean = false,
     val isDonateExpanded: Boolean = false,
-    val walletBirthdayYear: Int = WalletBirthday.defaultYear(),
+    val walletBirthdayYear: Int = WalletBirthday.DEFAULT_YEAR,
     val isBirthdayExpanded: Boolean = false,
     val isBirthdayPickerOpen: Boolean = false,
     val pendingBirthdayYear: Int? = null,
