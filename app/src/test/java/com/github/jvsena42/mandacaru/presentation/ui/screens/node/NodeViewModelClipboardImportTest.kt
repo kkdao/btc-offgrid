@@ -9,17 +9,24 @@ import com.github.jvsena42.mandacaru.domain.floresta.SnapshotPreview
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -126,6 +133,30 @@ class NodeViewModelClipboardImportTest {
         reader.cancel()
     }
 
+    @Test
+    fun `an import goes on to the restart when the app is closed while the node stops`() {
+        snapshotService.peekResult = Result.success(preview(height = 800_000L))
+        val vm = buildViewModel()
+        vm.onAccumulatorReceived("""{"version":1,"network":"signet","height":800000,"roots":[]}""")
+        dispatcher.scheduler.runCurrent()
+        val stopping = CompletableDeferred<Unit>()
+        daemon.stopping = stopping
+        vm.onConfirmImport()
+        dispatcher.scheduler.runCurrent()
+        assertFalse(daemon.stopped)
+
+        vm.viewModelScope.cancel()
+        stopping.complete(Unit)
+        var asks = 0
+        val reader = CoroutineScope(dispatcher).launch { restarts.asked.collect { asks++ } }
+        dispatcher.scheduler.advanceTimeBy(1_001)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(daemon.stopped)
+        assertTrue(daemon.prepared)
+        assertEquals(1, asks)
+        reader.cancel()
+    }
+
     private fun preview(height: Long) = SnapshotPreview(
         network = Network.SIGNET,
         height = height,
@@ -149,11 +180,18 @@ class NodeViewModelClipboardImportTest {
         var stopped = false
         var prepared = false
         override suspend fun start() = Unit
-        override suspend fun stop() { stopped = true }
+        var stopping: CompletableDeferred<Unit>? = null
+        override suspend fun stop() {
+            // As the real one, which can't be cut short.
+            withContext(NonCancellable) { stopping?.await() }
+            stopped = true
+        }
         override fun isRunning(): Boolean = false
         override fun rpcCookieFile(): java.io.File? = null
         override suspend fun dumpUtreexoState(): Result<String> = Result.success("")
         override suspend fun prepareForSnapshotImport(): Result<Unit> {
+            // As the real one, which a cancelled caller never gets to run.
+            yield()
             prepared = true
             return Result.success(Unit)
         }

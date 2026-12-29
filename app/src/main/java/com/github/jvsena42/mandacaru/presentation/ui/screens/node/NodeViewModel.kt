@@ -34,6 +34,7 @@ import com.github.jvsena42.mandacaru.presentation.utils.toSyncPercentageString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.time.Duration.Companion.seconds
 import com.florestad.Network as FlorestaNetwork
@@ -392,21 +394,24 @@ class NodeViewModel(
                     }
                     return@launch
                 }
-            persistAndVerifyPendingSnapshot(payloadToPersist)
-            florestaDaemon.stop()
-            florestaDaemon.prepareForSnapshotImport()
-                .onFailure { error ->
-                    Log.e(TAG, "prepareForSnapshotImport failed", error)
-                    _uiState.update {
-                        it.copy(
-                            isApplyingSnapshot = false,
-                            snapshotMessage = "Failed to prepare for import: ${error.message}",
-                        )
+            // Finished also when the app is closed meanwhile: the node is stopped and needs the restart.
+            withContext(NonCancellable) {
+                persistAndVerifyPendingSnapshot(payloadToPersist)
+                florestaDaemon.stop()
+                florestaDaemon.prepareForSnapshotImport()
+                    .onFailure { error ->
+                        Log.e(TAG, "prepareForSnapshotImport failed", error)
+                        _uiState.update {
+                            it.copy(
+                                isApplyingSnapshot = false,
+                                snapshotMessage = "Failed to prepare for import: ${error.message}",
+                            )
+                        }
+                        return@withContext
                     }
-                    return@launch
-                }
-            Log.i(TAG, "onConfirmImport: OK — restart pending")
-            restarts.askSoon()
+                Log.i(TAG, "onConfirmImport: OK — restart pending")
+                restarts.askSoon()
+            }
         }
     }
 

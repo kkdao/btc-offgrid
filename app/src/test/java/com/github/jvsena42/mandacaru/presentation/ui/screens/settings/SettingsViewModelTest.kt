@@ -404,7 +404,27 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `every other setting the node starts with asks for a restart too`() = runTest(dispatcher) {
+    fun `an app closed right after the wallet loaded still keeps its older year`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+        rpc.loadDescriptorResult = Result.success(JSONObject())
+        val vm = buildViewModel()
+        vm.onAction(SettingsAction.OnLoadYearSelected(2019))
+        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+        assertEquals(1, rpc.loadedDescriptors.size)
+        assertEquals("2024", searchedFrom())
+
+        vm.viewModelScope.cancel()
+        advanceTimeBy(LOADING_HOLD_MS + RESTART_HOLD_MS)
+        runCurrent()
+        assertEquals("2019", searchedFrom())
+        assertTrue(isRescanOwed())
+        assertEquals(Unit, withTimeoutOrNull(1) { restarts.asked.first() })
+    }
+
+    @Test
+    fun `the network, mobile data and the server port ask for a restart too`() = runTest(dispatcher) {
         val changes = listOf<(SettingsViewModel) -> Unit>(
             { it.onAction(SettingsAction.OnNetworkSelected("SIGNET")) },
             { it.onAction(SettingsAction.OnToggleMobileData(true)) },

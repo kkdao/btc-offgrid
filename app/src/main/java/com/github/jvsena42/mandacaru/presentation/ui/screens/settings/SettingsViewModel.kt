@@ -552,36 +552,40 @@ class SettingsViewModel(
                 }
                 return@launch
             }
-            // A year picked meanwhile is for the next wallet.
-            val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
-            var isLoaded = false
-            // A call that fails before it answers still ends the wait.
-            runSuspendCatching {
-                florestaRpc.loadDescriptor(descriptor).collect { result ->
-                    result.onSuccess { _ ->
-                        isLoaded = true
-                        onSuccess()
-                        // The node has it; the send card needs the phone's copy too.
-                        _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
-                        walletDescriptorRepository.refresh()
-                        Log.d(TAG, "loadDescriptorString: success")
-                    }.onFailure { error ->
-                        // One the node has already can still ask for an older year.
-                        isLoaded = isAlreadyLoaded(error)
-                        Log.d(TAG, "loadDescriptorString: failed")
-                        _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
-                    }
+            // Finished also when the app is closed meanwhile: the node has the wallet by then, and
+            // without its year the older coins would never be looked for.
+            withContext(NonCancellable) {
+                // A year picked meanwhile is for the next wallet.
+                val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
+                var isLoaded = false
+                // A call that fails before it answers still ends the wait.
+                runSuspendCatching {
+                    florestaRpc.loadDescriptor(descriptor).collect { result ->
+                        result.onSuccess { _ ->
+                            isLoaded = true
+                            onSuccess()
+                            // The node has it; the send card needs the phone's copy too.
+                            _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
+                            walletDescriptorRepository.refresh()
+                            Log.d(TAG, "loadDescriptorString: success")
+                        }.onFailure { error ->
+                            // One the node has already can still ask for an older year.
+                            isLoaded = isAlreadyLoaded(error)
+                            Log.d(TAG, "loadDescriptorString: failed")
+                            _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
+                        }
 
-                    delay(2.seconds)
-                    _uiState.update { it.copy(isLoading = false) }
+                        delay(2.seconds)
+                        _uiState.update { it.copy(isLoading = false) }
+                    }
+                }.onFailure { error ->
+                    _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
                 }
-            }.onFailure { error ->
-                _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
+                // Only once the node has the wallet: the restart is for looking up its older coins.
+                // Asked again, so a year set meanwhile that is older still stands.
+                val isStillOlder = olderYear != null && olderYear < _uiState.value.walletBirthdayYear
+                if (isLoaded && isStillOlder) searchFromAndRestart(olderYear) else _uiState.update { it.copy(isLoading = false) }
             }
-            // Only once the node has the wallet: the restart is for looking up its older coins.
-            // Asked again, so a year set meanwhile that is older still stands.
-            val isStillOlder = olderYear != null && olderYear < _uiState.value.walletBirthdayYear
-            if (isLoaded && isStillOlder) searchFromAndRestart(olderYear) else _uiState.update { it.copy(isLoading = false) }
         }
     }
 
@@ -709,11 +713,6 @@ class SettingsViewModel(
     }
 
     companion object {
-
-        /**
-         * Long enough to see the setting took before the app restarts to use it. The setting is
-         * already on disk when the pause starts, so this is only for the eye.
-         */
         private const val TAG = "SettingsViewModel"
         private const val VALIDATION_DEBOUNCE_MS = 500L
         private const val RESCAN_POLL_INTERVAL_MS = 3000L

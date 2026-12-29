@@ -50,8 +50,8 @@ internal enum class ReadyLine(val text: Int, val isOk: Boolean) {
 /**
  * What a send by radio needs, as things stand at [nowMs]. It only informs: a transaction can be
  * built and signed with none of it, and the exit's answer to the send itself still decides.
- * What the exit said counts only while the radio is connected with a region set, and while the
- * exit has the key kept for it: nothing goes out otherwise.
+ * The exit's answer and network count only while the radio is connected with a region set, and
+ * while the exit has the key kept for it: nothing goes out otherwise.
  */
 internal fun readiness(uiState: SendUiState, nowMs: Long): List<ReadyLine> {
     val isRadioReady = uiState.isRadioConnected && !uiState.radioHolds.isRegionMissing

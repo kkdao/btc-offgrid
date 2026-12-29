@@ -28,6 +28,7 @@ class RestartRequests {
     }
 
     private companion object {
+        /** Only for the eye: the setting is on disk when it starts. */
         val PAUSE = 1.seconds
     }
 }
