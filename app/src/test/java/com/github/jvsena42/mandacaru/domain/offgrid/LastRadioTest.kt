@@ -74,6 +74,34 @@ class LastRadioTest {
         }
     }
 
+    @Test
+    fun `a radio the user tapped meanwhile is left to them, also when it fails`() = runTest {
+        link.onConnect = { link.state.value = RadioState.Failed("out of reach") }
+        val trying = launch { keepTryingLastRadio(link) { ADDRESS } }
+        runCurrent()
+        link.state.value = RadioState.Connecting
+        runCurrent()
+        link.state.value = RadioState.Failed("out of reach too")
+        trying.join()
+
+        assertEquals(1, link.connectedTo.size)
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a disconnect while the address is read is not undone`() = runTest {
+        link.onConnect = { link.state.value = RadioState.Failed("out of reach") }
+        var reads = 0
+
+        keepTryingLastRadio(link) {
+            if (reads++ == 1) link.state.value = RadioState.Disconnected
+            ADDRESS
+        }
+
+        assertEquals(2, reads)
+        assertEquals(1, link.connectedTo.size)
+    }
+
     private companion object {
         const val ADDRESS = "AA:BB:CC:DD:EE:01"
     }
