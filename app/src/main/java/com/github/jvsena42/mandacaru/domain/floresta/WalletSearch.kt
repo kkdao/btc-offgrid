@@ -24,11 +24,22 @@ class WalletSearch(private val preferences: PreferencesDataSource) {
 
     private val lock = Mutex()
 
-    /** Asks for a search from [year]. The note comes first: with the year alone no search would follow. */
-    suspend fun askFrom(year: Int) = lock.withLock {
-        preferences.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, true)
-        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, year.toString())
+    /** Asks for a search from [year]. */
+    suspend fun askFrom(year: Int) = lock.withLock { save(year) }
+
+    /**
+     * Asks for a search from [year] when that is earlier than the year in use, and says whether it
+     * was. Compared with what is on the phone: another screen can have picked a year meanwhile.
+     */
+    suspend fun askFromEarlier(year: Int): Boolean = lock.withLock {
+        (year < preferences.walletYear()).also { isEarlier -> if (isEarlier) save(year) }
     }
+
+    // One write: the year without the note is never searched, the note without the year searches in vain.
+    private suspend fun save(year: Int) = preferences.setAll(
+        strings = mapOf(PreferenceKeys.WALLET_BIRTHDAY_YEAR to year.toString()),
+        booleans = mapOf(PreferenceKeys.WALLET_NEEDS_RESCAN to true),
+    )
 
     /** Whether the node started with [nodeYear], null for one with no year, is the one to do the search. */
     suspend fun isFor(nodeYear: Int?): Boolean = lock.withLock {

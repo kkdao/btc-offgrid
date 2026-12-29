@@ -28,6 +28,13 @@ class PreferencesDataSourceImpl(
         }
     }
 
+    override suspend fun setAll(strings: Map<PreferenceKeys, String>, booleans: Map<PreferenceKeys, Boolean>) {
+        dataStore.edit { preferences ->
+            strings.forEach { (key, value) -> preferences[key.dataStoreKey] = value }
+            booleans.forEach { (key, value) -> preferences[key.dataStoreKey] = value.toString() }
+        }
+    }
+
     override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean): Boolean {
         return dataStore.data
             .map { preferences -> preferences[key.dataStoreKey]?.toBooleanStrictOrNull() ?: defaultValue }

@@ -11,14 +11,12 @@ import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -125,12 +123,9 @@ class NodeViewModelClipboardImportTest {
         assertNull(vm.uiState.value.pendingSnapshotPayload)
 
         // The node is stopped now, so the restart is asked for whatever page is open.
-        var asks = 0
-        val reader = CoroutineScope(dispatcher).launch { restarts.asked.collect { asks++ } }
         dispatcher.scheduler.advanceTimeBy(1_001)
         dispatcher.scheduler.runCurrent()
-        assertEquals(1, asks)
-        reader.cancel()
+        assertTrue(restarts.isAsked.value)
     }
 
     @Test
@@ -147,14 +142,25 @@ class NodeViewModelClipboardImportTest {
 
         vm.viewModelScope.cancel()
         stopping.complete(Unit)
-        var asks = 0
-        val reader = CoroutineScope(dispatcher).launch { restarts.asked.collect { asks++ } }
         dispatcher.scheduler.advanceTimeBy(1_001)
         dispatcher.scheduler.runCurrent()
         assertTrue(daemon.stopped)
         assertTrue(daemon.prepared)
-        assertEquals(1, asks)
-        reader.cancel()
+        assertTrue(restarts.isAsked.value)
+    }
+
+    @Test
+    fun `an import that could not be prepared still asks for the restart, as no node starts before it`() {
+        snapshotService.peekResult = Result.success(preview(height = 800_000L))
+        daemon.prepareResult = Result.failure(IllegalStateException("no"))
+        val vm = buildViewModel()
+        vm.onAccumulatorReceived("""{"version":1,"network":"signet","height":800000,"roots":[]}""")
+        dispatcher.scheduler.runCurrent()
+        vm.onConfirmImport()
+        dispatcher.scheduler.advanceTimeBy(1_001)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(daemon.prepared)
+        assertTrue(restarts.isAsked.value)
     }
 
     private fun preview(height: Long) = SnapshotPreview(
@@ -179,11 +185,12 @@ class NodeViewModelClipboardImportTest {
     private class FakeFlorestaDaemon : FlorestaDaemon {
         var stopped = false
         var prepared = false
+        var prepareResult: Result<Unit> = Result.success(Unit)
         override suspend fun start() = Unit
         var stopping: CompletableDeferred<Unit>? = null
-        override suspend fun stop() {
-            // As the real one, which can't be cut short.
-            withContext(NonCancellable) { stopping?.await() }
+        override suspend fun stop() = error("a node stopped this way can be started again in this process")
+        override suspend fun stopForExit() {
+            stopping?.await()
             stopped = true
         }
         override fun isRunning(): Boolean = false
@@ -193,7 +200,7 @@ class NodeViewModelClipboardImportTest {
             // As the real one, which a cancelled caller never gets to run.
             yield()
             prepared = true
-            return Result.success(Unit)
+            return prepareResult
         }
     }
 

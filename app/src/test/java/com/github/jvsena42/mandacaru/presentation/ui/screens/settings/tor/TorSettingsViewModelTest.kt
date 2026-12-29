@@ -7,10 +7,11 @@ import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.settings.DEFAULT_TOR_PROXY
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.domain.settings.TorProxyAddress
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -31,6 +32,7 @@ class TorSettingsViewModelTest {
     private val preferences = MapPreferences()
     private val probed = mutableListOf<TorProxyAddress>()
     private var proxyReachable = true
+    private val restarts = RestartRequests()
 
     @Before
     fun setUp() = Dispatchers.setMain(dispatcher)
@@ -42,24 +44,25 @@ class TorSettingsViewModelTest {
         preferencesDataSource = preferences,
         torProxyProbe = { probed += it; proxyReachable },
         dispatchers = CoroutineDispatchers(io = dispatcher, default = dispatcher),
+        restarts = restarts,
     ).also { dispatcher.scheduler.runCurrent() }
 
     @Test
     fun `enabling Tor with a reachable proxy saves it and restarts`() = runTest(dispatcher) {
         val vm = buildViewModel()
-        var restarted = false
-        val collector = launch { vm.eventFlow.first(); restarted = true }
-
         vm.onAction(TorSettingsAction.OnModeSelected(TorMode.ALL))
         vm.onAction(TorSettingsAction.OnClickApply)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(restarts.isAsked.value)
+        // The app is closed in the second before the restart.
+        vm.viewModelScope.cancel()
         advanceUntilIdle()
-        collector.cancel()
 
         assertEquals(listOf(DEFAULT_TOR_PROXY), probed)
         assertEquals(TorMode.ALL.name, preferences.strings[PreferenceKeys.TOR_MODE])
         assertEquals(true, preferences.booleans[PreferenceKeys.TOR_ENABLED])
         assertEquals("", preferences.strings[PreferenceKeys.CUSTOM_TOR_PROXY])
-        assertTrue(restarted)
+        assertTrue(restarts.isAsked.value)
     }
 
     @Test

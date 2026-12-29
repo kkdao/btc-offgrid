@@ -31,7 +31,7 @@ interface FlorestaDaemon {
 
     suspend fun dumpUtreexoState(): Result<String>
 
-    /** Must be called after [stop] has returned. Wipes chaindata + cfilters, preserves the wallet DB. */
+    /** Must be called after [stopForExit] has returned. Wipes chaindata + cfilters, preserves the wallet DB. */
     suspend fun prepareForSnapshotImport(): Result<Unit>
 }
 

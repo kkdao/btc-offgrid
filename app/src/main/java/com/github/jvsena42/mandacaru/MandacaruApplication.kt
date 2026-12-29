@@ -177,7 +177,7 @@ val presentationModule = module {
             keptWallet = keptWalletFlow(get()),
         )
     }
-    viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get()) }
+    viewModel { TorSettingsViewModel(preferencesDataSource = get(), torProxyProbe = get(), restarts = get()) }
     viewModel { DeveloperLogsViewModel(context = androidContext(), logFile = get<FlorestaDaemon>()::logFile) }
     viewModel {
         val daemon = get<FlorestaDaemon>()

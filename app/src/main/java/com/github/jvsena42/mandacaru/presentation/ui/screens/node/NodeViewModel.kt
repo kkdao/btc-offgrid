@@ -397,20 +397,15 @@ class NodeViewModel(
                 }
             // Finished also when the app is closed meanwhile: the node is stopped and needs the restart.
             withContext(NonCancellable) {
-                persistAndVerifyPendingSnapshot(payloadToPersist)
-                florestaDaemon.stop()
+                restarts.saving { persistAndVerifyPendingSnapshot(payloadToPersist) }
+                // As before a restart: a wallet the node is taking gets its answer and its year is saved.
+                restarts.awaitSaved()
+                // For good: opening the app again now must not start a second node in this process.
+                florestaDaemon.stopForExit()
+                // Only the restart brings a node back, so it is asked for after a failure too.
                 florestaDaemon.prepareForSnapshotImport()
-                    .onFailure { error ->
-                        Log.e(TAG, "prepareForSnapshotImport failed", error)
-                        _uiState.update {
-                            it.copy(
-                                isApplyingSnapshot = false,
-                                snapshotMessage = "Failed to prepare for import: ${error.message}",
-                            )
-                        }
-                        return@withContext
-                    }
-                Log.i(TAG, "onConfirmImport: OK — restart pending")
+                    .onFailure { error -> Log.e(TAG, "prepareForSnapshotImport failed", error) }
+                Log.i(TAG, "onConfirmImport: restart pending")
                 restarts.askSoon()
             }
         }

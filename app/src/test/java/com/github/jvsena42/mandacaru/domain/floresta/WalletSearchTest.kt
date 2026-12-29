@@ -55,6 +55,18 @@ class WalletSearchTest {
     }
 
     @Test
+    fun `the year of a load is saved only when it is earlier than the one on the phone`() = runTest {
+        assertFalse(search.askFromEarlier(WalletBirthday.DEFAULT_YEAR))
+        assertFalse(preferences.isWalletSearchOwed())
+        assertTrue(search.askFromEarlier(2019))
+        assertEquals(2019, preferences.walletYear())
+        assertTrue(preferences.isWalletSearchOwed())
+        search.askFrom(2012)
+        assertFalse(search.askFromEarlier(2019))
+        assertEquals(2012, preferences.walletYear())
+    }
+
+    @Test
     fun `with no year picked a node on the default year does the search`() = runTest {
         preferences.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, true)
         assertTrue(search.isFor(WalletBirthday.DEFAULT_YEAR))

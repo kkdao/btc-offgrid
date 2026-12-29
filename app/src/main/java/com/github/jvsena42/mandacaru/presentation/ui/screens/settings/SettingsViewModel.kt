@@ -269,7 +269,12 @@ class SettingsViewModel(
             }
 
             SettingsAction.OnConfirmBirthdayRestart -> _uiState.value.pendingBirthdayYear?.let { year ->
-                viewModelScope.launch(dispatchers.io) { searchFromAndRestart(year) }
+                viewModelScope.launch(dispatchers.io) {
+                    searchFromAndRestart(year) {
+                        walletSearch.askFrom(it)
+                        true
+                    }
+                }
             }
             SettingsAction.ToggleDataUsageExpanded -> _uiState.update {
                 it.copy(isDataUsageExpanded = !it.isDataUsageExpanded)
@@ -336,14 +341,12 @@ class SettingsViewModel(
 
     private fun handleMobileDataToggled(action: SettingsAction.OnToggleMobileData) {
         viewModelScope.launch(dispatchers.io) {
-            // Finished also when the app is closed meanwhile, or the node runs on without it.
-            withContext(NonCancellable) {
+            restarts.saveAndAsk {
                 preferencesDataSource.setBoolean(
                     PreferenceKeys.USE_ALSO_MOBILE_DATA,
                     action.enabled
                 )
                 _uiState.update { it.copy(useAlsoMobileData = action.enabled, isLoading = true) }
-                restarts.askSoon()
             }
         }
     }
@@ -369,33 +372,35 @@ class SettingsViewModel(
      * The birthday is where Floresta starts rescans from, but it does not rescan already loaded
      * descriptors when it changes, so a search is asked for with it. Not stopped half way when the
      * screen goes: the node would run on with the year before.
-     * Whether the year is kept, and the restart asked for.
+     * Whether [ask] saved the year, and the restart is asked for.
      */
-    private suspend fun searchFromAndRestart(year: Int): Boolean = withContext(NonCancellable) {
-        if (runSuspendCatching { walletSearch.askFrom(year) }.isFailure) {
+    private suspend fun searchFromAndRestart(year: Int, ask: suspend (Int) -> Boolean): Boolean = restarts.saving {
+        val isSaved = runSuspendCatching { ask(year) }.getOrElse {
             _uiState.update { it.copy(snackBarMessage = YEAR_NOT_KEPT, pendingBirthdayYear = null, isLoading = false) }
-            return@withContext false
+            false
         }
-        _uiState.update {
-            it.copy(walletBirthdayYear = year, pendingBirthdayYear = null, loadFromYear = null, isLoading = true)
+        if (isSaved) {
+            _uiState.update {
+                it.copy(walletBirthdayYear = year, pendingBirthdayYear = null, loadFromYear = null, isLoading = true)
+            }
+            restarts.askSoon()
         }
-        restarts.askSoon()
-        true
+        isSaved
     }
 
     fun handleNetworkSelected(action: SettingsAction.OnNetworkSelected) {
         viewModelScope.launch(dispatchers.io) {
-            // Finished also when the app is closed meanwhile: a network without its port reaches no node.
-            withContext(NonCancellable) {
+            restarts.saveAndAsk {
                 //TODO MOVE TO A REPOSITORY
-                preferencesDataSource.setString(PreferenceKeys.CURRENT_NETWORK, action.network)
-                preferencesDataSource.setString(
-                    PreferenceKeys.CURRENT_RPC_PORT,
-                    action.network.getNetwork().getRpcPort()
+                // One write: a network without its port reaches no node.
+                preferencesDataSource.setAll(
+                    mapOf(
+                        PreferenceKeys.CURRENT_NETWORK to action.network,
+                        PreferenceKeys.CURRENT_RPC_PORT to action.network.getNetwork().getRpcPort(),
+                    )
                 )
                 _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
                 updateElectrumAddress()
-                restarts.askSoon()
             }
         }
     }
@@ -433,11 +438,9 @@ class SettingsViewModel(
         }
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch(dispatchers.io) {
-            // Finished also when the app is closed meanwhile, or the node runs on without it.
-            withContext(NonCancellable) {
+            restarts.saveAndAsk {
                 preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
                 updateElectrumAddress()
-                restarts.askSoon()
             }
         }
     }
@@ -553,59 +556,58 @@ class SettingsViewModel(
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true) }
-            // Kept by the app first, and put in use on the send card, so it works with no node.
-            val kept = network?.let { savedWallets.keepInUse(descriptor, it) } ?: false
-            if (runSuspendCatching { isSenderOnly() }.getOrDefault(false)) {
-                if (kept) onSuccess()
-                val shown = savedWallets.listFor(preferencesDataSource)
-                _uiState.update {
-                    it.copy(snackBarMessage = if (kept) "Wallet loaded" else WALLET_NOT_KEPT, keptWallets = shown, isLoading = false)
-                }
-                return@launch
-            }
-            // Finished also when the app is closed meanwhile: the node can have the wallet by then,
-            // and without its year the older coins would never be looked for.
-            withContext(NonCancellable) {
-                // A year picked meanwhile is for the next wallet.
-                val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
-                var isLoaded = false
-                // A call that fails before it answers still ends the wait.
-                runSuspendCatching {
-                    florestaRpc.loadDescriptor(descriptor).collect { result ->
-                        result.onSuccess { _ ->
-                            isLoaded = true
-                            onSuccess()
-                            _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
-                            Log.d(TAG, "loadDescriptorString: success")
-                        }.onFailure { error ->
-                            // One the node has already can still ask for an older year.
-                            isLoaded = isAlreadyLoaded(error)
-                            Log.d(TAG, "loadDescriptorString: failed")
-                            _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
-                        }
-                    }
-                }.onFailure { error ->
-                    _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
-                }
-                // Only once the node has the wallet: the restart is for looking up its older coins.
-                // Asked again, so a year set meanwhile that is older still stands. Before any other
-                // wait, as any restart meanwhile would lose the year.
-                val isStillOlder = olderYear != null && olderYear < _uiState.value.walletBirthdayYear
-                if (isLoaded && isStillOlder && searchFromAndRestart(olderYear)) return@withContext
-                // The node has it; the send card needs the phone's copy too.
-                if (isLoaded) runSuspendCatching { walletDescriptorRepository.refresh() }
-                delay(2.seconds)
-                _uiState.update { it.copy(isLoading = false) }
-            }
+            // Finished also when the app is closed meanwhile, and waited for by a restart: the node can
+            // have the wallet by then, and without its year the older coins would never be looked for.
+            val end = restarts.saving { keepAndLoad(descriptor, network, onSuccess) }
+            if (end == LoadEnd.DONE) return@launch
+            // The node has it; the send card needs the phone's copy too.
+            if (end == LoadEnd.LOADED) runSuspendCatching { walletDescriptorRepository.refresh() }
+            delay(2.seconds)
+            _uiState.update { it.copy(isLoading = false) }
         }
     }
 
-    private fun descriptorRejection(input: String): String? = when {
-        DescriptorUtils.isPrivateKey(input) ->
-            "Private keys are not supported. Please use a public key (xpub, zpub, etc.) or a full descriptor."
-        else -> DescriptorUtils.keyExpressionDescriptor(input)?.exceptionOrNull()?.message
-            ?: DescriptorUtils.extendedKeyError(input)
+    private suspend fun keepAndLoad(descriptor: String, network: Network?, onSuccess: () -> Unit): LoadEnd {
+        // Kept by the app first, and put in use on the send card, so it works with no node.
+        val kept = network?.let { savedWallets.keepInUse(descriptor, it) } ?: false
+        if (runSuspendCatching { isSenderOnly() }.getOrDefault(false)) {
+            if (kept) onSuccess()
+            val shown = savedWallets.listFor(preferencesDataSource)
+            _uiState.update {
+                it.copy(snackBarMessage = if (kept) "Wallet loaded" else WALLET_NOT_KEPT, keptWallets = shown, isLoading = false)
+            }
+            return LoadEnd.DONE
+        }
+        // A year picked meanwhile is for the next wallet.
+        val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
+        var isLoaded = false
+        // A call that fails before it answers still ends the wait.
+        runSuspendCatching {
+            florestaRpc.loadDescriptor(descriptor).collect { result ->
+                result.onSuccess { _ ->
+                    isLoaded = true
+                    onSuccess()
+                    _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
+                    Log.d(TAG, "loadDescriptorString: success")
+                }.onFailure { error ->
+                    // One the node has already can still ask for an older year.
+                    isLoaded = isAlreadyLoaded(error)
+                    Log.d(TAG, "loadDescriptorString: failed")
+                    _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
+                }
+            }
+        }.onFailure { error ->
+            _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
+        }
+        if (!isLoaded) return LoadEnd.REFUSED
+        // Only once the node has the wallet: the restart is for looking up its older coins. An
+        // older year set meanwhile still stands.
+        val isRestarting = olderYear != null && searchFromAndRestart(olderYear, walletSearch::askFromEarlier)
+        return if (isRestarting) LoadEnd.DONE else LoadEnd.LOADED
     }
+
+    /** How handing a wallet to the node ended. [DONE]: nothing is left to do or show on this page. */
+    private enum class LoadEnd { DONE, LOADED, REFUSED }
 
     private fun openDescriptorScanner() {
         descriptorScanErrorJob?.cancel()
@@ -736,6 +738,13 @@ private fun ElectrumPortInput.errorRes(): Int? = when (this) {
     ElectrumPortInput.OutOfRange -> R.string.electrum_port_error_range
     ElectrumPortInput.ConflictsWithRpc -> R.string.electrum_port_error_rpc
     ElectrumPortInput.Default, is ElectrumPortInput.Custom -> null
+}
+
+private fun descriptorRejection(input: String): String? = when {
+    DescriptorUtils.isPrivateKey(input) ->
+        "Private keys are not supported. Please use a public key (xpub, zpub, etc.) or a full descriptor."
+    else -> DescriptorUtils.keyExpressionDescriptor(input)?.exceptionOrNull()?.message
+        ?: DescriptorUtils.extendedKeyError(input)
 }
 
 // The node's own words for a wallet it has already, "already cached", mean nothing to a user.

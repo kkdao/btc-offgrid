@@ -47,6 +47,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.Result as BlockchainInfo
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -87,6 +88,7 @@ class FlorestaService : Service() {
     private val rescanCompletion = RescanCompletionTracker()
     private val rescanInFlight = AtomicBoolean(false)
     private val walletSearch: WalletSearch by inject()
+    private val restarts: RestartRequests by inject()
     /** The year the node that was last asked to search was started with. */
     @Volatile private var searchedFrom: Int? = null
 
@@ -531,8 +533,11 @@ class FlorestaService : Service() {
             // The exit is done with the node before the node goes away.
             withTimeoutOrNull(EXIT_STOP_WAIT_MS) { exitJob?.join() }
             Log.d(TAG, "Stopping Floresta daemon before exit")
+            // As before a restart: a wallet the node is taking gets its answer and its year is saved.
+            restarts.awaitSaved()
             runSuspendCatching { florestaDaemon.stopForExit() }
                 .onFailure { e -> Log.e(TAG, "Error stopping Floresta daemon", e) }
+            restarts.awaitSaved()
 
             // Send broadcast to close activities
             sendBroadcast(Intent(ACTION_EXIT_APP).setPackage(packageName))

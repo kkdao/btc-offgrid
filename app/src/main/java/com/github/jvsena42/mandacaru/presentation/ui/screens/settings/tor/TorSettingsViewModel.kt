@@ -13,8 +13,7 @@ import com.github.jvsena42.mandacaru.domain.settings.TorProxyInput
 import com.github.jvsena42.mandacaru.domain.settings.getCustomTorProxy
 import com.github.jvsena42.mandacaru.domain.settings.getTorMode
 import com.github.jvsena42.mandacaru.domain.settings.parseTorProxy
-import com.github.jvsena42.mandacaru.presentation.utils.EventFlow
-import com.github.jvsena42.mandacaru.presentation.utils.EventFlowImpl
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -45,15 +44,12 @@ sealed interface TorSettingsAction {
     data object OnClickApply : TorSettingsAction
 }
 
-sealed interface TorSettingsEvent {
-    data object RestartRequired : TorSettingsEvent
-}
-
 class TorSettingsViewModel(
     private val preferencesDataSource: PreferencesDataSource,
     private val torProxyProbe: TorProxyProbe,
     private val dispatchers: CoroutineDispatchers = CoroutineDispatchers(),
-) : ViewModel(), EventFlow<TorSettingsEvent> by EventFlowImpl() {
+    private val restarts: RestartRequests = RestartRequests(),
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TorSettingsUiState())
     val uiState = _uiState.asStateFlow()
@@ -118,19 +114,21 @@ class TorSettingsViewModel(
                 }
                 return@launch
             }
-            preferencesDataSource.setString(PreferenceKeys.CUSTOM_TOR_PROXY, proxyToSave)
-            preferencesDataSource.setString(PreferenceKeys.TOR_MODE, state.mode.name)
-            // Older builds only read this switch, which meant all peers over Tor: any Tor mode
-            // turns it on, so they never run with less Tor than the user chose.
-            preferencesDataSource.setBoolean(PreferenceKeys.TOR_ENABLED, state.usesTor)
-            _uiState.update {
-                it.copy(
-                    savedMode = state.mode,
-                    proxyText = proxyToSave,
-                    savedProxyText = proxyToSave,
+            restarts.saveAndAsk {
+                preferencesDataSource.setAll(
+                    strings = mapOf(PreferenceKeys.CUSTOM_TOR_PROXY to proxyToSave, PreferenceKeys.TOR_MODE to state.mode.name),
+                    // Older builds only read this switch, which meant all peers over Tor: any Tor mode
+                    // turns it on, so they never run with less Tor than the user chose.
+                    booleans = mapOf(PreferenceKeys.TOR_ENABLED to state.usesTor),
                 )
+                _uiState.update {
+                    it.copy(
+                        savedMode = state.mode,
+                        proxyText = proxyToSave,
+                        savedProxyText = proxyToSave,
+                    )
+                }
             }
-            viewModelScope.sendEvent(TorSettingsEvent.RestartRequired)
         }
     }
 

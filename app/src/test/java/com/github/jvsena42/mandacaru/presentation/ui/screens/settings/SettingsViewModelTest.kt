@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -47,7 +48,7 @@ class SettingsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private lateinit var rpc: FakeFlorestaRpc
     private lateinit var preferences: FakePreferences
-    private val restarts = RestartRequests()
+    private var restarts = RestartRequests()
     private lateinit var appUpdateRepository: FakeAppUpdateRepository
     private lateinit var descriptorScanner: FakeDescriptorQrScanner
     private lateinit var walletDescriptorRepository: FakeWalletDescriptorRepository
@@ -69,6 +70,17 @@ class SettingsViewModelTest {
 
     private val exitMode = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    private val viewModels = mutableListOf<SettingsViewModel>()
+
+    /** Ends every page when the test does: one that fails with a page still polling would never return. */
+    private fun settingsTest(body: suspend TestScope.() -> Unit) = runTest(dispatcher) {
+        try {
+            body()
+        } finally {
+            viewModels.forEach { it.viewModelScope.cancel() }
+        }
+    }
+
     private fun buildViewModel(): SettingsViewModel {
         val vm = SettingsViewModel(
             florestaRpc = rpc,
@@ -86,6 +98,7 @@ class SettingsViewModelTest {
         // runCurrent (not advanceUntilIdle): observeRescanState is an infinite delay loop
         // that would never let advanceUntilIdle return; runCurrent parks it at the first delay.
         dispatcher.scheduler.runCurrent()
+        viewModels += vm
         return vm
     }
 
@@ -169,7 +182,7 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `a wallet the node has already is told in plain words`() = runTest(dispatcher) {
+    fun `a wallet the node has already is told in plain words`() = settingsTest {
         // A signet key: on mainnet, the default, it is refused as another network's.
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         rpc.loadDescriptorResult = Result.failure(Exception("Descriptor already cached"))
@@ -184,7 +197,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `another load failure keeps the node's words`() = runTest(dispatcher) {
+    fun `another load failure keeps the node's words`() = settingsTest {
         // A signet key: on mainnet, the default, it is refused as another network's.
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         rpc.loadDescriptorResult = Result.failure(Exception("Invalid descriptor"))
@@ -199,7 +212,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `with Sender only a wallet is kept on the phone and the node is not asked`() = runTest(dispatcher) {
+    fun `with Sender only a wallet is kept on the phone and the node is not asked`() = settingsTest {
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         val vm = SettingsViewModel(
             florestaRpc = rpc,
@@ -246,7 +259,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `a corrupted extended key is rejected before reaching the node`() = runTest(dispatcher) {
+    fun `a corrupted extended key is rejected before reaching the node`() = settingsTest {
         val vm = buildViewModel()
 
         vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB.dropLast(1)))
@@ -260,7 +273,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `a key of another network than the one picked is neither kept nor sent to the node`() = runTest(dispatcher) {
+    fun `a key of another network than the one picked is neither kept nor sent to the node`() = settingsTest {
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         val vm = buildViewModel()
         // A failed check must still stop its rescan polling, or the run waits on it forever.
@@ -282,7 +295,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `a key cut short is neither kept nor sent to the node`() = runTest(dispatcher) {
+    fun `a key cut short is neither kept nor sent to the node`() = settingsTest {
         preferences.setString(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
         val vm = buildViewModel()
         // A failed check must still stop its rescan polling, or the run waits on it forever.
@@ -383,7 +396,7 @@ class SettingsViewModelTest {
     private suspend fun isRescanOwed() = preferences.getBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
 
     @Test
-    fun `an older year picked for a wallet is kept once the node has the wallet, and its coins are looked for`() = runTest(dispatcher) {
+    fun `an older year picked for a wallet is kept once the node has the wallet, and its coins are looked for`() = settingsTest {
         val vm = loadWithYear(2019, Result.success(JSONObject()))
         assertEquals("2019", searchedFrom())
         assertTrue(isRescanOwed())
@@ -393,23 +406,19 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `the restart for an older year is asked for with nobody on the page, and after the page has gone`() = runTest(dispatcher) {
+    fun `the restart for an older year is asked for with nobody on the page, and after the page has gone`() = settingsTest {
         val vm = loadWithYear(2019, Result.success(JSONObject()), holdMs = 0)
         assertEquals("2019", searchedFrom())
-        var asks = 0
-        val reader = launch { restarts.asked.collect { asks++ } }
-        runCurrent()
-        assertEquals(0, asks)
+        assertFalse(restarts.isAsked.value)
         // The app was closed in the second between the save and the restart.
         vm.viewModelScope.cancel()
         advanceTimeBy(RESTART_HOLD_MS)
         runCurrent()
-        assertEquals(1, asks)
-        reader.cancel()
+        assertTrue(restarts.isAsked.value)
     }
 
     @Test
-    fun `an app closed while the wallet loads still keeps its older year, saved with no pause`() = runTest(dispatcher) {
+    fun `an app closed while the wallet loads still keeps its older year, saved with no pause`() = settingsTest {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = Result.success(JSONObject())
         val answer = CompletableDeferred<Unit>()
@@ -430,11 +439,11 @@ class SettingsViewModelTest {
         assertTrue(isRescanOwed())
         advanceTimeBy(RESTART_HOLD_MS)
         runCurrent()
-        assertEquals(Unit, withTimeoutOrNull(1) { restarts.asked.first() })
+        assertTrue(restarts.isAsked.value)
     }
 
     @Test
-    fun `the network, mobile data and the server port ask for a restart too, also when the app is closed`() = runTest(dispatcher) {
+    fun `the network, mobile data and the server port ask for a restart too, also when the app is closed`() = settingsTest {
         val changes = listOf<(SettingsViewModel) -> Unit>(
             { it.onAction(SettingsAction.OnNetworkSelected("SIGNET")) },
             { it.onAction(SettingsAction.OnToggleMobileData(true)) },
@@ -445,6 +454,7 @@ class SettingsViewModelTest {
         )
         for (change in changes) {
             preferences = FakePreferences()
+            restarts = RestartRequests()
             val vm = buildViewModel()
             val held = CompletableDeferred<Unit>()
             preferences.beforeWrite = { held.await() }
@@ -456,13 +466,13 @@ class SettingsViewModelTest {
             runCurrent()
             advanceTimeBy(RESTART_HOLD_MS)
             runCurrent()
-            assertEquals(Unit, withTimeoutOrNull(1) { restarts.asked.first() })
+            assertTrue(restarts.isAsked.value)
             vm.viewModelScope.cancel()
         }
     }
 
     @Test
-    fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = runTest(dispatcher) {
+    fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = settingsTest {
         // Refused, then no answer at all.
         for (result in listOf(Result.failure<JSONObject>(Exception("Invalid descriptor")), null)) {
             rpc.loadedDescriptors.clear()
@@ -476,7 +486,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `a wallet the node has already can be loaded again for an older year`() = runTest(dispatcher) {
+    fun `a wallet the node has already can be loaded again for an older year`() = settingsTest {
         val vm = loadWithYear(2019, Result.failure(Exception("Descriptor already cached")))
         assertEquals("2019", searchedFrom())
         assertTrue(isRescanOwed())
@@ -484,7 +494,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `a year the phone could not save is said, and the pick stays`() = runTest(dispatcher) {
+    fun `a year the phone could not save is said, and the pick stays`() = settingsTest {
         for (full in listOf(PreferenceKeys.WALLET_NEEDS_RESCAN, PreferenceKeys.WALLET_BIRTHDAY_YEAR)) {
             preferences = FakePreferences()
             rpc.loadedDescriptors.clear()
@@ -500,8 +510,7 @@ class SettingsViewModelTest {
             advanceTimeBy(LOADING_HOLD_MS)
             runCurrent()
             assertEquals("2024", searchedFrom())
-            // The note comes first, so it is there only when the year is what failed.
-            assertEquals(full == PreferenceKeys.WALLET_BIRTHDAY_YEAR, isRescanOwed())
+            assertFalse(isRescanOwed())
             assertEquals(2024, vm.uiState.value.walletBirthdayYear)
             assertEquals(2019, vm.uiState.value.loadFromYear)
             assertTrue(vm.uiState.value.snackBarMessage.startsWith("Couldn't save the year"))
@@ -511,7 +520,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `with no year picked the fixed one is shown`() = runTest(dispatcher) {
+    fun `with no year picked the fixed one is shown`() = settingsTest {
         val vm = buildViewModel()
         runCurrent()
         assertEquals("", searchedFrom())
@@ -520,7 +529,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `an older year set while the wallet loads still stands`() = runTest(dispatcher) {
+    fun `an older year set while the wallet loads still stands`() = settingsTest {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = Result.success(JSONObject())
         val answer = CompletableDeferred<Unit>()
@@ -544,7 +553,58 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `the year in use or a later one never moves the search`() = runTest(dispatcher) {
+    fun `an older year set after the app was opened again stands when the first load is answered`() = settingsTest {
+        val (first, answer) = loadHeld()
+        // The app is closed and opened again while the node takes its time.
+        first.viewModelScope.cancel()
+        val second = buildViewModel()
+        second.onAction(SettingsAction.OnBirthdayYearSelected(2012))
+        second.onAction(SettingsAction.OnConfirmBirthdayRestart)
+        runCurrent()
+        assertEquals("2012", searchedFrom())
+        answer.complete(Unit)
+        runCurrent()
+        second.viewModelScope.cancel()
+        assertEquals("2012", searchedFrom())
+        assertTrue(isRescanOwed())
+    }
+
+    @Test
+    fun `a restart waits for the wallet the node is taking, and its year is saved by then`() = settingsTest {
+        val (vm, answer) = loadHeld()
+        var yearAtRestart: String? = null
+        val restart = launch {
+            restarts.awaitSaved()
+            yearAtRestart = searchedFrom()
+        }
+        runCurrent()
+        assertEquals(null, yearAtRestart)
+        answer.complete(Unit)
+        advanceTimeBy(RESTART_HOLD_MS)
+        runCurrent()
+        vm.viewModelScope.cancel()
+        restart.cancel()
+        assertEquals("2019", yearAtRestart)
+    }
+
+    /** A load with 2019 picked that the node has and does not answer until the second of the two is completed. */
+    private suspend fun TestScope.loadHeld(): Pair<SettingsViewModel, CompletableDeferred<Unit>> {
+        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+        rpc.loadDescriptorResult = Result.success(JSONObject())
+        val answer = CompletableDeferred<Unit>()
+        rpc.beforeLoadAnswer = { answer.await() }
+        val vm = buildViewModel()
+        vm.onAction(SettingsAction.OnLoadYearSelected(2019))
+        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+        assertEquals(1, rpc.loadedDescriptors.size)
+        assertEquals("2024", searchedFrom())
+        return vm to answer
+    }
+
+    @Test
+    fun `the year in use or a later one never moves the search`() = settingsTest {
         for (year in listOf(2024, 2026)) {
             rpc.loadedDescriptors.clear()
             val vm = loadWithYear(year, Result.success(JSONObject()))
@@ -575,6 +635,13 @@ class SettingsViewModelTest {
         }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
+        override suspend fun setAll(strings: Map<PreferenceKeys, String>, booleans: Map<PreferenceKeys, Boolean>) {
+            beforeWrite()
+            // As the real one: all or none.
+            if (fullFor in strings || fullFor in booleans) throw java.io.IOException("no space left")
+            this.strings += strings
+            this.booleans += booleans
+        }
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) {
             beforeWrite()
             if (key == fullFor) throw java.io.IOException("no space left")

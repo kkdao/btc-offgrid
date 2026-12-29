@@ -93,7 +93,6 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.ScreenDevelope
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.ScreenNode
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ScreenRadio
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.ScreenSettings
-import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsEvent
 import com.github.jvsena42.mandacaru.presentation.ui.screens.settings.tor.TorSettingsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.splash.SplashScreen
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.ScreenTransaction
@@ -109,6 +108,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.KoinAndroidContext
@@ -155,7 +155,10 @@ class MainActivity : ComponentActivity() {
             if (!offgridSettings.isSenderOnly()) startServiceIfNeeded()
         }
 
-        lifecycleScope.launch { restarts.asked.collect { stopNodeAndRestart() } }
+        lifecycleScope.launch {
+            restarts.isAsked.first { it }
+            stopNodeAndRestart()
+        }
 
         val isColdStart = savedInstanceState == null
         // Not after a rotation: the same intent would pull the person back to that tab.
@@ -217,8 +220,12 @@ class MainActivity : ComponentActivity() {
         if (!restartRequested.compareAndSet(false, true)) return
         val appContext = applicationContext
         CoroutineScope(Dispatchers.IO).launch {
+            // With the node still up, so a wallet it is taking gets its answer and its year is saved.
+            restarts.awaitSaved()
             runCatching { daemon.stopForExit() }
                 .onFailure { e -> Log.e(TAG, "Error stopping the node before restart", e) }
+            // One that began while the node stopped. It ends soon, there is no node left to wait for.
+            restarts.awaitSaved()
             appContext.restartApplication()
         }
     }
@@ -370,16 +377,6 @@ private fun MainScreen(
     onOpenLogs: () -> Unit = {},
     torViewModel: TorSettingsViewModel = koinViewModel(),
 ) {
-    val currentRestartApplication by rememberUpdatedState(restartApplication)
-    // Collected here, not on the Settings page: leaving that page before the event arrives
-    // would keep the node running without the Tor setting the user just saved.
-    LaunchedEffect(torViewModel.eventFlow) {
-        torViewModel.eventFlow.collect { event ->
-            when (event) {
-                TorSettingsEvent.RestartRequired -> currentRestartApplication()
-            }
-        }
-    }
     // A phone that runs no node has nothing to show on Node and Blockchain, so it opens on
     // Transactions, the tab it is used for, and shows only the tabs it can use.
     val isSenderOnly = isNodeOff == true
