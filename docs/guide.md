@@ -176,7 +176,8 @@ the radios again with [flasher.meshtastic.org](https://flasher.meshtastic.org).
 | | |
 |---|---|
 | ✅ Works on signet | Built on the phone, signed by QR, sent over two T-Echo radios and [confirmed](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca) |
-| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, its fee rates, block answers and server test, speed it up, fees under 1 sat/vB, naming a radio as an exit and the list of named exits |
+| ✅ Works on mainnet | Someone else [sent a real 10,000 sats](https://www.youtube.com/watch?v=SQUGZFG0P14) between two Meshtastic radios and it reached the receiving wallet |
+| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, block answers, speed it up, fees under 1 sat/vB, naming a radio as an exit and the list of named exits |
 | ❓ Not yet | Distance, passing through other radios, any radio other than the T-Echo |
 
 ## 🗺️ Next

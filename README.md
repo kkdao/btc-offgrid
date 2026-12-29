@@ -103,6 +103,9 @@ broadcasts the transaction and answers with its id. That phone is the
 More detail, and a safe first test on signet, are in the
 [full guide](docs/guide.md).
 
+Rather watch? In [this video](https://www.youtube.com/watch?v=SQUGZFG0P14)
+someone else installs the app and sends 10,000 real sats by radio.
+
 > [!NOTE]
 > "The exit says it sent it" is the exit's word. Check the transaction id
 > once you are back online.
