@@ -79,6 +79,7 @@ class ScreenRadioTest {
         composeRule.onNodeWithTag("radio_named_exits").performScrollTo().assertTextEquals("radios named as exits")
         composeRule.onNodeWithTag("radio_other_radios").performScrollTo().assertTextEquals("other radios")
         composeRule.onNodeWithText("says exit", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Compare the whole id", substring = true).assertDoesNotExist()
         val named = composeRule.onNodeWithText("Meshtastic fdd0 btc exit").fetchSemanticsNode().positionInRoot.y
         val other = composeRule.onNodeWithText("Neighbour").fetchSemanticsNode().positionInRoot.y
         assertTrue("the named exit is listed above the other radio", named < other)
@@ -87,6 +88,19 @@ class ScreenRadioTest {
 
         composeRule.onNodeWithText("Meshtastic fdd0 btc exit").performClick()
         assertEquals(listOf<RadioAction>(RadioAction.OnPickExit(RadioId.meshtastic(0x22L))), actions)
+    }
+
+    @Test
+    fun onReticulumTheWholeIdIsShownAndIsWhatToCompare() {
+        val id = "a1b2c3d4".repeat(4)
+        show(
+            connected("RNode 3ae1", isExit = false).copy(
+                nodes = listOf(RadioNode(RadioId.reticulum(id)!!, "a1b2c3d4 btc exit", hasKey = true)),
+            ),
+        )
+
+        composeRule.onNodeWithText("Compare the whole id", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(id, substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test

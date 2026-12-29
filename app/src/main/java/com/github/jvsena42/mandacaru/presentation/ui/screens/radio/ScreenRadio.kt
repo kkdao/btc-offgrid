@@ -653,6 +653,8 @@ private fun ExitPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit) {
             )
         }
         if (named.isNotEmpty()) TerminalHint(stringResource(R.string.radio_named_exits_hint))
+        // Their names are the first letters of the id, and keys can be made until those are the same.
+        if (named.any { !it.id.isMeshtastic }) TerminalHint(stringResource(R.string.radio_compare_id_hint))
         (named + others).forEachIndexed { index, node ->
             if (named.isNotEmpty() && index == named.size) {
                 PickerHeading(text = stringResource(R.string.radio_other_radios_title), tag = "radio_other_radios")

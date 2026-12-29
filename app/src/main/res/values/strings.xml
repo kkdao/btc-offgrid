@@ -344,6 +344,7 @@
     <string name="radio_exit_picker_hint">Radios this radio has heard. Pick the exit to send through.</string>
     <string name="radio_named_exits_title">radios named as exits</string>
     <string name="radio_named_exits_hint">Their name ends in \"btc exit\". Any radio can take that name, so read what the check says after you pick one.</string>
+    <string name="radio_compare_id_hint">Compare the whole id with the one the exit phone shows. Another exit can have an id that starts the same.</string>
     <string name="radio_no_named_exits">No radio named as an exit heard yet. If you know which radio is the exit, pick it here.</string>
     <string name="radio_other_radios_title">other radios</string>
     <string name="radio_says_exit">says exit</string>

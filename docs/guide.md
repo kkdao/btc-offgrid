@@ -146,8 +146,9 @@ radio never hear each other.
    until you do. So far only the Philippines and Japan are in the list.
 5. **Turn on the exit** as above. The first time, it needs a while to get ready.
    The log on the Radio tab says **announced itself** when senders can hear it.
-6. **Pick the exit on the sender.** Its name starts with the first 8 letters of
-   the id that the exit phone shows next to its radio's name.
+6. **Pick the exit on the sender.** Compare the whole id under its name with the
+   one the exit phone shows next to its radio's name. Another exit can have an
+   id that starts the same.
 
 To go back, tap **Meshtastic** under **radio network**, and put Meshtastic on
 the radios again with [flasher.meshtastic.org](https://flasher.meshtastic.org).
