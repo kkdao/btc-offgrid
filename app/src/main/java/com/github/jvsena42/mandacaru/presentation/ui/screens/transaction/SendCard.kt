@@ -11,8 +11,6 @@ import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import com.github.jvsena42.mandacaru.data.wallet.tenthsText
 import com.github.jvsena42.mandacaru.data.wallet.TENTHS
 import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
@@ -58,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
@@ -66,6 +65,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.wallet.BuiltSend
@@ -80,8 +80,10 @@ import com.github.jvsena42.mandacaru.data.wallet.WalletChoice
 import org.bitcoindevkit.Network
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.github.jvsena42.mandacaru.domain.wallet.PsbtQr
+import com.github.jvsena42.mandacaru.presentation.ui.components.AboveBar
 import com.github.jvsena42.mandacaru.presentation.ui.components.QrCameraPreview
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
+import com.github.jvsena42.mandacaru.presentation.ui.components.aboveBar
 import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
 import com.github.jvsena42.mandacaru.presentation.utils.RequestCameraPermission
 import com.github.jvsena42.mandacaru.presentation.utils.encodeQr
@@ -97,6 +99,8 @@ internal fun SendCard(
     onAction: (SendAction) -> Unit,
     onScanSigned: () -> Unit,
     onAddDescriptor: () -> Unit = {},
+    /** What covers the end of the tab this card is on. */
+    coveredHeight: Dp = 0.dp,
 ) {
     var isPayeeScannerVisible by remember { mutableStateOf(false) }
     var isStartOverAsked by rememberSaveable { mutableStateOf(false) }
@@ -165,10 +169,11 @@ internal fun SendCard(
                 }
             } else {
                 // Brought on screen once built, so the next step is never below the fold.
-                val requester = remember { BringIntoViewRequester() }
-                LaunchedEffect(built) { requester.bringIntoView() }
+                val nextStep = remember { AboveBar() }
+                val coveredPx by rememberUpdatedState(with(LocalDensity.current) { coveredHeight.toPx() })
+                LaunchedEffect(built) { nextStep.bringIntoView(coveredPx) }
                 Column(
-                    modifier = Modifier.bringIntoViewRequester(requester),
+                    modifier = Modifier.aboveBar(nextStep),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (!uiState.isSentNotRecorded) {

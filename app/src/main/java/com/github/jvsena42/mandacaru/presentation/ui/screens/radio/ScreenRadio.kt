@@ -27,8 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.github.jvsena42.mandacaru.presentation.utils.rememberCopy
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -86,6 +85,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import com.github.jvsena42.mandacaru.presentation.ui.components.aboveBar
+import com.github.jvsena42.mandacaru.presentation.ui.components.AboveBar
 import com.github.jvsena42.mandacaru.presentation.ui.components.SignalBars
 import com.github.jvsena42.mandacaru.presentation.ui.components.StatusLed
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButton
@@ -140,7 +141,8 @@ fun ScreenRadioContent(
     val layout = rememberAdaptiveLayout()
     // The exit's sent notice opens this tab for the list of what it sent, which sits below the
     // first screenful: scrolled to once, when the phone is an exit and so has the list.
-    val sentList = remember { BringIntoViewRequester() }
+    val sentList = remember { AboveBar() }
+    val coveredPx by rememberUpdatedState(with(LocalDensity.current) { bottomContentPadding.toPx() })
     val currentOnSentListShown by rememberUpdatedState(onSentListShown)
     val isExit by rememberUpdatedState(uiState.isExit)
     LaunchedEffect(isSentListAsked) {
@@ -152,7 +154,7 @@ fun ScreenRadioContent(
             if (hasList) {
                 // The list is drawn in the frame after the one that learned the phone is an exit.
                 withFrameNanos { }
-                sentList.bringIntoView()
+                sentList.bringIntoView(coveredPx)
             }
         } finally {
             // Also when a touch stops the scroll half way: the next notice asks anew.
@@ -182,7 +184,7 @@ fun ScreenRadioContent(
             KindPanel(uiState = uiState, onAction = onAction, restartApplication = restartApplication)
             ExitPanel(uiState = uiState, onAction = onAction)
             if (uiState.isExit) {
-                Box(modifier = Modifier.bringIntoViewRequester(sentList)) { ExitSendsPanel(sends = uiState.exitSends) }
+                Box(modifier = Modifier.aboveBar(sentList)) { ExitSendsPanel(sends = uiState.exitSends) }
             }
             LogPanel(lines = uiState.logLines)
         }

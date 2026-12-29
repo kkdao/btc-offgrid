@@ -242,6 +242,7 @@ fun ScreenTransactionContent(
                             onAction = onSendAction,
                             onScanSigned = { onAction(TransactionAction.OnClickScan) },
                             onAddDescriptor = onAddDescriptor,
+                            coveredHeight = bottomContentPadding,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }

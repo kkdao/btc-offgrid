@@ -1,5 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -214,6 +217,28 @@ class ScreenRadioTest {
         composeRule.waitUntil(timeoutMillis = 5_000) { shown == 1 }
         // Thirty radios heard push the list far below the first screenful: it is on screen all the same.
         composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsDisplayed()
+    }
+
+    @Test
+    fun theAskedForListStopsAboveTheBarOfTabs() {
+        var shown = 0
+        val bar = 120.dp
+        val heard = (1..30).map { RadioNode(RadioId.meshtastic(it.toLong()), "Radio number $it", hasKey = true) }
+        composeRule.setContent {
+            ScreenRadioContent(
+                uiState = connected("Meshtastic 3ae1", isExit = true).copy(nodes = heard),
+                onAction = {},
+                restartApplication = {},
+                bottomContentPadding = bar,
+                isSentListAsked = shown == 0,
+                onSentListShown = { shown++ },
+            )
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { shown == 1 }
+        val screenEnd = composeRule.onRoot().getUnclippedBoundsInRoot().bottom
+        val listEnd = composeRule.onNodeWithTag("radio_exit_sends_empty").getUnclippedBoundsInRoot().bottom
+        assertTrue("the list ends at $listEnd, the bar starts at ${screenEnd - bar}", listEnd <= screenEnd - bar)
     }
 
     @Test
