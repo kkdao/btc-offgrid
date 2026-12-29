@@ -435,8 +435,10 @@ class FlorestaService : Service() {
 
     private suspend fun giveUpOnRescanIfExhausted(from: Int?) {
         if (!walletRescanGate.onFailed()) return
-        walletSearch.ended(from)
-        Log.w(TAG, "Wallet rescan gave up after repeated failures")
+        // Asked for again when that can't be saved: the note stays.
+        runSuspendCatching { walletSearch.ended(from) }
+            .onSuccess { Log.w(TAG, "Wallet rescan gave up after repeated failures") }
+            .onFailure { e -> Log.w(TAG, "Could not save that the rescan is given up", e) }
     }
 
     private fun updateSyncNotification(

@@ -50,7 +50,9 @@ class AppUpdateRepositoryImpl(
     override suspend fun markUpdateSeen() {
         val latest = _updateStatus.value.latestVersion
         if (latest.isEmpty()) return
-        preferencesDataSource.setString(PreferenceKeys.UPDATE_SEEN_VERSION, latest)
+        // Not kept with no space left: the badge is back at the next start.
+        runSuspendCatching { preferencesDataSource.setString(PreferenceKeys.UPDATE_SEEN_VERSION, latest) }
+            .onFailure { error -> Log.w(TAG, "markUpdateSeen: could not save it", error) }
         _updateStatus.update { it.copy(isBadgeVisible = false) }
     }
 
@@ -70,7 +72,7 @@ class AppUpdateRepositoryImpl(
         }
     }
 
-    private suspend fun applyRelease(release: GithubRelease) {
+    internal suspend fun applyRelease(release: GithubRelease) {
         val latest = release.tagName.orEmpty().removePrefix("v").removePrefix("V")
         val apkUrl = release.assets
             .firstOrNull { it.name?.endsWith(APK_SUFFIX) == true }
@@ -79,12 +81,16 @@ class AppUpdateRepositoryImpl(
             VersionComparator.isNewer(latest, BuildConfig.VERSION_NAME)
         val seen = preferencesDataSource.getString(PreferenceKeys.UPDATE_SEEN_VERSION, "")
 
-        preferencesDataSource.setString(PreferenceKeys.UPDATE_LATEST_VERSION, latest)
-        preferencesDataSource.setString(PreferenceKeys.UPDATE_LATEST_APK_URL, apkUrl.orEmpty())
-        preferencesDataSource.setString(
-            PreferenceKeys.UPDATE_LAST_CHECK,
-            System.currentTimeMillis().toString(),
-        )
+        // Shown all the same when the phone can't keep it: this runs at every start.
+        runSuspendCatching {
+            preferencesDataSource.setAll(
+                mapOf(
+                    PreferenceKeys.UPDATE_LATEST_VERSION to latest,
+                    PreferenceKeys.UPDATE_LATEST_APK_URL to apkUrl.orEmpty(),
+                    PreferenceKeys.UPDATE_LAST_CHECK to System.currentTimeMillis().toString(),
+                )
+            )
+        }.onFailure { error -> Log.w(TAG, "refresh: could not save the newest release", error) }
 
         _updateStatus.update {
             it.copy(

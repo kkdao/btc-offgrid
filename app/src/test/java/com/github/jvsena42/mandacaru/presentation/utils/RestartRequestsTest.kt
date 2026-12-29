@@ -97,6 +97,16 @@ class RestartRequestsTest {
     }
 
     @Test
+    fun `Stop pressed before or during a restart ends the app and does not open it again`() = runTest {
+        var opened = 0
+        restarts.restart(stopNode = {}, reopen = { opened++ })
+        assertEquals(1, opened)
+        restarts.restart(stopNode = { restarts.stopping() }, reopen = { opened++ })
+        restarts.restart(stopNode = {}, reopen = { opened++ })
+        assertEquals(1, opened)
+    }
+
+    @Test
     fun `a save that fails says so, asks for no restart and is not waited for`() = runTest {
         var isSaid = false
         restarts.saveAndAsk(onNotSaved = { isSaid = true }) { error("no space left") }

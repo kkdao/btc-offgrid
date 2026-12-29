@@ -501,7 +501,9 @@ class NodeViewModel(
         // One of another network is still to be used there.
         if (isSnapshotOf(currentNetwork(), existing)) {
             Log.i(TAG, "clearPendingSnapshotIfAny: clearing ${existing.length}-char snapshot (ibd=false)")
-            preferencesDataSource.setString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
+            // Tried again at the next poll.
+            runSuspendCatching { preferencesDataSource.setString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "") }
+                .onFailure { error -> Log.w(TAG, "clearPendingSnapshotIfAny: could not save it", error) }
         }
     }
 

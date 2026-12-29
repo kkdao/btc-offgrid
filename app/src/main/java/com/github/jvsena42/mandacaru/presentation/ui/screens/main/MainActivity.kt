@@ -220,12 +220,13 @@ class MainActivity : ComponentActivity() {
         if (!restartRequested.compareAndSet(false, true)) return
         val appContext = applicationContext
         CoroutineScope(Dispatchers.IO).launch {
-            restarts.stopNodeOnceSaved {
-                runCatching { daemon.stopForExit() }
-                    .onFailure { e -> Log.e(TAG, "Error stopping the node before restart", e) }
-            }
-            // The service ends the app then.
-            if (!restarts.isStopping) appContext.restartApplication()
+            restarts.restart(
+                stopNode = {
+                    runCatching { daemon.stopForExit() }
+                        .onFailure { e -> Log.e(TAG, "Error stopping the node before restart", e) }
+                },
+                reopen = appContext::restartApplication,
+            )
         }
     }
 

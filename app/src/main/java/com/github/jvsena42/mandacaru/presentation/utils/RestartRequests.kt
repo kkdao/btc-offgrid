@@ -58,13 +58,18 @@ class RestartRequests {
         awaitSaved()
     }
 
+    /** Stops the node and then runs [reopen], unless the user pressed Stop: the service ends the app then. */
+    suspend fun restart(stopNode: suspend () -> Unit, reopen: () -> Unit) {
+        stopNodeOnceSaved(stopNode)
+        if (!isStopping) reopen()
+    }
+
     private suspend fun awaitSaved() {
         withTimeoutOrNull(SAVE_WAIT) { saves.first { it == 0 } }
     }
 
     /** The user has pressed Stop: the app ends, and a restart asked for before or after that must not open it again. */
-    @Volatile var isStopping = false
-        private set
+    @Volatile private var isStopping = false
 
     fun stopping() {
         isStopping = true

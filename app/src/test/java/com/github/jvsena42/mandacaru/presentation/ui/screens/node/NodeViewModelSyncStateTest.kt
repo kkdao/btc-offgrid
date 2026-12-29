@@ -22,7 +22,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -94,6 +96,19 @@ class NodeViewModelSyncStateTest {
             assertEquals(left, preferences.stringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT))
         }
     }
+
+    // Inside runTest, which fails on what nobody caught: that ends the app on a phone. On a clock of
+    // its own, as the page polls on.
+    @Test
+    fun `a synced node goes on when the used snapshot can't be cleared, and tries again`() =
+        runTest(StandardTestDispatcher(TestCoroutineScheduler())) {
+            preferences.setStringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, """{"network":"bitcoin"}""")
+            preferences.fullFor = 1
+            rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
+            val state = buildViewModelAndPoll(polls = 2)
+            assertEquals(SyncPhase.SYNCED, state.toSyncSnapshot().phase())
+            assertEquals("", preferences.stringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT))
+        }
 
     @Test
     fun `the same state without a pending rescan is fully synced`() {
@@ -282,7 +297,13 @@ class NodeViewModelSyncStateTest {
         fun setBooleanNow(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
         fun setStringNow(key: PreferenceKeys, value: String) { strings[key] = value }
         fun stringNow(key: PreferenceKeys) = strings[key]
-        override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
+
+        /** How many more writes fail. */
+        var fullFor = 0
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (fullFor-- > 0) throw java.io.IOException("no space left")
+            strings[key] = value
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

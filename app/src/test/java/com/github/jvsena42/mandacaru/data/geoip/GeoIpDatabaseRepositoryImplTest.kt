@@ -57,6 +57,19 @@ class GeoIpDatabaseRepositoryImplTest {
     }
 
     @Test
+    fun `switching the flags off goes through also when the phone can't save it`() = runTest {
+        val target = File(temporaryFolder.root, "live.mmdb")
+        fixture().copyTo(target, overwrite = true)
+        preferences.setString(PreferenceKeys.GEOIP_DB_MONTH, "2026-07")
+        preferences.isFull = true
+
+        repository(target).deleteDatabase()
+
+        assertFalse(target.exists())
+        assertEquals("2026-07", preferences.getString(PreferenceKeys.GEOIP_DB_MONTH, ""))
+    }
+
+    @Test
     fun `refresh does nothing while the feature is disabled`() = runTest {
         val target = File(temporaryFolder.root, "live.mmdb")
         preferences.setBoolean(PreferenceKeys.GEOIP_FLAGS_ENABLED, false)
@@ -71,7 +84,11 @@ class GeoIpDatabaseRepositoryImplTest {
     private class FakePreferences : PreferencesDataSource {
         private val strings = mutableMapOf<PreferenceKeys, String>()
         private val booleans = mutableMapOf<PreferenceKeys, Boolean>()
-        override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
+        var isFull = false
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (isFull) throw java.io.IOException("no space left")
+            strings[key] = value
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

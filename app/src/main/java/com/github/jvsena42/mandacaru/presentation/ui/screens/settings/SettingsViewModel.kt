@@ -283,7 +283,7 @@ class SettingsViewModel(
                 it.copy(isDataUsageExpanded = !it.isDataUsageExpanded)
             }
             is SettingsAction.OnToggleMobileData -> handleMobileDataToggled(action)
-            SettingsAction.TogglePeerFlagsExpanded -> togglePeerFlagsExpanded()
+            SettingsAction.TogglePeerFlagsExpanded -> _uiState.update { it.copy(isPeerFlagsExpanded = !it.isPeerFlagsExpanded) }
             is SettingsAction.OnTogglePeerFlags -> handlePeerFlagsToggled(action)
             is SettingsAction.OnToggleAdvancedFeatures -> handleAdvancedFeaturesToggled(action)
             SettingsAction.ToggleDeveloperToolsExpanded -> _uiState.update {
@@ -305,17 +305,14 @@ class SettingsViewModel(
         }
     }
 
-    private fun togglePeerFlagsExpanded() = _uiState.update {
-        it.copy(isPeerFlagsExpanded = !it.isPeerFlagsExpanded)
-    }
+    /** Saves a switch that needs no restart. False when the phone could not, which is then said. */
+    private suspend fun isKept(key: PreferenceKeys, value: Boolean): Boolean =
+        runSuspendCatching { preferencesDataSource.setBoolean(key, value) }.onFailure { onSettingNotKept() }.isSuccess
 
     private fun handlePeerFlagsToggled(action: SettingsAction.OnTogglePeerFlags) {
         viewModelScope.launch(dispatchers.io) {
             // Persist first: both branches below read the preference back.
-            preferencesDataSource.setBoolean(
-                PreferenceKeys.GEOIP_FLAGS_ENABLED,
-                action.enabled
-            )
+            if (!isKept(PreferenceKeys.GEOIP_FLAGS_ENABLED, action.enabled)) return@launch
             _uiState.update { it.copy(isPeerFlagsEnabled = action.enabled) }
 
             if (action.enabled) {
@@ -329,10 +326,7 @@ class SettingsViewModel(
 
     private fun handleAdvancedFeaturesToggled(action: SettingsAction.OnToggleAdvancedFeatures) {
         viewModelScope.launch(dispatchers.io) {
-            preferencesDataSource.setBoolean(
-                PreferenceKeys.ENABLE_ADVANCED_FEATURES,
-                action.enabled
-            )
+            if (!isKept(PreferenceKeys.ENABLE_ADVANCED_FEATURES, action.enabled)) return@launch
             _uiState.update {
                 it.copy(
                     enableAdvancedFeatures = action.enabled,

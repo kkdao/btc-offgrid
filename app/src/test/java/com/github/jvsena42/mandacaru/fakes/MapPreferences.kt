@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.fakes
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import java.io.IOException
 
 /** Preferences held in memory. */
 class MapPreferences : PreferencesDataSource {
@@ -21,11 +22,15 @@ class MapPreferences : PreferencesDataSource {
     /** A string write stores its value and then throws, as storage that reports an error too late. */
     var failAfterWrite = false
 
+    /** Every write throws and stores nothing, as with no space left. */
+    var isFull = false
+
     /** Runs before every string write, for a write that takes its time. */
     var beforeWrite: suspend () -> Unit = {}
 
     override suspend fun setString(key: PreferenceKeys, value: String) {
         beforeWrite()
+        if (isFull) throw IOException("no space left")
         strings[key] = value
         check(!failAfterWrite) { "storage reported an error" }
     }
@@ -34,6 +39,9 @@ class MapPreferences : PreferencesDataSource {
         check(!failReads && stringReads++ < failReadsFrom) { "storage can't be read" }
         return strings[key] ?: defaultValue
     }
-    override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
+    override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) {
+        if (isFull) throw IOException("no space left")
+        booleans[key] = value
+    }
     override suspend fun getBoolean(key: PreferenceKeys, defaultValue: Boolean) = booleans[key] ?: defaultValue
 }

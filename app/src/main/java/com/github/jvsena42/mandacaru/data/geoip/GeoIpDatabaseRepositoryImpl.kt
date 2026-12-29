@@ -57,7 +57,10 @@ class GeoIpDatabaseRepositoryImpl(
     }
 
     override suspend fun refresh(force: Boolean) = withContext(Dispatchers.IO) {
-        refreshMutex.withLock { refreshLocked(force) }
+        // The flags are only decoration: a note that can't be saved must not end the app.
+        runSuspendCatching { refreshMutex.withLock { refreshLocked(force) } }
+            .onFailure { Log.w(TAG, "refresh: could not finish", it) }
+        Unit
     }
 
     private suspend fun refreshLocked(force: Boolean) {
@@ -121,8 +124,10 @@ class GeoIpDatabaseRepositoryImpl(
         tempFile().delete()
         // Forget the stamp *and* the throttle. Keeping the throttle would leave a user who
         // turns the feature back on without flags until the 30-day window elapsed.
-        preferencesDataSource.setString(PreferenceKeys.GEOIP_DB_MONTH, "")
-        preferencesDataSource.setString(PreferenceKeys.GEOIP_LAST_CHECK, "")
+        runSuspendCatching {
+            preferencesDataSource.setAll(mapOf(PreferenceKeys.GEOIP_DB_MONTH to "", PreferenceKeys.GEOIP_LAST_CHECK to ""))
+        }.onFailure { Log.w(TAG, "deleteDatabase: could not save it", it) }
+        Unit
     }
 
     private suspend fun attempt(month: YearMonth): Outcome {

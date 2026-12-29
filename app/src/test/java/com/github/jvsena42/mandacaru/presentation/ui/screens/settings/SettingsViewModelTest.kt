@@ -476,6 +476,8 @@ class SettingsViewModelTest {
         val picks = mapOf(
             PreferenceKeys.CURRENT_NETWORK to listOf(SettingsAction.OnNetworkSelected("SIGNET")),
             PreferenceKeys.USE_ALSO_MOBILE_DATA to listOf(SettingsAction.OnToggleMobileData(true)),
+            PreferenceKeys.ENABLE_ADVANCED_FEATURES to listOf(SettingsAction.OnToggleAdvancedFeatures(true)),
+            PreferenceKeys.GEOIP_FLAGS_ENABLED to listOf(SettingsAction.OnTogglePeerFlags(true)),
             PreferenceKeys.CUSTOM_ELECTRUM_PORT to
                 listOf(SettingsAction.OnElectrumPortChanged("50123"), SettingsAction.OnClickApplyElectrumPort),
         )
@@ -492,6 +494,8 @@ class SettingsViewModelTest {
             assertFalse(state.isLoading)
             assertEquals(before.selectedNetwork, state.selectedNetwork)
             assertEquals(before.useAlsoMobileData, state.useAlsoMobileData)
+            assertEquals(before.enableAdvancedFeatures, state.enableAdvancedFeatures)
+            assertEquals(before.isPeerFlagsEnabled, state.isPeerFlagsEnabled)
             assertEquals(before.savedElectrumPort, state.savedElectrumPort)
             assertFalse(restarts.isAsked.value)
         }
