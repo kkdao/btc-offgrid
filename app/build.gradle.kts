@@ -95,7 +95,7 @@ abstract class CopyLicensesTask : DefaultTask() {
 }
 
 val copyLicenses = tasks.register<CopyLicensesTask>("copyLicenses") {
-    licenseFiles.from(rootProject.file("LICENSE"), rootProject.file("LICENSE-MIT"), rootProject.file("LICENSE-RETICULUM"))
+    licenseFiles.from(rootProject.file("LICENSE"), rootProject.file("LICENSE-MIT"), rootProject.file("LICENSE-RETICULUM"), rootProject.file("LICENSE-RNODE"))
 }
 
 androidComponents {
@@ -159,6 +159,8 @@ dependencies {
     implementation(libs.hummingbird)
     implementation(libs.bdk.android)
     implementation(libs.kable.core)
+    // Puts RNode on a radio over Bluetooth, for the bootloader that nRF52 radios have.
+    implementation(libs.nordic.dfu)
     implementation(libs.meshtastic.sdk.core)
     implementation(libs.meshtastic.sdk.transport.ble)
     // Built from the reticulum folder. The Radio library workflow checks that it is the same file.

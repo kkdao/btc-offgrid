@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import androidx.compose.runtime.Stable
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallState
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
@@ -17,6 +18,8 @@ data class RadioUiState(
     val kind: RadioKind = RadioKind.MESHTASTIC,
     /** The kind the next start of the app uses. */
     val chosenKind: RadioKind = kind,
+    /** Putting RNode on a radio, when this run of the app uses such radios. */
+    val install: InstallState = InstallState.Off,
     val ownRadio: OwnRadio? = null,
     val isScanning: Boolean = false,
     val foundRadios: List<FoundRadio> = emptyList(),

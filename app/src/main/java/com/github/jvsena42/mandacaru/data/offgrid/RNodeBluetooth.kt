@@ -48,7 +48,12 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
             drop()
             if (last < TRIES - 1) delay(BETWEEN_TRIES)
         }
-        throw IOException("the radio did not connect")
+        // A pairing from the firmware before keeps Android from asking for the code, and looks like this too.
+        throw IOException(
+            "the radio did not connect. Check that it is on and near. " +
+                "If you just put RNode on it and Android did not ask for its code, " +
+                "forget the radio in Android's Bluetooth settings, then connect again",
+        )
     }
 
     private suspend fun tryOpen(): Boolean = withTimeoutOrNull(PAIRING_TIME) {

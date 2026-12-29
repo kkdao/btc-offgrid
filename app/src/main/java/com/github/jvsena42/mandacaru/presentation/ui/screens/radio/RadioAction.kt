@@ -26,6 +26,21 @@ sealed interface RadioAction {
 
     /** Use radios of [kind] from the next start of the app on. */
     data class OnPickKind(val kind: RadioKind) : RadioAction
+
+    /** What the user does to put RNode on a radio. */
+    sealed interface Install : RadioAction
+    data object OnClickInstall : Install
+    data object OnInstallByBluetooth : Install
+
+    /** Bluetooth can't be used for it now, for the reason in [note]. */
+    data class OnInstallBluetoothRefused(val note: String) : Install
+    data object OnInstallByCable : Install
+    data class OnPickInstallRadio(val radio: FoundRadio) : Install
+
+    /** Replace the firmware on the radio shown. */
+    data object OnConfirmInstall : Install
+    data object OnRetryInstall : Install
+    data object OnLeaveInstall : Install
     data class OnToggleServer(val isOn: Boolean) : RadioAction
 
     /** Use the server at [address] instead of mempool.space; empty goes back to mempool.space. */
@@ -34,9 +49,12 @@ sealed interface RadioAction {
 
     /** The user says [key], the one the warning was shown for, is the exit radio's own. */
     data class OnTrustExitKey(val radioId: RadioId, val key: String) : RadioAction
-    data object OnClickNewPairingCode : RadioAction
-    data class OnConfirmPairingCode(val radioId: RadioId, val code: Int) : RadioAction
-    data object OnCancelPairingCode : RadioAction
+
+    /** What the user does about the connected radio's pairing code. */
+    sealed interface PairingCode : RadioAction
+    data object OnClickNewPairingCode : PairingCode
+    data class OnConfirmPairingCode(val radioId: RadioId, val code: Int) : PairingCode
+    data object OnCancelPairingCode : PairingCode
     data class OnPickRegion(val radioId: RadioId, val region: String) : RadioAction
 
     /** What the user does about the connected radio's name. */

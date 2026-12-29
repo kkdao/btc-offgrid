@@ -23,7 +23,11 @@ class RadioChoice(read: () -> String?, private val write: (String) -> Boolean) {
 
     /** Keeps [kind] for the next start. False, with the earlier choice standing, when it could not be kept. */
     fun choose(kind: RadioKind): Boolean {
-        if (!write(kind.name)) return false
+        if (!write(kind.name)) {
+            // Android would write what failed along with the next setting, so its copy is put back.
+            write(_chosen.value.name)
+            return false
+        }
         _chosen.value = kind
         return true
     }

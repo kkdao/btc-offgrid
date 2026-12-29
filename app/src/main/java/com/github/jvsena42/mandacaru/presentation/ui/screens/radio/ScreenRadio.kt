@@ -2,7 +2,6 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
-import android.Manifest
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
 import android.content.Context
@@ -10,9 +9,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import android.os.PowerManager
 import android.net.Uri
 import android.content.Intent
-import android.location.LocationManager
 import android.provider.Settings
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,11 +55,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.core.location.LocationManagerCompat
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.offgrid.CheckNote
@@ -532,8 +527,8 @@ internal fun PanelRow(onClick: (() -> Unit)?, tag: String, isLit: Boolean = fals
 }
 
 @Composable
-private fun FoundRadioRow(radio: FoundRadio, onClick: () -> Unit) {
-    PanelRow(onClick = onClick, tag = "radio_found_item") {
+internal fun FoundRadioRow(radio: FoundRadio, tag: String = "radio_found_item", does: Int = R.string.radio_connect, onClick: () -> Unit) {
+    PanelRow(onClick = onClick, tag = tag) {
         SignalBars(rssi = radio.rssi)
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -550,7 +545,7 @@ private fun FoundRadioRow(radio: FoundRadio, onClick: () -> Unit) {
             )
         }
         Text(
-            stringResource(R.string.radio_connect),
+            stringResource(does),
             color = TerminalColors.Phosphor,
             style = MaterialTheme.typography.labelLarge,
         )
@@ -867,28 +862,16 @@ private fun statusText(state: RadioState): String = when (state) {
     is RadioState.Failed -> stringResource(R.string.radio_state_failed, state.reason)
 }
 
-private fun bluetoothPermissions(): Array<String> =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-    } else {
-        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
-    }
-
 /**
  * Android 10 and 11 find no radio while Location is off, and an app cannot switch it on,
  * so the scan waits for the user to turn it on in Settings.
  */
 private fun scanOrLocationOff(context: Context): RadioAction =
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !isLocationOn(context)) {
+    if (needsLocation(context)) {
         RadioAction.OnLocationOff
     } else {
         RadioAction.OnClickScan
     }
-
-private fun isLocationOn(context: Context): Boolean {
-    val manager = context.getSystemService(LocationManager::class.java) ?: return true
-    return LocationManagerCompat.isLocationEnabled(manager)
-}
 
 @Composable
 private fun LocationOffPrompt(onLocationOn: () -> Unit) {
@@ -918,11 +901,6 @@ private fun LocationOffPrompt(onLocationOn: () -> Unit) {
         modifier = Modifier.testTag("radio_location_turn_on"),
     )
 }
-
-private fun hasBluetoothPermissions(context: Context): Boolean =
-    bluetoothPermissions().all {
-        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-    }
 
 @Preview
 @Composable

@@ -8,10 +8,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The settings of [store], each write of which a restart or Stop waits for, whoever makes it. */
@@ -65,6 +67,26 @@ class RestartRequests {
         return { saves.update { it - 1 } }
     }
 
+    private val installs = MutableStateFlow(0)
+    private val installLock = Any()
+
+    /** A restart or an end of the app has begun, and nothing takes it back. */
+    private var isEnding = false
+
+    /** The wait for the installs is over, for whoever else waits for them too: there is one wait in all. */
+    private val isInstallWaitOver = MutableStateFlow(false)
+
+    /**
+     * Counts an install on a radio from this call until the returned one. The radio has no
+     * firmware half way, so the app waits longer for it than for a save. Null when the app is
+     * about to end: that wait could be over, so none may begin.
+     */
+    fun installBegins(): (() -> Unit)? = synchronized(installLock) {
+        if (isEnding) return null
+        installs.update { it + 1 }
+        return { installs.update { it - 1 } }
+    }
+
     /** Runs [save], then asks for the restart that uses what it saved, or runs [onNotSaved] when it fails, as with no space left. */
     suspend fun saveAndAsk(onNotSaved: () -> Unit, save: suspend () -> Unit) = withContext(NonCancellable) {
         if (runSuspendCatching { saving(save) }.isSuccess) askSoon() else onNotSaved()
@@ -76,6 +98,9 @@ class RestartRequests {
      * has an end: a node that hangs must not keep the app from restarting.
      */
     suspend fun stopNodeOnceSaved(stopNode: suspend () -> Unit) {
+        synchronized(installLock) { isEnding = true }
+        withTimeoutOrNull(INSTALL_WAIT) { combine(installs, isInstallWaitOver) { count, isOver -> count == 0 || isOver }.first { it } }
+        isInstallWaitOver.value = true
         awaitSaved()
         stopNode()
         // One that began while the node stopped.
@@ -105,5 +130,8 @@ class RestartRequests {
 
         /** Longer than the longest save: a wallet the node is asked to load, 50 s, and [PAUSE]. */
         val SAVE_WAIT = 60.seconds
+
+        /** An install takes a few minutes, and ends by itself when the radio goes silent. */
+        val INSTALL_WAIT = 15.minutes
     }
 }

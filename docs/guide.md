@@ -141,15 +141,24 @@ The app can also use [Reticulum](https://reticulum.network), another radio
 network. Both phones must use the same kind: a Meshtastic radio and a Reticulum
 radio never hear each other.
 
-1. **Put the RNode firmware on both radios**, from a computer with Python:
-   `pip install rns --upgrade`, then `rnodeconf --autoinstall`, and pick
-   LilyGo T-Echo. It replaces Meshtastic and its settings. Its makers call it
-   experimental on the T-Echo.
-2. **Pick it on both phones**: Radio tab, under **radio network** tap
+Not sure which one to use? Stay with Meshtastic. Reticulum is for people who
+use it already, or have someone near who does.
+
+1. **Pick it on both phones**: Radio tab, under **radio network** tap
    **Reticulum**, then **restart the app now**.
-3. **Connect each phone to its radio**: hold the radio's button for 5 to 10
-   seconds and let go. While its screen shows a code, tap **scan for radios**,
-   tap yours and type the code.
+2. **Put RNode on both radios**, the firmware Reticulum needs. The app does it on
+   a LilyGo T-Echo: charge the radio, tap **install RNode**, then **over
+   Bluetooth**, and tap your radio. It takes the place of Meshtastic, and nothing
+   is changed before you tap **put RNode on it**. Keep the radio next to the
+   phone until it is done. If Bluetooth doesn't work, use **with a USB cable**. If
+   it stopped half way, plug in the cable and press the radio's reset button twice
+   quickly first.
+3. **Connect each phone to its radio**: tap **connect to it**. After an install
+   with a cable, take the cable out, tap **scan for radios** and pick the radio.
+   Type the six digit code on the radio's screen. No code? Hold the
+   radio's button for 6 seconds and let go. A short press turns the radio's
+   Bluetooth off or on. If Android never asks for the code, forget the radio in
+   Android's Bluetooth settings, then connect again.
 4. **Set the region** on each phone with **change region**. The radio stays off
    until you do. Both phones need the same region. Some regions, such as Europe,
    limit how long a radio may send in an hour. A radio that reached it waits.
@@ -159,8 +168,13 @@ radio never hear each other.
    one the exit phone shows next to its radio's name. Another exit can have an
    id that starts the same.
 
+For another radio, put RNode on it from a computer with Python: `pip install
+rns --upgrade`, then `rnodeconf --autoinstall`. Use the app's own for a T-Echo:
+RNode's file for it sends with very little power, 2 dBm, whatever is set.
+
 To go back, tap **Meshtastic** under **radio network**, and put Meshtastic on
-the radios again with [flasher.meshtastic.org](https://flasher.meshtastic.org).
+the radios again with [flasher.meshtastic.org](https://flasher.meshtastic.org)
+and a USB cable.
 
 </details>
 

@@ -1,6 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.radio
 
 import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallState
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioInstaller
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
@@ -50,6 +52,7 @@ class RadioViewModel(
     private val exitKeys: ExitKeys? = null,
     private val names: RadioNames? = null,
     private val choice: RadioChoice? = null,
+    private val installer: RadioInstaller? = null,
 ) : ViewModel() {
 
     /** A pairing code shown for the radio [radioId], not set yet. */
@@ -89,6 +92,7 @@ class RadioViewModel(
         /** The last exit check, for the exit it names. */
         val exitCheck: ExitCheck? = null,
         val chosenKind: RadioKind = RadioKind.MESHTASTIC,
+        val install: InstallState = InstallState.Off,
     )
 
     private val local = MutableStateFlow(Local())
@@ -132,6 +136,7 @@ class RadioViewModel(
         exitKeys?.let { viewModelScope.launch { runSuspendCatching { it.load() } } }
         // The send form can ask the exit too: both show the one ask and its result.
         viewModelScope.launch { checker.isChecking.collect { on -> local.update { it.copy(isCheckingExit = on) } } }
+        installer?.let { viewModelScope.launch { it.state.collect { state -> local.update { it.copy(install = state) } } } }
         choice?.let { viewModelScope.launch { it.chosen.collect { kind -> local.update { it.copy(chosenKind = kind) } } } }
         viewModelScope.launch {
             var before = settings.notKept.value
@@ -149,6 +154,7 @@ class RadioViewModel(
             exitSends = sent,
             kind = choice?.inUse ?: RadioKind.MESHTASTIC,
             chosenKind = local.chosenKind,
+            install = local.install,
             isExit = chosen.isExit,
             isSenderOnly = chosen.isSenderOnly,
             exitId = chosen.exitId,
@@ -212,15 +218,22 @@ class RadioViewModel(
                 local.update { it.copy(needsRestart = true) }
             }
             is RadioAction.OnPickKind -> pickKind(action.kind)
+            is RadioAction.Install -> onInstallAction(action)
             is RadioAction.OnToggleServer -> setUseServer(action.isOn)
             is RadioAction.OnSaveOwnServer -> saveOwnServer(action.address)
             is RadioAction.OnPickExit -> pickExit(action.radioId)
             is RadioAction.OnTrustExitKey -> trustExitKey(action.radioId, action.key)
+            is RadioAction.PairingCode -> onPairingAction(action)
+            is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
+            is RadioAction.Name -> onNameAction(action)
+        }
+    }
+
+    private fun onPairingAction(action: RadioAction.PairingCode) {
+        when (action) {
             RadioAction.OnClickNewPairingCode -> offerPairingCode()
             is RadioAction.OnConfirmPairingCode -> setPairingCode(action.radioId, action.code)
             RadioAction.OnCancelPairingCode -> local.update { it.copy(pairingOffer = null) }
-            is RadioAction.OnPickRegion -> setRegion(action.radioId, action.region)
-            is RadioAction.Name -> onNameAction(action)
         }
     }
 
@@ -228,6 +241,25 @@ class RadioViewModel(
         when (action) {
             RadioAction.OnLocationOff -> local.update { it.copy(isLocationOff = true, scanMessage = "") }
             RadioAction.OnLocationOn -> local.update { it.copy(isLocationOff = false) }
+        }
+    }
+
+    private fun onInstallAction(action: RadioAction.Install) {
+        val install = installer ?: return
+        when (action) {
+            RadioAction.OnClickInstall -> install.open()
+            RadioAction.OnInstallByBluetooth -> {
+                // Android runs one search well, not two.
+                scanJob?.cancel()
+                local.update { it.copy(isScanning = false, foundRadios = emptyList()) }
+                install.lookByBluetooth()
+            }
+            is RadioAction.OnInstallBluetoothRefused -> install.bluetoothRefused(action.note)
+            RadioAction.OnInstallByCable -> install.lookOnCable()
+            is RadioAction.OnPickInstallRadio -> install.pick(action.radio)
+            RadioAction.OnConfirmInstall -> install.confirm()
+            RadioAction.OnRetryInstall -> install.retry()
+            RadioAction.OnLeaveInstall -> install.leave()
         }
     }
 
@@ -527,7 +559,10 @@ class RadioViewModel(
         settings.setRadioAddress(radio.address)
         // A check that still runs left through the radio before: stopped, so the exit can be checked again.
         viewModelScope.launch { checker.radioChanged() }
-        viewModelScope.launch { link.connect(radio) }
+        viewModelScope.launch {
+            installer?.connecting()
+            link.connect(radio)
+        }
     }
 
     companion object {

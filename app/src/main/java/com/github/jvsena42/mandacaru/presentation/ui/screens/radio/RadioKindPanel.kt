@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallState
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButton
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalButtonKind
@@ -27,6 +28,7 @@ internal fun KindPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, r
         KindRow(uiState, RadioKind.RETICULUM, R.string.radio_kind_reticulum, R.string.radio_kind_reticulum_hint, onAction)
         if (uiState.chosenKind != uiState.kind) {
             TerminalHint(stringResource(R.string.radio_kind_restart), color = TerminalColors.Amber)
+            if (uiState.chosenKind == RadioKind.RETICULUM) TerminalHint(stringResource(R.string.radio_kind_restart_install))
             TerminalButton(
                 text = stringResource(R.string.radio_restart),
                 onClick = restartApplication,
@@ -34,6 +36,9 @@ internal fun KindPanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, r
                 modifier = Modifier.fillMaxWidth().testTag("radio_kind_restart"),
             )
         }
+        // An install that runs, or was cut off, stays in view whatever is picked next.
+        val isAskedFor = uiState.kind == RadioKind.RETICULUM && uiState.chosenKind == RadioKind.RETICULUM
+        if (isAskedFor || uiState.install != InstallState.Off) InstallSteps(uiState.install, onAction)
     }
 }
 

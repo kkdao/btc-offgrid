@@ -38,6 +38,13 @@ import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.offgrid.PhoneSecretBox
 import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
+import com.github.jvsena42.mandacaru.data.offgrid.install.AndroidUsb
+import com.github.jvsena42.mandacaru.data.offgrid.install.BegunInstall
+import com.github.jvsena42.mandacaru.data.offgrid.install.BluetoothInstall
+import com.github.jvsena42.mandacaru.data.offgrid.install.CableInstall
+import com.github.jvsena42.mandacaru.data.offgrid.install.NordicInstall
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioImage
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioInstaller
 import com.github.jvsena42.mandacaru.data.offgrid.ReticulumRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.ReticulumState
 import com.github.jvsena42.mandacaru.data.offgrid.RnsLibrary
@@ -98,6 +105,7 @@ private const val PENDING_SEND_FILE = "pending-send.json"
 private const val MILLIS_PER_SECOND = 1000L
 private const val RADIO_CHOICE_FILE = "radio-choice"
 private const val RADIO_CHOICE = "kind"
+private const val BEGUN_INSTALL = "begun_install"
 
 val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "floresta",
@@ -245,6 +253,7 @@ val presentationModule = module {
             exitKeys = get(),
             names = get(),
             choice = get(),
+            installer = get(),
         )
     }
 }
@@ -326,6 +335,33 @@ val dataModule = module {
                 pickedExit = get<OffgridSettings>().exitId,
             )
         }
+    }
+    single {
+        val stored = androidContext().getSharedPreferences(RADIO_CHOICE_FILE, Context.MODE_PRIVATE)
+        val assets = androidContext().assets
+        val link: RadioLink = get()
+        val settings: OffgridSettings = get()
+        RadioInstaller(
+            // A link of its own: the app's is for the kind of radio in use, and the one to change runs Meshtastic.
+            bluetooth = BluetoothInstall(link = MeshtasticRadioLink(log = get()), library = NordicInstall(androidContext())),
+            cable = CableInstall(AndroidUsb(androidContext())),
+            begun = BegunInstall(
+                read = { stored.getString(BEGUN_INSTALL, null) },
+                write = { stored.edit().putString(BEGUN_INSTALL, it).commit() },
+            ),
+            log = get(),
+            image = {
+                RadioImage(
+                    firmware = assets.open(RadioImage.FIRMWARE_FILE).use { it.readBytes() },
+                    init = assets.open(RadioImage.INIT_FILE).use { it.readBytes() },
+                )
+            },
+            letGoOfRadio = {
+                settings.setRadioAddress(null)
+                link.disconnect()
+            },
+            installBegins = get<RestartRequests>()::installBegins,
+        )
     }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }

@@ -1241,7 +1241,8 @@ private fun BirthdayRestartConfirmDialog(
     )
 }
 
-private val LICENSE_ASSETS = listOf("licenses/LICENSE-MIT", "licenses/LICENSE-RETICULUM", "licenses/LICENSE")
+private val LICENSE_ASSETS =
+    listOf("licenses/LICENSE-MIT", "licenses/LICENSE-RETICULUM", "licenses/LICENSE-RNODE", "licenses/LICENSE")
 
 // Joins the hard wrapped lines of each paragraph so the text flows on a phone
 // screen; the files inside the APK stay byte for byte as in the repo.

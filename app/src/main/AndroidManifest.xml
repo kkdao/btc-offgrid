@@ -38,6 +38,9 @@
         android:name="android.hardware.camera"
         android:required="false" />
     <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+    <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
@@ -80,6 +83,12 @@
             android:permission="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
             android:foregroundServiceType="dataSync|connectedDevice"
             android:exported="false" />
+
+        <!-- Puts RNode on a radio by Bluetooth, and goes on with the screen off. -->
+        <service
+            android:name=".data.offgrid.install.InstallService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <receiver
             android:name=".presentation.service.CopyTxidReceiver"

@@ -275,6 +275,23 @@ def picked_kind():
     return words[words.index("(*)") + 1] if "(*)" in words else None
 
 
+def check_install():
+    """RNode is offered both ways. The emulator has neither Bluetooth nor a cable, and that is said."""
+    scroll_to("[ install RNode ]")
+    tap("[ install RNode ]")
+    scroll_to("[ over Bluetooth ]")
+    scroll_to("[ with a USB cable ]")
+    keep("new-install-ways")
+    tap("[ with a USB cable ]")
+    time.sleep(3)
+    if not find("No T-Echo on the cable", whole=False):
+        stop("nothing says that no radio is on the cable")
+    keep("new-install-no-cable")
+    scroll_to("[ cancel ]")
+    tap("[ cancel ]")
+    scroll_to("[ install RNode ]")
+
+
 def check_radio_kind():
     """The other kind of radio is picked, applies after the restart, and back."""
     restart = "[ restart the app now ]"
@@ -300,6 +317,8 @@ def check_radio_kind():
         scroll_to("exit to send to")
         if picked_kind() != kind or find("The new choice applies after a restart.") or find(restart):
             stop(f"{kind} was picked and is not in use after the restart")
+        if kind == "Reticulum":
+            check_install()
 
 
 def main():

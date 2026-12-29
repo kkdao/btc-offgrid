@@ -6,6 +6,15 @@ import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
+import com.github.jvsena42.mandacaru.data.offgrid.install.BegunInstall
+import com.github.jvsena42.mandacaru.data.offgrid.install.BluetoothWay
+import com.github.jvsena42.mandacaru.data.offgrid.install.CableRadio
+import com.github.jvsena42.mandacaru.data.offgrid.install.CableWay
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallResult
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallState
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioImage
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioInstaller
+import com.github.jvsena42.mandacaru.data.offgrid.install.RadioReading
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
@@ -30,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -105,6 +115,48 @@ class RadioViewModelTest {
         idle()
         assertEquals(setOf(OffgridSettings.Choice.RADIO), state.notKept)
         assertEquals("nothing is said of a choice that was saved", lines, log.lines.value.size)
+    }
+
+    @Test
+    fun `RNode put on over a cable, then the radio found and connected`() {
+        val forgotten = mutableListOf<String>()
+        val installer = RadioInstaller(
+            bluetooth = object : BluetoothWay {
+                override fun radios() = emptyFlow<FoundRadio>()
+                override suspend fun read(radio: FoundRadio) = RadioReading.NotRead("")
+                override suspend fun forgetPairing(address: String) {
+                    forgotten += address
+                }
+
+                override suspend fun install(address: String, image: RadioImage, isWaiting: Boolean, onPercent: (Int) -> Unit) =
+                    error("not asked for")
+            },
+            cable = object : CableWay {
+                override suspend fun find(onProblem: (String) -> Unit) = CableRadio("/dev/1", 1, 2, "T-Echo v1.0")
+                override suspend fun install(radio: CableRadio, image: RadioImage, onPercent: (Int) -> Unit) = InstallResult.Installed
+            },
+            begun = BegunInstall(read = { null }, write = { true }),
+            log = log,
+            image = { RadioImage(byteArrayOf(1, 2, 3, 4), ByteArray(12) + byteArrayOf(0xC3.toByte(), 0x89.toByte())) },
+            letGoOfRadio = {},
+            scope = scope,
+        )
+        val model = RadioViewModel(link, settings, log, installer = installer)
+        scope.launch { model.uiState.collect {} }
+        idle()
+        assertEquals(InstallState.Off, model.uiState.value.install)
+        model.onAction(RadioAction.OnClickInstall)
+        idle()
+        assertEquals(InstallState.Choosing(), model.uiState.value.install)
+        model.onAction(RadioAction.OnInstallByCable)
+        idle()
+        model.onAction(RadioAction.OnConfirmInstall)
+        idle()
+        assertEquals(InstallState.Done(null), model.uiState.value.install)
+        model.onAction(RadioAction.OnClickFoundRadio(FoundRadio("RNode 1234", "AA:01", rssi = null)))
+        idle()
+        assertEquals("it can be another radio", emptyList<String>(), forgotten)
+        assertEquals(InstallState.Off, model.uiState.value.install)
     }
 
     @Test

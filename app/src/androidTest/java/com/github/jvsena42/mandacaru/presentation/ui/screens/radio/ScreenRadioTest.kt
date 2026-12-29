@@ -27,6 +27,9 @@ import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.data.offgrid.install.Harm
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallState
+import com.github.jvsena42.mandacaru.data.offgrid.install.InstallWay
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -66,6 +69,51 @@ class ScreenRadioTest {
 
         state = state.copy(chosenKind = RadioKind.RETICULUM)
         composeRule.onNodeWithTag("radio_kind_restart").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun rnodeIsOfferedOnlyWithReticulum_andGoesOnTheRadioOnlyAfterAYes() {
+        var state by mutableStateOf(RadioUiState())
+        composeRule.setContent { ScreenRadioContent(uiState = state, onAction = { actions.add(it) }, restartApplication = {}) }
+        composeRule.onNodeWithTag("radio_install").assertDoesNotExist()
+
+        state = RadioUiState(kind = RadioKind.RETICULUM)
+        composeRule.onNodeWithTag("radio_install").performScrollTo().performClick()
+        state = state.copy(install = InstallState.Choosing())
+        composeRule.onNodeWithTag("radio_install_bluetooth").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radio_install_cable").performScrollTo().performClick()
+
+        state = state.copy(install = InstallState.Ready(InstallWay.BLUETOOTH, "Meshtastic fdd0", "80%"))
+        composeRule.onNodeWithText("takes the place of Meshtastic", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radio_install_confirm").performScrollTo().performClick()
+        assertEquals(listOf<RadioAction>(RadioAction.OnClickInstall, RadioAction.OnInstallByCable, RadioAction.OnConfirmInstall), actions)
+
+        // On its way: nothing to tap that could stop it.
+        state = state.copy(install = InstallState.Installing(InstallWay.BLUETOOTH, 40))
+        composeRule.onNodeWithText("40%", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radio_install_leave").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRadioLeftWithoutFirmwareCanBeTriedAgainOrDoneByCable_alsoAfterGoingBackToMeshtastic() {
+        var state by mutableStateOf(
+            RadioUiState(
+                kind = RadioKind.RETICULUM,
+                install = InstallState.Failed(InstallWay.BLUETOOTH, "It was lost.", Harm.ERASED, canRetry = true),
+            ),
+        )
+        composeRule.setContent { ScreenRadioContent(uiState = state, onAction = { actions.add(it) }, restartApplication = {}) }
+        composeRule.onNodeWithText("no firmware that works", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("radio_install_retry").performScrollTo().performClick()
+        composeRule.onNodeWithTag("radio_install_cable").performScrollTo().assertIsDisplayed()
+
+        state = RadioUiState(install = InstallState.Ready(InstallWay.CABLE, "T-Echo v1.0", battery = null, halfDone = "Meshtastic fdd0"))
+        composeRule.onNodeWithText("Go on only if this is that radio", substring = true).performScrollTo().assertIsDisplayed()
+
+        state = RadioUiState(install = InstallState.CutOff("Meshtastic fdd0"))
+        composeRule.onNodeWithTag("radio_install_retry").performScrollTo().performClick()
+        composeRule.onNodeWithTag("radio_install_leave").performScrollTo().performClick()
+        assertEquals(listOf<RadioAction>(RadioAction.OnRetryInstall, RadioAction.OnRetryInstall, RadioAction.OnLeaveInstall), actions)
     }
 
     @Test

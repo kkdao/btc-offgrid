@@ -122,6 +122,54 @@ class RestartRequestsTest {
     }
 
     @Test
+    fun `an install on a radio is waited for longer than a save, but not for good`() = runTest {
+        val isOver = restarts.installBegins()!!
+        var isStopped = false
+        launch { restarts.stopNodeOnceSaved { isStopped = true } }
+        advanceTimeBy(5 * 60_000)
+        assertFalse(isStopped)
+        isOver()
+        runCurrent()
+        assertTrue(isStopped)
+
+        // One that hangs: 15 minutes in all, for a restart and for a Stop pressed in between.
+        val next = RestartRequests()
+        next.installBegins()!!
+        var opened = 0
+        var isEnded = false
+        launch { next.restart(stopNode = {}, reopen = { opened++ }) }
+        advanceTimeBy(10 * 60_000)
+        launch {
+            next.stopNodeOnceSaved {}
+            isEnded = true
+        }
+        advanceTimeBy(5 * 60_000 - 1)
+        assertEquals(0, opened)
+        assertFalse(isEnded)
+        advanceTimeBy(2)
+        assertEquals(1, opened)
+        assertTrue(isEnded)
+        launch { next.restart(stopNode = {}, reopen = { opened++ }) }
+        runCurrent()
+        assertEquals("a second one waits no more", 2, opened)
+    }
+
+    @Test
+    fun `no install begins once a restart has`() = runTest {
+        val writing = CompletableDeferred<Unit>()
+        CoroutineScope(StandardTestDispatcher(testScheduler)).launch { restarts.saving { writing.await() } }
+        runCurrent()
+        var opened = 0
+        launch { restarts.restart(stopNode = {}, reopen = { opened++ }) }
+        runCurrent()
+        assertEquals("still waits for a setting", 0, opened)
+        assertEquals(null, restarts.installBegins())
+        writing.complete(Unit)
+        runCurrent()
+        assertEquals(1, opened)
+    }
+
+    @Test
     fun `a save that hangs holds the restart up for a minute and no longer`() = runTest {
         val hanging = CompletableDeferred<Unit>()
         CoroutineScope(StandardTestDispatcher(testScheduler)).launch { restarts.saving { hanging.await() } }

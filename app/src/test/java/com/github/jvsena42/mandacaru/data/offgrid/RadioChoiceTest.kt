@@ -28,8 +28,10 @@ class RadioChoiceTest {
 
     @Test
     fun `a choice that could not be kept does not stand`() {
-        val choice = RadioChoice({ null }, { false })
+        // Android's own copy takes it, and would write it along with the next setting.
+        val choice = RadioChoice({ stored }, { stored = it; false })
         assertFalse(choice.choose(RadioKind.RETICULUM))
         assertEquals(RadioKind.MESHTASTIC, choice.chosen.value)
+        assertEquals(RadioKind.MESHTASTIC.name, stored)
     }
 }
