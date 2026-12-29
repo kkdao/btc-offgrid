@@ -81,7 +81,8 @@ broadcasts the transaction and answers with its id. That phone is the
 
 1. **Install the app on both phones** from
    [Releases](https://github.com/kkdao/btc-offgrid/releases), and pick the same
-   network on both in Settings.
+   network on both in Settings. Each phone runs its own bitcoin node inside
+   the app.
 2. **Connect each phone to its radio.** Radio tab, **scan for radios**, tap
    yours, and type the pairing code the radio shows.
 3. **Load your wallet on the sender while it is online.** Settings,

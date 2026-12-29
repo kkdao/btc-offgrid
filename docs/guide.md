@@ -12,7 +12,8 @@ transaction. &nbsp; 🌐 **Exit**: the phone with internet.
 ## 🛠️ Set up once
 
 1. **Install the app on both phones** from
-   [Releases](https://github.com/kkdao/btc-offgrid/releases).
+   [Releases](https://github.com/kkdao/btc-offgrid/releases). Each phone runs
+   its own bitcoin node inside the app.
 2. **Pick the same network on both**: Settings, **Network**.
 3. **Connect each phone to its radio**: Radio tab, **scan for radios**, tap
    yours, and type the pairing code on its screen. A radio with no screen uses
