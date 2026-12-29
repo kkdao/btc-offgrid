@@ -1,6 +1,8 @@
 package com.github.jvsena42.mandacaru.presentation.utils
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +13,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
+
+/** The settings of [store], each write of which a restart or Stop waits for, whoever makes it. */
+class AwaitedPreferences(
+    private val store: PreferencesDataSource,
+    private val restarts: RestartRequests,
+) : PreferencesDataSource by store {
+    override suspend fun setString(key: PreferenceKeys, value: String) = restarts.saving { store.setString(key, value) }
+
+    override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) = restarts.saving { store.setBoolean(key, value) }
+
+    override suspend fun setAll(strings: Map<PreferenceKeys, String>, booleans: Map<PreferenceKeys, Boolean>) =
+        restarts.saving { store.setAll(strings, booleans) }
+}
 
 /**
  * Restarts of the app that a saved setting needs, and the saves a restart has to wait for. One per
@@ -39,6 +54,15 @@ class RestartRequests {
         } finally {
             saves.update { it - 1 }
         }
+    }
+
+    /**
+     * Counts a save that is queued, from this call until the returned one, which is made when it is
+     * over: with its start alone counted, a restart asked for right after would not wait for it.
+     */
+    fun saveQueued(): () -> Unit {
+        saves.update { it + 1 }
+        return { saves.update { it - 1 } }
     }
 
     /** Runs [save], then asks for the restart that uses what it saved, or runs [onNotSaved] when it fails, as with no space left. */

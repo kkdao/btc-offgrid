@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.github.jvsena42.mandacaru.domain.floresta.WalletSearch
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.radioHolds
+import com.github.jvsena42.mandacaru.presentation.utils.AwaitedPreferences
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
@@ -280,8 +281,9 @@ val dataModule = module {
         )
     }
     single<PreferencesDataSource> {
-        PreferencesDataSourceImpl(
-            dataStore = androidContext().florestaDataStore
+        AwaitedPreferences(
+            store = PreferencesDataSourceImpl(dataStore = androidContext().florestaDataStore),
+            restarts = get(),
         )
     }
     single {
@@ -307,7 +309,7 @@ val dataModule = module {
             write = { stored.edit().putString(RADIO_CHOICE, it).commit() },
         )
     }
-    single { OffgridSettings(preferences = get(), kind = get<RadioChoice>().inUse) }
+    single { OffgridSettings(preferences = get(), kind = get<RadioChoice>().inUse, saveQueued = get<RestartRequests>()::saveQueued) }
     single { ExitKeys(preferences = get()) }
     single { WalletSearch(preferences = get()) }
     single { RestartRequests() }

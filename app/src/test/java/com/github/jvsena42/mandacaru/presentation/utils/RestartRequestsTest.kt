@@ -1,5 +1,9 @@
 package com.github.jvsena42.mandacaru.presentation.utils
 
+import com.github.jvsena42.mandacaru.data.PreferenceKeys
+import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -8,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -65,6 +70,55 @@ class RestartRequestsTest {
         assertEquals(true, savedAtStop)
         advanceTimeBy(1_001)
         assertTrue(restarts.isAsked.value)
+    }
+
+    @Test
+    fun `a radio choice still in its queue is saved before the app is opened again`() = runTest {
+        val preferences = MapPreferences()
+        preferences.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] = true
+        val settings = OffgridSettings(preferences, CoroutineScope(StandardTestDispatcher(testScheduler)), saveQueued = restarts::saveQueued)
+        runCurrent()
+        settings.setSenderOnly(false)
+        var savedAtReopen: Boolean? = null
+        launch(UnconfinedTestDispatcher(testScheduler)) {
+            restarts.restart(stopNode = {}, reopen = { savedAtReopen = preferences.booleans[PreferenceKeys.OFFGRID_SENDER_ONLY] == false })
+        }
+        assertEquals("opened again with the write still in the queue", null, savedAtReopen)
+        runCurrent()
+        assertEquals(true, savedAtReopen)
+
+        // One that fails is waited for too, and holds nothing up after it.
+        preferences.isFull = true
+        settings.setSenderOnly(true)
+        var opened = 0
+        launch { restarts.restart(stopNode = {}, reopen = { opened++ }) }
+        runCurrent()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun `every write of a setting is waited for, whoever makes it`() = runTest {
+        val key = PreferenceKeys.CURRENT_NETWORK
+        val writes = listOf<suspend (PreferencesDataSource) -> Unit>(
+            { it.setString(key, "") }, { it.setBoolean(key, true) }, { it.setAll(mapOf(key to "")) },
+        )
+        for (write in writes) {
+            val written = CompletableDeferred<Unit>()
+            val slow = object : PreferencesDataSource by MapPreferences() {
+                override suspend fun setString(key: PreferenceKeys, value: String) = written.await()
+                override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) = written.await()
+                override suspend fun setAll(strings: Map<PreferenceKeys, String>, booleans: Map<PreferenceKeys, Boolean>) = written.await()
+            }
+            var opened = 0
+            launch { write(AwaitedPreferences(slow, restarts)) }
+            runCurrent()
+            launch { restarts.restart(stopNode = {}, reopen = { opened++ }) }
+            runCurrent()
+            assertEquals(0, opened)
+            written.complete(Unit)
+            runCurrent()
+            assertEquals(1, opened)
+        }
     }
 
     @Test

@@ -37,6 +37,8 @@ class OffgridSettings(
     private val preferences: PreferencesDataSource,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     kind: RadioKind = RadioKind.MESHTASTIC,
+    /** Told of each write when it is queued; what it returns is called when that write is over. */
+    private val saveQueued: () -> () -> Unit = { {} },
 ) {
     private val exitIdKey = when (kind) {
         RadioKind.MESHTASTIC -> PreferenceKeys.OFFGRID_EXIT_ID
@@ -181,9 +183,14 @@ class OffgridSettings(
      * One that fails puts [choice] in [notKept], until a later one for it goes through.
      */
     private fun store(choice: Choice, write: suspend () -> Unit) {
+        val isOver = saveQueued()
         work.trySend {
-            val isKept = runSuspendCatching { write() }.isSuccess
-            _notKept.update { if (isKept) it - choice else it + choice }
+            try {
+                val isKept = runSuspendCatching { write() }.isSuccess
+                _notKept.update { if (isKept) it - choice else it + choice }
+            } finally {
+                isOver()
+            }
         }
     }
 }
