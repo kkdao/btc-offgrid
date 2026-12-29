@@ -46,6 +46,11 @@ data class SettingsUiState(
     val isBirthdayExpanded: Boolean = false,
     val isBirthdayPickerOpen: Boolean = false,
     val pendingBirthdayYear: Int? = null,
+    /** An older year picked for the wallet about to be loaded, null to keep [walletBirthdayYear]. */
+    val loadFromYear: Int? = null,
+    val isLoadYearPickerOpen: Boolean = false,
+    /** No node runs on this phone (Sender only), so there is no search to start earlier. */
+    val isNodeOff: Boolean = false,
     val updateStatus: UpdateStatus = UpdateStatus(),
     val isRescanning: Boolean = false,
     val rescanBlocksProcessed: Int? = null,
@@ -56,4 +61,7 @@ data class SettingsUiState(
     val isPeerFlagsEnabled: Boolean = PEER_FLAGS_ENABLED_BY_DEFAULT,
     val isPeerFlagsExpanded: Boolean = false,
     val isDeveloperToolsExpanded: Boolean = false,
-)
+) {
+    /** Only the mainnet search starts at a year. */
+    val isLoadYearAsked: Boolean get() = selectedNetwork == Network.BITCOIN.name && !isNodeOff
+}

@@ -9,6 +9,13 @@ object WalletBirthday {
 
     fun defaultYear(): Int = Year.now().value - DEFAULT_YEARS_BACK
 
+    /**
+     * The years a wallet being loaded may ask for, newest first: [current], the year searched
+     * from now, and every one before it. Never a later one, which would hide coins of the
+     * wallets loaded before.
+     */
+    fun yearsForLoading(current: Int): List<Int> = (current downTo MIN_YEAR).toList()
+
     fun bitcoinHeightForYear(year: Int): Int {
         if (year <= MIN_YEAR) return 0
         BITCOIN_JAN_1_HEIGHTS[year]?.let { return it }

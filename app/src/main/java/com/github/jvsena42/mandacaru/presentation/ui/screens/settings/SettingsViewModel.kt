@@ -98,8 +98,10 @@ class SettingsViewModel(
                 .getBoolean(PreferenceKeys.USE_ALSO_MOBILE_DATA, false)
             val enableAdvancedFeatures = preferencesDataSource.isAdvancedFeaturesEnabled()
             val isPeerFlagsEnabled = preferencesDataSource.isPeerFlagsEnabled()
+            val isNodeOff = runSuspendCatching { isSenderOnly() }.getOrDefault(false)
             _uiState.update {
                 it.copy(
+                    isNodeOff = isNodeOff,
                     selectedNetwork = preferencesDataSource.getString(
                         PreferenceKeys.CURRENT_NETWORK,
                         FlorestaNetwork.BITCOIN.name
@@ -239,6 +241,14 @@ class SettingsViewModel(
                 it.copy(isBirthdayExpanded = !it.isBirthdayExpanded)
             }
 
+            SettingsAction.OnClickLoadYear -> _uiState.update { it.copy(isLoadYearPickerOpen = true) }
+
+            SettingsAction.OnDismissLoadYear -> _uiState.update { it.copy(isLoadYearPickerOpen = false) }
+
+            is SettingsAction.OnLoadYearSelected -> _uiState.update {
+                it.copy(isLoadYearPickerOpen = false, loadFromYear = action.year.takeIf { y -> y < it.walletBirthdayYear })
+            }
+
             SettingsAction.OnClickChangeBirthdayYear -> _uiState.update {
                 it.copy(isBirthdayPickerOpen = true)
             }
@@ -255,7 +265,9 @@ class SettingsViewModel(
                 it.copy(pendingBirthdayYear = null)
             }
 
-            SettingsAction.OnConfirmBirthdayRestart -> applyBirthdayYearAndRestart()
+            SettingsAction.OnConfirmBirthdayRestart -> _uiState.value.pendingBirthdayYear?.let { year ->
+                viewModelScope.launch(dispatchers.io) { searchFromAndRestart(year) }
+            }
             SettingsAction.ToggleDataUsageExpanded -> _uiState.update {
                 it.copy(isDataUsageExpanded = !it.isDataUsageExpanded)
             }
@@ -348,27 +360,24 @@ class SettingsViewModel(
         viewModelScope.launch { appUpdateRepository.refresh(force = true) }
     }
 
-    private fun applyBirthdayYearAndRestart() {
-        val year = _uiState.value.pendingBirthdayYear ?: return
-        viewModelScope.launch(dispatchers.io) {
-            preferencesDataSource.setString(
-                PreferenceKeys.WALLET_BIRTHDAY_YEAR,
-                year.toString()
-            )
+    private suspend fun searchFromAndRestart(year: Int) {
+        val isKept = runSuspendCatching {
             // The birthday is where Floresta starts rescans from, but it does not
             // rescan already loaded descriptors when it changes. Without this
             // flag an earlier birthday would not bring the older history in.
+            // Kept first: with the year alone the older coins would never be looked for.
             preferencesDataSource.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, true)
-            _uiState.update {
-                it.copy(
-                    walletBirthdayYear = year,
-                    pendingBirthdayYear = null,
-                    isLoading = true,
-                )
-            }
-            delay(RESTART_PAUSE)
-            viewModelScope.sendEvent(SettingsEvents.OnBirthdayChanged)
+            preferencesDataSource.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, year.toString())
+        }.isSuccess
+        if (!isKept) {
+            _uiState.update { it.copy(snackBarMessage = YEAR_NOT_KEPT, pendingBirthdayYear = null, isLoading = false) }
+            return
         }
+        _uiState.update {
+            it.copy(walletBirthdayYear = year, pendingBirthdayYear = null, loadFromYear = null, isLoading = true)
+        }
+        delay(RESTART_PAUSE)
+        viewModelScope.sendEvent(SettingsEvents.OnBirthdayChanged)
     }
 
     fun handleNetworkSelected(action: SettingsAction.OnNetworkSelected) {
@@ -547,16 +556,22 @@ class SettingsViewModel(
                 }
                 return@launch
             }
+            // A year picked meanwhile is for the next wallet.
+            val olderYear = _uiState.value.run { loadFromYear?.takeIf { isLoadYearAsked } }
+            var isLoaded = false
             // A call that fails before it answers still ends the wait.
             runSuspendCatching {
                 florestaRpc.loadDescriptor(descriptor).collect { result ->
                     result.onSuccess { _ ->
+                        isLoaded = true
                         onSuccess()
                         // The node has it; the send card needs the phone's copy too.
                         _uiState.update { it.copy(snackBarMessage = if (kept) "Wallet loaded" else LOADED_NOT_KEPT) }
                         walletDescriptorRepository.refresh()
                         Log.d(TAG, "loadDescriptorString: success")
                     }.onFailure { error ->
+                        // One the node has already can still ask for an older year.
+                        isLoaded = isAlreadyLoaded(error)
                         Log.d(TAG, "loadDescriptorString: failed")
                         _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
                     }
@@ -567,7 +582,10 @@ class SettingsViewModel(
             }.onFailure { error ->
                 _uiState.update { it.copy(snackBarMessage = loadFailureText(error)) }
             }
-            _uiState.update { it.copy(isLoading = false) }
+            // Only once the node has the wallet: the restart is for looking up its older coins.
+            // Asked again, so a year set meanwhile that is older still stands.
+            val isStillOlder = olderYear != null && olderYear < _uiState.value.walletBirthdayYear
+            if (isLoaded && isStillOlder) searchFromAndRestart(olderYear) else _uiState.update { it.copy(isLoading = false) }
         }
     }
 
@@ -716,16 +734,19 @@ private fun ElectrumPortInput.errorRes(): Int? = when (this) {
 }
 
 // The node's own words for a wallet it has already, "already cached", mean nothing to a user.
-private fun loadFailureText(error: Throwable): String {
-    val message = error.message.toString()
-    val known = message.contains("already", ignoreCase = true) && message.contains("cache", ignoreCase = true)
-    return if (known) "This wallet is already loaded." else message
+private fun loadFailureText(error: Throwable): String =
+    if (isAlreadyLoaded(error)) "This wallet is already loaded." else error.message.toString()
+
+private fun isAlreadyLoaded(error: Throwable): Boolean {
+    val message = error.message.orEmpty()
+    return message.contains("already", ignoreCase = true) && message.contains("cache", ignoreCase = true)
 }
 
 private const val UNREADABLE_KEY =
     "This doesn't read as a public key or descriptor this app can use. Check that nothing is missing from it."
 private const val OTHER_NETWORK_KEY =
     "This key is for another network than the one picked in Settings. Pick that network, or load this network's key."
+private const val YEAR_NOT_KEPT = "Couldn't save the year on this phone, so the search still starts where it did. Try again."
 private const val LOADED_NOT_KEPT =
     "The node has this wallet, but the phone couldn't keep its own copy for sending. Try again."
 

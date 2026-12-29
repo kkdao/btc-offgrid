@@ -192,6 +192,9 @@
     <string name="utreexo_error_too_large_for_qr">This snapshot is too large for a QR code. Use Copy or Share instead.</string>
     <string name="utreexo_scan_camera_denied">Camera permission is required to scan a QR.</string>
 
+    <string name="load_year_now">Coins are looked for from %1$d on. If this wallet is older, pick the year it was made, or its older coins won\'t show.</string>
+    <string name="load_year_older">Coins will be looked for from %1$d on. The app restarts after the wallet loads, and looking through more years takes longer.</string>
+    <string name="load_year_pick">Pick the wallet\'s year</string>
     <string name="search_transactions_from_title">Search transactions from</string>
     <string name="search_transactions_from_body">Floresta will skip blocks before this year when looking for your wallet\'s transactions. Pick the year your wallet was created (or earlier) so no transactions are missed.</string>
     <string name="search_transactions_from_year_label">Starting year</string>

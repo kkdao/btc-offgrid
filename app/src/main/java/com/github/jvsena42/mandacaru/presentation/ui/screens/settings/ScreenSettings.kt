@@ -494,6 +494,8 @@ private fun ScreenSettings(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
+                            LoadYearChoice(uiState, onAction)
+
                             OutlinedButton(
                                 onClick = { onAction(SettingsAction.OnClickScanDescriptor) },
                                 enabled = !uiState.isLoading,
@@ -1116,6 +1118,17 @@ private fun ScreenSettings(
                 pending = pending,
                 onConfirm = { currentOnAction(SettingsAction.OnConfirmScannedDescriptor) },
                 onDismiss = { currentOnAction(SettingsAction.OnDismissScannedDescriptor) },
+                yearChoice = { LoadYearChoice(uiState, currentOnAction) },
+            )
+        }
+
+        // After the dialog above, so it opens on top of it.
+        if (uiState.isLoadYearPickerOpen) {
+            BirthdayYearPickerDialog(
+                initialYear = uiState.loadFromYear ?: uiState.walletBirthdayYear,
+                years = WalletBirthday.yearsForLoading(uiState.walletBirthdayYear),
+                onYearSelected = { currentOnAction(SettingsAction.OnLoadYearSelected(it)) },
+                onDismiss = { currentOnAction(SettingsAction.OnDismissLoadYear) },
             )
         }
 
@@ -1128,14 +1141,39 @@ private fun ScreenSettings(
     }
 }
 
+/**
+ * For the wallet about to be loaded: the year its coins are looked for from, and a way to pick an
+ * older one, since coins from before that year would not show.
+ */
+@Composable
+private fun LoadYearChoice(uiState: SettingsUiState, onAction: (SettingsAction) -> Unit) {
+    if (!uiState.isLoadYearAsked) return
+    val older = uiState.loadFromYear
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            if (older == null) {
+                stringResource(R.string.load_year_now, uiState.walletBirthdayYear)
+            } else {
+                stringResource(R.string.load_year_older, older)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("text_load_year"),
+        )
+        TextButton(
+            onClick = { onAction(SettingsAction.OnClickLoadYear) },
+            enabled = !uiState.isLoading,
+            modifier = Modifier.testTag("button_load_year"),
+        ) { Text(stringResource(R.string.load_year_pick)) }
+    }
+}
+
 @Composable
 private fun BirthdayYearPickerDialog(
     initialYear: Int,
     onYearSelected: (Int) -> Unit,
     onDismiss: () -> Unit,
+    years: List<Int> = remember { (Year.now().value downTo WalletBirthday.MIN_YEAR).toList() },
 ) {
-    val currentYear = Year.now().value
-    val years = remember(currentYear) { (currentYear downTo WalletBirthday.MIN_YEAR).toList() }
     val initialIndex = years.indexOf(initialYear).coerceAtLeast(0)
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialIndex)
 

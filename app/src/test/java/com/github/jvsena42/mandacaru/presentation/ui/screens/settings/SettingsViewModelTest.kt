@@ -354,10 +354,116 @@ class SettingsViewModelTest {
         assertEquals("50002", vm.uiState.value.electrumPortText)
     }
 
+    private suspend fun kotlinx.coroutines.test.TestScope.loadWithYear(year: Int, result: Result<JSONObject>): SettingsViewModel {
+        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+        rpc.loadDescriptorResult = result
+        val vm = buildViewModel()
+        vm.onAction(SettingsAction.OnLoadYearSelected(year))
+        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+        assertEquals(1, rpc.loadedDescriptors.size)
+        advanceTimeBy(LOADING_HOLD_MS)
+        runCurrent()
+        return vm
+    }
+
+    private suspend fun searchedFrom() = preferences.getString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "")
+    private suspend fun isRescanOwed() = preferences.getBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
+
+    @Test
+    fun `an older year picked for a wallet is kept once the node has the wallet, and its coins are looked for`() = runTest(dispatcher) {
+        val vm = loadWithYear(2019, Result.success(JSONObject()))
+        assertEquals("2019", searchedFrom())
+        assertTrue(isRescanOwed())
+        assertEquals(2019, vm.uiState.value.walletBirthdayYear)
+        assertEquals(null, vm.uiState.value.loadFromYear)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = runTest(dispatcher) {
+        val vm = loadWithYear(2019, Result.failure(Exception("Invalid descriptor")))
+        assertEquals("2024", searchedFrom())
+        assertFalse(isRescanOwed())
+        assertEquals(2019, vm.uiState.value.loadFromYear)
+        assertFalse(vm.uiState.value.isLoading)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `a wallet the node has already can be loaded again for an older year`() = runTest(dispatcher) {
+        val vm = loadWithYear(2019, Result.failure(Exception("Descriptor already cached")))
+        assertEquals("2019", searchedFrom())
+        assertTrue(isRescanOwed())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `a year the phone could not save is said, and the pick stays`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+        preferences.fullFor = PreferenceKeys.WALLET_BIRTHDAY_YEAR
+        rpc.loadDescriptorResult = Result.success(JSONObject())
+        val vm = buildViewModel()
+        vm.onAction(SettingsAction.OnLoadYearSelected(2019))
+        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+        assertEquals(1, rpc.loadedDescriptors.size)
+        advanceTimeBy(LOADING_HOLD_MS)
+        runCurrent()
+        assertEquals("2024", searchedFrom())
+        assertEquals(2024, vm.uiState.value.walletBirthdayYear)
+        assertEquals(2019, vm.uiState.value.loadFromYear)
+        assertTrue(vm.uiState.value.snackBarMessage.startsWith("Couldn't save the year"))
+        assertFalse(vm.uiState.value.isLoading)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `an older year set while the wallet loads still stands`() = runTest(dispatcher) {
+        preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
+        rpc.loadDescriptorResult = Result.success(JSONObject())
+        val vm = buildViewModel()
+        vm.onAction(SettingsAction.OnLoadYearSelected(2019))
+        vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
+        vm.onAction(SettingsAction.OnClickUpdateDescriptor)
+        runCurrent()
+        assertEquals(1, rpc.loadedDescriptors.size)
+        vm.onAction(SettingsAction.OnBirthdayYearSelected(2012))
+        vm.onAction(SettingsAction.OnConfirmBirthdayRestart)
+        advanceTimeBy(LOADING_HOLD_MS)
+        runCurrent()
+        assertEquals("2012", searchedFrom())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `the year in use or a later one never moves the search`() = runTest(dispatcher) {
+        for (year in listOf(2024, 2026)) {
+            rpc.loadedDescriptors.clear()
+            val vm = loadWithYear(year, Result.success(JSONObject()))
+            assertEquals("2024", searchedFrom())
+            assertFalse(isRescanOwed())
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `the year is asked on mainnet only, and not on a phone with no node`() {
+        assertTrue(SettingsUiState(selectedNetwork = "BITCOIN").isLoadYearAsked)
+        assertFalse(SettingsUiState(selectedNetwork = "SIGNET").isLoadYearAsked)
+        assertFalse(SettingsUiState(selectedNetwork = "BITCOIN", isNodeOff = true).isLoadYearAsked)
+    }
+
     private class FakePreferences : PreferencesDataSource {
         private val strings = mutableMapOf<PreferenceKeys, String>()
         private val booleans = mutableMapOf<PreferenceKeys, Boolean>()
-        override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
+        var fullFor: PreferenceKeys? = null
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (key == fullFor) throw java.io.IOException("no space left")
+            strings[key] = value
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

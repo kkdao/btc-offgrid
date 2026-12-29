@@ -24,6 +24,8 @@ fun DescriptorScanConfirmDialog(
     pending: PendingDescriptor,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    /** The question for the wallet's year, drawn under its details. */
+    yearChoice: @Composable () -> Unit = {},
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -52,6 +54,7 @@ fun DescriptorScanConfirmDialog(
                         .heightIn(max = DESCRIPTOR_MAX_HEIGHT)
                         .verticalScroll(rememberScrollState()),
                 )
+                yearChoice()
             }
         },
         confirmButton = {

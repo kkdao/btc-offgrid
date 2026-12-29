@@ -27,6 +27,10 @@ sealed interface SettingsAction {
     object OnClickGetUpdate: SettingsAction
     object OnClickCheckForUpdates: SettingsAction
     object ToggleBirthdayExpanded: SettingsAction
+    /** The year to search from for the wallet about to be loaded. */
+    object OnClickLoadYear: SettingsAction
+    data class OnLoadYearSelected(val year: Int): SettingsAction
+    object OnDismissLoadYear: SettingsAction
     object OnClickChangeBirthdayYear: SettingsAction
     data class OnBirthdayYearSelected(val year: Int): SettingsAction
     object OnDismissBirthdayPicker: SettingsAction
