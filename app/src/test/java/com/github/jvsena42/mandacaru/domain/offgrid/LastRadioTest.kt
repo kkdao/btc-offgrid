@@ -1,11 +1,15 @@
 package com.github.jvsena42.mandacaru.domain.offgrid
 
 import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LastRadioTest {
 
     private val link = FakeRadioLink().apply { state.value = RadioState.Disconnected }
@@ -42,6 +46,32 @@ class LastRadioTest {
         }
 
         assertTrue(link.connectedTo.isEmpty())
+    }
+
+    @Test
+    fun `an exit's radio that is out of reach at the start is tried until it is there`() = runTest {
+        val states = ArrayDeque(listOf(RadioState.Failed("out of reach"), RadioState.Failed("out of reach"), RadioState.Connected))
+        link.onConnect = { link.state.value = states.removeFirst() }
+
+        keepTryingLastRadio(link) { ADDRESS }
+
+        assertEquals(3, link.connectedTo.size)
+        assertEquals(2 * 60_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a radio the user turned away from is not tried again`() = runTest {
+        for (state in listOf(RadioState.Disconnected, RadioState.Connecting)) {
+            link.connectedTo.clear()
+            link.state.value = RadioState.Disconnected
+            link.onConnect = { link.state.value = RadioState.Failed("out of reach") }
+            val trying = launch { keepTryingLastRadio(link) { ADDRESS } }
+            runCurrent()
+            link.state.value = state
+            trying.join()
+
+            assertEquals(1, link.connectedTo.size)
+        }
     }
 
     private companion object {

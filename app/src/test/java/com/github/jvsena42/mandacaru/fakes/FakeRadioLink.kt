@@ -48,6 +48,7 @@ class FakeRadioLink(val ownId: RadioId = mesh(0x0000_0001L)) : RadioLink {
 
     var foundRadios: List<FoundRadio> = emptyList()
     val connectedTo = mutableListOf<FoundRadio>()
+    var onConnect: () -> Unit = { state.value = RadioState.Connected }
     val sent = mutableListOf<Pair<RadioId, ByteArray>>()
     var onSend: suspend (to: RadioId, bytes: ByteArray) -> SendResult = { _, _ -> SendResult.Delivered }
     val pairingCodes = mutableListOf<Pair<RadioId, Int>>()
@@ -64,7 +65,7 @@ class FakeRadioLink(val ownId: RadioId = mesh(0x0000_0001L)) : RadioLink {
 
     override suspend fun connect(radio: FoundRadio) {
         connectedTo.add(radio)
-        state.value = RadioState.Connected
+        onConnect()
     }
 
     override suspend fun disconnect() {

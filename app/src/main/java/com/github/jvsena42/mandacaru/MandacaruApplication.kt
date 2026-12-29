@@ -55,6 +55,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.StampGate
+import com.github.jvsena42.mandacaru.domain.offgrid.keepTryingLastRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.reconnectLastRadio
 import com.github.jvsena42.mandacaru.domain.scan.BdkTransactionDecoder
 import com.github.jvsena42.mandacaru.domain.scan.DefaultDescriptorQrScanner
@@ -103,6 +104,7 @@ val Context.florestaDataStore: DataStore<Preferences> by preferencesDataStore(
 class MandacaruApplication : Application() {
     private val networkPolicyManager: NetworkPolicyManager by inject()
     private val radioLink: RadioLink by inject()
+    private val radioChoice: RadioChoice by inject()
     private val offgridSettings: OffgridSettings by inject()
 
     override fun onCreate() {
@@ -120,7 +122,12 @@ class MandacaruApplication : Application() {
         networkPolicyManager.apply()
         // Also runs when Android restarts the app for the node service alone, as it can for an exit.
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            runSuspendCatching { reconnectLastRadio(radioLink, offgridSettings.radioAddress()) }
+            runSuspendCatching {
+                when (radioChoice.inUse) {
+                    RadioKind.MESHTASTIC -> reconnectLastRadio(radioLink, offgridSettings.radioAddress())
+                    RadioKind.RETICULUM -> keepTryingLastRadio(radioLink) { offgridSettings.radioAddress() }
+                }
+            }
         }
     }
 }
