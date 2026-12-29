@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -120,8 +121,11 @@ class ReticulumRadioLink(
     /** One send at a time, so that ending one never ends another. */
     private val sending = Mutex()
 
-    /** To whom an exit is sending an answer now, one each: what waits for that one is given up in time. */
-    private val answering = MutableStateFlow<Set<RadioId>>(emptySet())
+    /** One answer of an exit to the phone [to]. */
+    private class Turn(val to: RadioId)
+
+    /** The answers an exit is sending or has waiting, oldest first. The first one to each phone is on its way. */
+    private val turns = MutableStateFlow<List<Turn>>(emptyList())
 
     override fun scan(): Flow<FoundRadio> = scanner()
 
@@ -417,32 +421,19 @@ class ReticulumRadioLink(
     }
 
     /**
-     * Runs [send] once no other answer to that phone is on its way. The wait has an end, so a phone
-     * that asks often and never confirms holds its places for answers for a short time only.
+     * Runs [send] once every earlier answer to that phone has ended: who came first goes first. The
+     * wait has an end, so a phone that asks often and never confirms holds its places for answers
+     * for a short time only.
      */
     private suspend fun inTurn(to: RadioId, send: suspend (Long) -> ReticulumSend): ReticulumSend {
-        var isMine = takeTurn(to)
-        val timeoutMs = if (isMine) ANSWER_TIMEOUT_MS else LATE_ANSWER_TIMEOUT_MS
+        val mine = Turn(to)
+        val isFree = turns.getAndUpdate { it + mine }.none { it.to == to }
         try {
-            if (!isMine) {
-                withTimeoutOrNull(TURN_TIMEOUT) {
-                    answering.first {
-                        isMine = takeTurn(to)
-                        isMine
-                    }
-                }
-            }
-            return if (isMine) send(timeoutMs) else ReticulumSend.NO_LINK
+            val isMine = isFree || withTimeoutOrNull(TURN_TIMEOUT) { turns.first { all -> all.first { it.to == to } === mine } } != null
+            if (!isMine) return ReticulumSend.NO_LINK
+            return send(if (isFree) ANSWER_TIMEOUT_MS else LATE_ANSWER_TIMEOUT_MS)
         } finally {
-            if (isMine) answering.update { it - to }
-        }
-    }
-
-    private fun takeTurn(to: RadioId): Boolean {
-        while (true) {
-            val now = answering.value
-            if (to in now) return false
-            if (answering.compareAndSet(now, now + to)) return true
+            turns.update { it - mine }
         }
     }
 

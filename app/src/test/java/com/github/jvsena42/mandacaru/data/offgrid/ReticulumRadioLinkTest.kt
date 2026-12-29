@@ -2,9 +2,14 @@ package com.github.jvsena42.mandacaru.data.offgrid
 
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.REGION_UNSET
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
@@ -12,12 +17,14 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
 import com.github.jvsena42.mandacaru.fakes.FakeRNode
+import com.github.jvsena42.mandacaru.fakes.FakeRadioLink
 import com.github.jvsena42.mandacaru.fakes.FakeReticulum
 import com.github.jvsena42.mandacaru.fakes.FakeSecretBox
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.github.jvsena42.mandacaru.fakes.mesh
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -376,6 +383,21 @@ class ReticulumRadioLinkTest {
     fun `fee rates that go out as late as they can still reach a sender that waits for them`() =
         ratesBehind(ReticulumRadioLink.TURN_TIMEOUT.inWholeMilliseconds - ReticulumRadioLink.ANSWER_TIMEOUT_MS - 1)
 
+    @Test
+    fun `an answer that waits goes before one that comes the moment the turn is free`() = runTest {
+        whileCallsAreHeld { link, calls ->
+            val status = launch { link.answer(PHONE, byteArrayOf(1)) }
+            runCurrent()
+            launch { link.answer(PHONE, byteArrayOf(2)) }
+            runCurrent()
+            // Runs right where the first one ends, before the one that waits for it hears of it.
+            status.invokeOnCompletion { launch(start = CoroutineStart.UNDISPATCHED) { link.answer(PHONE, byteArrayOf(3)) } }
+            calls.letGo()
+            runCurrent()
+            assertEquals(listOf<Byte>(1, 2, 3), exit.sent.map { it.second.single() })
+        }
+    }
+
     /** A status takes all its time, then the answer to another ask takes [betweenMs], then the fee rates go. */
     private fun ratesBehind(betweenMs: Long) = runTest {
         whileCallsAreHeld { link, calls ->
@@ -394,8 +416,23 @@ class ReticulumRadioLinkTest {
             calls.letGo()
             runCurrent()
             assertEquals(3, exit.sent.size)
-            assertTrue("$latest", latest <= link.feeRatesWaitMs)
+            assertTrue("rates heard $latest ms after the status", areRatesTaken(link.feeRatesWaitMs, latest))
         }
+    }
+
+    /** Whether a sender that waits for [waitMs] takes fee rates that come [afterMs] after the status. */
+    private suspend fun TestScope.areRatesTaken(waitMs: Long, afterMs: Long): Boolean {
+        val radio = FakeRadioLink()
+        val slow = object : RadioLink by radio {
+            override val feeRatesWaitMs = waitMs
+        }
+        val network = OffgridNetwork.BITCOIN
+        val asked = async { OffgridSender(slow, network, newAttempt = { 1 }).askStatus(PHONE) }
+        runCurrent()
+        radio.receive(PHONE, OffgridCodec.encode(OffgridMessage.Status(1, network.code)))
+        advanceTimeBy(afterMs)
+        radio.receive(PHONE, OffgridCodec.encode(OffgridMessage.FeeRates(1, network.code, 25, 9, 3, 1, 60)))
+        return (asked.await() as OffgridSender.ExitStatus.Answered).feeRates != null
     }
 
     /** Runs [test] on an exit that is ready, with every call to the library waiting until it is let go. */
