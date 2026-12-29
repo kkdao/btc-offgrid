@@ -4,6 +4,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitCheck
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.RadioHolds
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
@@ -101,6 +102,8 @@ class SendViewModel(
     private val exitId: Flow<RadioId?> = flowOf(null),
     /** Whether this phone's radio is connected now. */
     private val isRadioConnected: Flow<Boolean> = flowOf(false),
+    /** What keeps a send from going out although the radio is connected. */
+    private val radioHolds: Flow<RadioHolds> = flowOf(RadioHolds()),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -125,6 +128,7 @@ class SendViewModel(
         viewModelScope.launch { canAskExit.collect { can -> _uiState.update { it.copy(canAskExit = can) } } }
         viewModelScope.launch { isExit.collect { on -> _uiState.update { it.copy(isExit = on) } } }
         viewModelScope.launch { isRadioConnected.collect { on -> _uiState.update { it.copy(isRadioConnected = on) } } }
+        viewModelScope.launch { radioHolds.collect { holds -> _uiState.update { it.copy(radioHolds = holds) } } }
         viewModelScope.launch { exitId.collect { exit -> _uiState.update { it.copy(isExitPicked = exit != null) } } }
         exitChecker?.let { checker ->
             viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
@@ -857,6 +861,7 @@ data class SendUiState(
     /** The last check of the exit picked now, through the radio picked now, or null. */
     val exitCheck: ExitCheck? = null,
     val isRadioConnected: Boolean = false,
+    val radioHolds: RadioHolds = RadioHolds(),
     val isExitPicked: Boolean = false,
     /** The send being asked about by radio, one at a time, or null. */
     val askingConfirmTxid: String? = null,

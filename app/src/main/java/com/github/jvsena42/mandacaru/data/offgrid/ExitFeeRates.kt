@@ -56,6 +56,11 @@ class ExitFeeRates(
         _last.update { heard -> heard?.takeUnless { it.exitId == exitId } }
     }
 
+    /** Drops what any exit sent. */
+    fun clearAll() {
+        _last.value = null
+    }
+
     /** The offer from the last rates at this moment, or null; read again on every use. */
     fun offerNow(): ExitRateOffer? = exitRateOffer(_last.value, elapsedMs())
 

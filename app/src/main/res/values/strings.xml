@@ -487,9 +487,11 @@
     <string name="ready_optional">You can build and sign without these. They are needed only to send.</string>
     <string name="ready_radio_on">Radio connected</string>
     <string name="ready_radio_off">Radio not connected. Connect it on the Radio tab.</string>
+    <string name="ready_radio_no_region">The radio has no region set, so it does not send. Set it on the Radio tab.</string>
     <string name="ready_exit_answered">The exit answered at %1$s</string>
     <string name="ready_exit_none">No exit picked. Pick one on the Radio tab.</string>
-    <string name="ready_exit_needs_radio">The exit can be asked once the radio is connected.</string>
+    <string name="ready_exit_needs_radio">The exit can be asked once the radio is ready.</string>
+    <string name="ready_exit_new_key">The exit\'s key has changed. Check it on the Radio tab.</string>
     <string name="ready_exit_asking">Asking the exit now</string>
     <string name="ready_exit_silent">The exit has not answered yet. Tap Ask the exit for fee rates.</string>
     <string name="ready_network_same">The exit\'s node runs on this phone\'s network</string>

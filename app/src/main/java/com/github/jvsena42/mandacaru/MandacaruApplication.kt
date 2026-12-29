@@ -7,6 +7,7 @@ import android.app.Application
 import android.content.Context
 import android.os.SystemClock
 import com.github.jvsena42.mandacaru.domain.floresta.WalletSearch
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.radioHolds
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
@@ -18,6 +19,7 @@ import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.GeoIpDatabaseRepository
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import com.github.jvsena42.mandacaru.data.PreferencesDataSourceImpl
 import com.github.jvsena42.mandacaru.data.WalletDescriptorRepository
 import com.github.jvsena42.mandacaru.data.floresta.FlorestaDaemonImpl
@@ -221,6 +223,12 @@ val presentationModule = module {
             },
             isExit = offgrid.exitMode,
             isRadioConnected = get<RadioLink>().state.map { it == RadioState.Connected },
+            // The kept keys are read here too: nothing else may have read them yet.
+            radioHolds = radioHolds(
+                link = get(),
+                knownKeys = get<ExitKeys>().let { keys -> keys.known.onStart { runSuspendCatching { keys.load() } } },
+                exitId = offgrid.exitId,
+            ),
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }

@@ -6,6 +6,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.exitRateOffer
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridSender
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.RadioHolds
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.exitCheckOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -42,7 +43,22 @@ class SendReadinessTest {
     @Test
     fun `what the exit said does not count while the radio is not connected`() {
         val lines = readiness(ready.copy(isRadioConnected = false), nowMs = 0L)
-        assertEquals(listOf(ReadyLine.RADIO_OFF, ReadyLine.EXIT_NEEDS_RADIO, ReadyLine.NETWORK_UNKNOWN), lines.take(3))
+        // The rates it sent stay for their half hour: this radio can only be out of reach for now.
+        assertEquals(
+            listOf(ReadyLine.RADIO_OFF, ReadyLine.EXIT_NEEDS_RADIO, ReadyLine.NETWORK_UNKNOWN, ReadyLine.RATES_HERE), lines,
+        )
+    }
+
+    @Test
+    fun `a radio with no region set is not ready, whatever the exit said before`() {
+        val lines = readiness(ready.copy(radioHolds = RadioHolds(isRegionMissing = true)), nowMs = 0L)
+        assertEquals(listOf(ReadyLine.RADIO_NO_REGION, ReadyLine.EXIT_NEEDS_RADIO, ReadyLine.NETWORK_UNKNOWN), lines.take(3))
+    }
+
+    @Test
+    fun `an exit with another key than before is not ready, whatever it said before`() {
+        val lines = readiness(ready.copy(radioHolds = RadioHolds(isExitKeyChanged = true)), nowMs = 0L)
+        assertEquals(listOf(ReadyLine.RADIO_ON, ReadyLine.EXIT_NEW_KEY, ReadyLine.NETWORK_UNKNOWN), lines.take(3))
     }
 
     @Test

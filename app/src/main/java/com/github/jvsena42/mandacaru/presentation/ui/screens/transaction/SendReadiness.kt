@@ -33,9 +33,11 @@ import kotlin.math.roundToLong
 internal enum class ReadyLine(val text: Int, val isOk: Boolean) {
     RADIO_ON(R.string.ready_radio_on, true),
     RADIO_OFF(R.string.ready_radio_off, false),
+    RADIO_NO_REGION(R.string.ready_radio_no_region, false),
     EXIT_ANSWERED(R.string.ready_exit_answered, true),
     EXIT_NONE(R.string.ready_exit_none, false),
     EXIT_NEEDS_RADIO(R.string.ready_exit_needs_radio, false),
+    EXIT_NEW_KEY(R.string.ready_exit_new_key, false),
     EXIT_ASKING(R.string.ready_exit_asking, false),
     EXIT_SILENT(R.string.ready_exit_silent, false),
     NETWORK_SAME(R.string.ready_network_same, true),
@@ -48,15 +50,23 @@ internal enum class ReadyLine(val text: Int, val isOk: Boolean) {
 /**
  * What a send by radio needs, as things stand at [nowMs]. It only informs: a transaction can be
  * built and signed with none of it, and the exit's answer to the send itself still decides.
- * What the exit said counts only while the radio it would be sent through is connected.
+ * What the exit said counts only while the radio is connected with a region set, and while the
+ * exit has the key kept for it: nothing goes out otherwise.
  */
 internal fun readiness(uiState: SendUiState, nowMs: Long): List<ReadyLine> {
-    val check = uiState.exitCheck?.takeIf { uiState.isRadioConnected && it.isAnswered }
+    val isRadioReady = uiState.isRadioConnected && !uiState.radioHolds.isRegionMissing
+    val isKeyChanged = uiState.radioHolds.isExitKeyChanged
+    val check = uiState.exitCheck?.takeIf { isRadioReady && !isKeyChanged && it.isAnswered }
     return listOf(
-        if (uiState.isRadioConnected) ReadyLine.RADIO_ON else ReadyLine.RADIO_OFF,
+        when {
+            !uiState.isRadioConnected -> ReadyLine.RADIO_OFF
+            isRadioReady -> ReadyLine.RADIO_ON
+            else -> ReadyLine.RADIO_NO_REGION
+        },
         when {
             !uiState.isExitPicked -> ReadyLine.EXIT_NONE
-            !uiState.isRadioConnected -> ReadyLine.EXIT_NEEDS_RADIO
+            !isRadioReady -> ReadyLine.EXIT_NEEDS_RADIO
+            isKeyChanged -> ReadyLine.EXIT_NEW_KEY
             uiState.isAskingExit -> ReadyLine.EXIT_ASKING
             check != null -> ReadyLine.EXIT_ANSWERED
             else -> ReadyLine.EXIT_SILENT

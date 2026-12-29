@@ -306,16 +306,55 @@ class SendViewModelTest {
                 ),
             ),
         )
+        s.link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.FeeRates(
+                    ask.attempt, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN.code, 25, 9, 3, 1, 60,
+                ),
+            ),
+        )
         advanceTimeBy(600_000)
         runCurrent()
         assertTrue(s.vm.uiState.value.exitCheck!!.isAnswered)
-        val said = s.vm.uiState.value.exitAskText
-        assertTrue(said.isNotEmpty())
+        assertTrue(s.vm.uiState.value.exitAskText.isNotEmpty())
+        assertEquals(EXIT_ID, s.rates.last.value?.exitId)
 
         s.radioScope.launch { s.checker.radioChanged() }
         runCurrent()
         assertEquals(null, s.vm.uiState.value.exitCheck)
-        assertEquals(said, s.vm.uiState.value.exitAskText)
+        assertEquals("", s.vm.uiState.value.exitAskText)
+        assertEquals(null, s.rates.last.value)
+        s.end()
+    }
+
+    @Test
+    fun `an answer of the exit through the radio before is not taken after another one was picked`() = runTest(dispatcher) {
+        val s = AskSetup()
+        // The send of the ask ends, and its answer comes, only after the other radio was picked.
+        s.holdStatusAsks()
+        runCurrent()
+        s.radioScope.launch { s.checker.check() }
+        runCurrent()
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(s.link.sent.last().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.StatusAsk
+        s.radioScope.launch { s.checker.radioChanged() }
+        runCurrent()
+        s.link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Status(
+                    ask.attempt, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN.code,
+                ),
+            ),
+        )
+        s.held.complete(Unit)
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertFalse(s.checker.isChecking.value)
+        assertEquals("", s.vm.uiState.value.exitAskText)
+        assertEquals(null, s.checker.last.value)
+        assertEquals(null, s.rates.last.value)
         s.end()
     }
 

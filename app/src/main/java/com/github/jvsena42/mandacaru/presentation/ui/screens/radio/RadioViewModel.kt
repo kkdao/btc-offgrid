@@ -99,12 +99,11 @@ class RadioViewModel(
     private val knownKeys = exitKeys?.known ?: MutableStateFlow(emptyMap())
 
     private val radio = combine(link.state, link.ownRadio, link.nodes, knownKeys, settings.exitId) { state, own, nodes, keys, exit ->
-        val seen = nodes.firstOrNull { it.id == exit }?.key?.ifEmpty { null }
         RadioUiState(
             radioState = state,
             ownRadio = own,
             nodes = nodes,
-            changedExitKey = seen?.takeIf { keys[exit] != null && keys[exit] != it },
+            changedExitKey = changedExitKey(nodes, keys, exit),
         )
     }
 

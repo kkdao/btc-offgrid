@@ -107,13 +107,24 @@ class ExitChecker(
      * Another radio was picked for this phone, or none. An ask that still runs left through the
      * radio before and gets no answer through this one, so it is stopped and has ended when this
      * returns: the exit can be checked again at once. The change itself counts at once, before
-     * that wait, so nothing else that was asked through the radio before is taken meanwhile.
+     * that wait, so nothing else that was asked through the radio before is taken meanwhile. What
+     * an exit said before, its last check and its fee rates, is dropped too: through this radio it
+     * can be out of reach.
      */
     suspend fun radioChanged() {
         _radioChanges.update { it + 1 }
+        dropAll()
         withContext(NonCancellable) {
-            gate.withLock { running?.job?.cancelAndJoin() }
+            gate.withLock {
+                running?.job?.cancelAndJoin()
+                dropAll()
+            }
         }
+    }
+
+    private fun dropAll() {
+        exitRates?.clearAll()
+        _last.value = null
     }
 
     private suspend fun ask(exit: RadioId) {
@@ -123,6 +134,8 @@ class ExitChecker(
             val askedAt = _radioChanges.value
             val mine = runSuspendCatching { settings.network() }.getOrNull()
             val status = OffgridSender(link, mine ?: OffgridNetwork.BITCOIN).askStatus(exit)
+            // Another radio was picked while the exit was asked: the answer came through the one before.
+            if (_radioChanges.value != askedAt) return
             val answered = status as? OffgridSender.ExitStatus.Answered
             val rates = answered?.feeRates
             when {
