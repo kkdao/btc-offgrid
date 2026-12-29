@@ -225,29 +225,37 @@ def check_radio_tab():
 
 
 def scroll_to(words):
-    """Finds words anywhere on a long tab, from its top."""
+    """Finds words anywhere on a long tab, from its top, where the bar of tabs doesn't cover them."""
     width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
     for _ in range(6):
         shell(f"input swipe {width // 2} {height // 3} {width // 2} {height * 3 // 4} 200")
     time.sleep(1)
     for _ in range(10):
-        if find(words):
+        node = find(words)
+        if node and height // 20 < node[3] < height * 4 // 5:
             return
         shell(f"input swipe {width // 2} {height * 2 // 3} {width // 2} {height * 5 // 12} 300")
         time.sleep(1)
     stop(f'"{words}" is nowhere on the tab')
 
 
+def picked_kind():
+    """The kind of radio marked on screen: its name comes right after the mark."""
+    words = [node[0].strip() for node in screen()]
+    return words[words.index("(*)") + 1] if "(*)" in words else None
+
+
 def check_radio_kind():
     """The other kind of radio is picked, applies after the restart, and back."""
+    restart = "[ restart the app now ]"
     for kind in ("Reticulum", "Meshtastic"):
         scroll_to(kind)
         tap(kind)
         scroll_to("The new choice applies after a restart.")
-        scroll_to("restart the app now")
+        scroll_to(restart)
         keep("new-pick-" + kind.lower())
         before = app_process()
-        tap("restart the app now")
+        tap(restart)
         end = time.time() + 60
         while app_process() in ("", before):
             if time.time() > end:
@@ -258,8 +266,9 @@ def check_radio_kind():
         tap("Radio", kind="TextView")
         wait_for("radio", kind="TextView")
         keep("new-with-" + kind.lower())
-        scroll_to(kind)
-        if find("The new choice applies after a restart."):
+        # The panel under the choice: with it on screen, a line that asks for a restart would be too.
+        scroll_to("exit to send to")
+        if picked_kind() != kind or find("The new choice applies after a restart.") or find(restart):
             stop(f"{kind} was picked and is not in use after the restart")
 
 
