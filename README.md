@@ -64,6 +64,7 @@ broadcasts the transaction and answers with its id. That phone is the
   | Radio | Price each | Details | Tested with the app |
   |---|---|---|---|
   | **LILYGO T-Echo** | about US$50 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/techo/) | ✅ Yes |
+  | **Heltec V3** | about US$27 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/heltec-automation/lora32/) | ✅ Yes, by [ForrestHODL](https://www.youtube.com/watch?v=SQUGZFG0P14) |
   | **LILYGO T-Beam** | about US$35 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tbeam/) | Not yet |
   | **LILYGO T-Deck Plus** | about US$80 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/tdeck/) | Not yet |
   | **LILYGO T3-S3** | about US$20 | [Pictures and specs](https://meshtastic.org/docs/hardware/devices/lilygo/lora/) | Not yet |
