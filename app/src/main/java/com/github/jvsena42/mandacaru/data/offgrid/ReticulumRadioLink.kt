@@ -100,7 +100,7 @@ class ReticulumRadioLink(
 
     override val stamper: Stamper = Stamper()
     override val mayHaveOldExits: Boolean = false
-    override val feeRatesWaitMs: Long = ANSWER_TIMEOUT_MS + LATE_ANSWER_TIMEOUT_MS
+    override val feeRatesWaitMs: Long = TURN_TIMEOUT.inWholeMilliseconds + LATE_ANSWER_TIMEOUT_MS
     override val regions: List<String> = RNodeSettings.BY_REGION.keys.toList()
 
     /** A radio that is connected. It is off while [region] is null. */

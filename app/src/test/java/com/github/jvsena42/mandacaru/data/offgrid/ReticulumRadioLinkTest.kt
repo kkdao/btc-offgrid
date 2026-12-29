@@ -365,11 +365,30 @@ class ReticulumRadioLinkTest {
             assertTrue(answers.all { it.isCompleted && it.await() == SendResult.Delivered })
             assertEquals(2, exit.sent.size)
             assertEquals(ReticulumRadioLink.LATE_ANSWER_TIMEOUT_MS, library.timeoutMs)
-            assertEquals(
-                "a sender waits for the second one as long as both can take",
-                ReticulumRadioLink.ANSWER_TIMEOUT_MS + ReticulumRadioLink.LATE_ANSWER_TIMEOUT_MS,
-                link.feeRatesWaitMs,
-            )
+        }
+    }
+
+    @Test
+    fun `a sender waits for fee rates as long as they can take, also when another answer goes first`() = runTest {
+        whileCallsAreHeld { link, calls ->
+            val start = testScheduler.currentTime
+            var latest = 0L
+            library.onSend = {
+                latest = testScheduler.currentTime + library.timeoutMs - start
+                ReticulumSend.DELIVERED
+            }
+            // The status, its fee rates and the answer to another ask.
+            repeat(3) { launch { link.answer(PHONE, byteArrayOf(it.toByte())) } }
+            advanceTimeBy(ReticulumRadioLink.ANSWER_TIMEOUT_MS)
+            calls.letGo()
+            calls.isHeld = true
+            // The second one takes until right before the last one gives up its wait.
+            advanceTimeBy(ReticulumRadioLink.TURN_TIMEOUT.inWholeMilliseconds - ReticulumRadioLink.ANSWER_TIMEOUT_MS - 1)
+            assertEquals(1, exit.sent.size)
+            calls.letGo()
+            runCurrent()
+            assertEquals(3, exit.sent.size)
+            assertTrue("$latest", latest in ReticulumRadioLink.TURN_TIMEOUT.inWholeMilliseconds..link.feeRatesWaitMs)
         }
     }
 

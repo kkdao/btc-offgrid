@@ -44,7 +44,7 @@ interface RadioLink {
 
     /**
      * How long an exit's fee rates can take to come once its status was heard. Longer on a link
-     * where an exit sends them only when the status before them is confirmed or given up.
+     * where an exit sends them only when each answer before them is confirmed or given up.
      */
     val feeRatesWaitMs: Long get() = OffgridSender.FEE_RATES_WAIT_MS
 
