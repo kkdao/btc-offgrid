@@ -20,7 +20,8 @@ import com.github.jvsena42.mandacaru.data.wallet.SpendableCheck
 import com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor
 import com.github.jvsena42.mandacaru.data.wallet.bdkNetworkNamed
 import org.bitcoindevkit.Network
-import com.github.jvsena42.mandacaru.domain.floresta.WalletBirthday
+import com.github.jvsena42.mandacaru.domain.floresta.WalletSearch
+import com.github.jvsena42.mandacaru.domain.floresta.walletYear
 import com.github.jvsena42.mandacaru.domain.geoip.isPeerFlagsEnabled
 import com.github.jvsena42.mandacaru.domain.logs.LogExport
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.AddNodeCommand
@@ -40,8 +41,10 @@ import com.github.jvsena42.mandacaru.domain.wallet.DescriptorUtils
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlow
 import com.github.jvsena42.mandacaru.presentation.utils.EventFlowImpl
 import com.github.jvsena42.mandacaru.presentation.utils.PeerAddressValidator
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import com.github.jvsena42.mandacaru.presentation.utils.removeSpaces
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +81,9 @@ class SettingsViewModel(
     private val savedWallets: SavedWallets = SavedWallets(preferencesDataSource),
     /** Whether the running node has a Tor proxy, so it can reach a .onion peer. */
     private val canReachOnion: () -> Boolean = { false },
+    /** Shared with the service that runs the searches. */
+    private val walletSearch: WalletSearch = WalletSearch(preferencesDataSource),
+    private val restarts: RestartRequests = RestartRequests(),
 ) : ViewModel(), EventFlow<SettingsEvents> by EventFlowImpl() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -90,10 +96,7 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
-            val birthdayYear = preferencesDataSource
-                .getString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "")
-                .toIntOrNull()
-                ?: WalletBirthday.DEFAULT_YEAR
+            val birthdayYear = preferencesDataSource.walletYear()
             val useAlsoMobileData = preferencesDataSource
                 .getBoolean(PreferenceKeys.USE_ALSO_MOBILE_DATA, false)
             val enableAdvancedFeatures = preferencesDataSource.isAdvancedFeaturesEnabled()
@@ -338,8 +341,7 @@ class SettingsViewModel(
                 action.enabled
             )
             _uiState.update { it.copy(useAlsoMobileData = action.enabled, isLoading = true) }
-            delay(RESTART_PAUSE)
-            viewModelScope.sendEvent(SettingsEvents.OnNetworkPolicyChanged)
+            restarts.askSoon()
         }
     }
 
@@ -360,24 +362,20 @@ class SettingsViewModel(
         viewModelScope.launch { appUpdateRepository.refresh(force = true) }
     }
 
-    private suspend fun searchFromAndRestart(year: Int) {
-        val isKept = runSuspendCatching {
-            // The birthday is where Floresta starts rescans from, but it does not
-            // rescan already loaded descriptors when it changes. Without this
-            // flag an earlier birthday would not bring the older history in.
-            // Kept first: with the year alone the older coins would never be looked for.
-            preferencesDataSource.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, true)
-            preferencesDataSource.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, year.toString())
-        }.isSuccess
-        if (!isKept) {
+    /**
+     * The birthday is where Floresta starts rescans from, but it does not rescan already loaded
+     * descriptors when it changes, so a search is asked for with it. Not stopped half way when the
+     * screen goes: the node would run on with the year before.
+     */
+    private suspend fun searchFromAndRestart(year: Int) = withContext(NonCancellable) {
+        if (runSuspendCatching { walletSearch.askFrom(year) }.isFailure) {
             _uiState.update { it.copy(snackBarMessage = YEAR_NOT_KEPT, pendingBirthdayYear = null, isLoading = false) }
-            return
+            return@withContext
         }
         _uiState.update {
             it.copy(walletBirthdayYear = year, pendingBirthdayYear = null, loadFromYear = null, isLoading = true)
         }
-        delay(RESTART_PAUSE)
-        viewModelScope.sendEvent(SettingsEvents.OnBirthdayChanged)
+        restarts.askSoon()
     }
 
     fun handleNetworkSelected(action: SettingsAction.OnNetworkSelected) {
@@ -390,8 +388,7 @@ class SettingsViewModel(
             )
             _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
             updateElectrumAddress()
-            delay(RESTART_PAUSE)
-            viewModelScope.sendEvent(SettingsEvents.OnNetworkChanged)
+            restarts.askSoon()
         }
     }
 
@@ -430,8 +427,7 @@ class SettingsViewModel(
         viewModelScope.launch(dispatchers.io) {
             preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
             updateElectrumAddress()
-            delay(RESTART_PAUSE)
-            viewModelScope.sendEvent(SettingsEvents.OnElectrumPortChanged)
+            restarts.askSoon()
         }
     }
 
@@ -718,7 +714,6 @@ class SettingsViewModel(
          * Long enough to see the setting took before the app restarts to use it. The setting is
          * already on disk when the pause starts, so this is only for the eye.
          */
-        private val RESTART_PAUSE = 1.seconds
         private const val TAG = "SettingsViewModel"
         private const val VALIDATION_DEBOUNCE_MS = 500L
         private const val RESCAN_POLL_INTERVAL_MS = 3000L

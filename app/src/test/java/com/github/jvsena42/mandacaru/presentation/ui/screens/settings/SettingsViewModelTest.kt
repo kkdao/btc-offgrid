@@ -1,5 +1,9 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.settings
 
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import android.content.Context
 import com.github.jvsena42.mandacaru.common.CoroutineDispatchers
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
@@ -42,6 +46,7 @@ class SettingsViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private lateinit var rpc: FakeFlorestaRpc
     private lateinit var preferences: FakePreferences
+    private val restarts = RestartRequests()
     private lateinit var appUpdateRepository: FakeAppUpdateRepository
     private lateinit var descriptorScanner: FakeDescriptorQrScanner
     private lateinit var walletDescriptorRepository: FakeWalletDescriptorRepository
@@ -75,6 +80,7 @@ class SettingsViewModelTest {
             logFile = { null },
             exitMode = exitMode,
             dispatchers = CoroutineDispatchers(io = dispatcher, default = dispatcher),
+            restarts = restarts,
         )
         // runCurrent (not advanceUntilIdle): observeRescanState is an infinite delay loop
         // that would never let advanceUntilIdle return; runCurrent parks it at the first delay.
@@ -382,6 +388,44 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `the restart for an older year is asked for with nobody on the page, and after the page has gone`() = runTest(dispatcher) {
+        val vm = loadWithYear(2019, Result.success(JSONObject()))
+        assertEquals("2019", searchedFrom())
+        var asks = 0
+        val reader = launch { restarts.asked.collect { asks++ } }
+        runCurrent()
+        assertEquals(0, asks)
+        // The app was closed in the second between the save and the restart.
+        vm.viewModelScope.cancel()
+        advanceTimeBy(RESTART_HOLD_MS)
+        runCurrent()
+        assertEquals(1, asks)
+        reader.cancel()
+    }
+
+    @Test
+    fun `every other setting the node starts with asks for a restart too`() = runTest(dispatcher) {
+        val changes = listOf<(SettingsViewModel) -> Unit>(
+            { it.onAction(SettingsAction.OnNetworkSelected("SIGNET")) },
+            { it.onAction(SettingsAction.OnToggleMobileData(true)) },
+            {
+                it.onAction(SettingsAction.OnElectrumPortChanged("50002"))
+                it.onAction(SettingsAction.OnClickApplyElectrumPort)
+            },
+        )
+        for (change in changes) {
+            preferences = FakePreferences()
+            val vm = buildViewModel()
+            change(vm)
+            runCurrent()
+            advanceTimeBy(RESTART_HOLD_MS)
+            runCurrent()
+            assertEquals(Unit, withTimeoutOrNull(1) { restarts.asked.first() })
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
     fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = runTest(dispatcher) {
         // Refused, then no answer at all.
         for (result in listOf(Result.failure<JSONObject>(Exception("Invalid descriptor")), null)) {
@@ -500,6 +544,7 @@ class SettingsViewModelTest {
 
     private companion object {
         const val LOADING_HOLD_MS = 2_001L
+        const val RESTART_HOLD_MS = 1_001L
         const val DESCRIPTOR =
             "wpkh([73c5da0a/84h/1h/0h]tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M/0/*)"
         const val ZPUB =

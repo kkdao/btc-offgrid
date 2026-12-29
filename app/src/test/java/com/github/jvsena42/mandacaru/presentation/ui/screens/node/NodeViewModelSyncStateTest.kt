@@ -77,6 +77,15 @@ class NodeViewModelSyncStateTest {
     }
 
     @Test
+    fun `a search owed on mainnet does not hold back signet`() {
+        preferences.setBooleanNow(PreferenceKeys.WALLET_NEEDS_RESCAN, true)
+        preferences.setStringNow(PreferenceKeys.CURRENT_NETWORK, "SIGNET")
+        rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
+
+        assertFalse(buildViewModelAndPoll().walletRescanPending)
+    }
+
+    @Test
     fun `the same state without a pending rescan is fully synced`() {
         rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
 

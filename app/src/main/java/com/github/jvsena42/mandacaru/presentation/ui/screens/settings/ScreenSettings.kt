@@ -125,7 +125,6 @@ import java.time.Year
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun ScreenSettings(
-    restartApplication: () -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
     onOpenLogs: () -> Unit = {},
@@ -136,7 +135,6 @@ fun ScreenSettings(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val torState by torViewModel.uiState.collectAsState()
-    val currentRestartApplication by rememberUpdatedState(restartApplication)
     val currentOnOpenLogs by rememberUpdatedState(onOpenLogs)
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -154,10 +152,6 @@ fun ScreenSettings(
     LaunchedEffect(viewModel.eventFlow) {
         viewModel.eventFlow.collect { event ->
             when (event) {
-                is SettingsEvents.OnNetworkChanged -> currentRestartApplication()
-                is SettingsEvents.OnNetworkPolicyChanged -> currentRestartApplication()
-                is SettingsEvents.OnBirthdayChanged -> currentRestartApplication()
-                is SettingsEvents.OnElectrumPortChanged -> currentRestartApplication()
                 is SettingsEvents.OnExportLogs -> {
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"

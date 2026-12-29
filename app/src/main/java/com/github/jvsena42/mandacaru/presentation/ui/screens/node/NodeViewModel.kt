@@ -21,6 +21,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.computeHeaderSyncProgress
 import com.github.jvsena42.mandacaru.domain.floresta.computeRescanProgressDecimal
 import com.github.jvsena42.mandacaru.domain.floresta.hasUtreexoServiceFlag
 import com.github.jvsena42.mandacaru.domain.floresta.isLikelyStalled
+import com.github.jvsena42.mandacaru.domain.floresta.isWalletSearchOwed
 import com.github.jvsena42.mandacaru.domain.geoip.PeerCountryLookup
 import com.github.jvsena42.mandacaru.domain.settings.isAdvancedFeaturesEnabled
 import com.github.jvsena42.mandacaru.domain.settings.torRoute
@@ -92,8 +93,7 @@ class NodeViewModel(
         // once the chain has been at the tip for a grace window. Until it
         // does, the wallet still has history to find and we must not claim
         // to be fully synced.
-        val rescanPending = preferencesDataSource
-            .getBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
+        val rescanPending = preferencesDataSource.isWalletSearchOwed()
         _uiState.update {
             it.copy(enableAdvancedFeatures = enabled, walletRescanPending = rescanPending)
         }

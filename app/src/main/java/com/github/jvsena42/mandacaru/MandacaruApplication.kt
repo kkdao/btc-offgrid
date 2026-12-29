@@ -6,6 +6,8 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import android.app.Application
 import android.content.Context
 import android.os.SystemClock
+import com.github.jvsena42.mandacaru.domain.floresta.WalletSearch
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
@@ -159,6 +161,8 @@ val presentationModule = module {
             exitMode = get<OffgridSettings>().exitMode,
             isSenderOnly = get<OffgridSettings>()::isSenderOnly,
             canReachOnion = get<FlorestaDaemon>().let { daemon -> { daemon.runningTorRoute() != null } },
+            walletSearch = get(),
+            restarts = get(),
         )
     }
     viewModel {
@@ -296,6 +300,8 @@ val dataModule = module {
     }
     single { OffgridSettings(preferences = get(), kind = get<RadioChoice>().inUse) }
     single { ExitKeys(preferences = get()) }
+    single { WalletSearch(preferences = get()) }
+    single { RestartRequests() }
     single { RadioNames(preferences = get()) }
     single<RadioLink> {
         when (get<RadioChoice>().inUse) {

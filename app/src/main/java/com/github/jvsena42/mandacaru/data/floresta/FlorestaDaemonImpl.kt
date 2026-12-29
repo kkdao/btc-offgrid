@@ -12,6 +12,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
 import com.github.jvsena42.mandacaru.domain.floresta.SnapshotCodec
 import com.github.jvsena42.mandacaru.domain.floresta.WalletBirthday
+import com.github.jvsena42.mandacaru.domain.floresta.walletYear
 import com.github.jvsena42.mandacaru.domain.model.Constants
 import com.github.jvsena42.mandacaru.domain.settings.ELECTRUM_HOST
 import com.github.jvsena42.mandacaru.domain.settings.TorRoute
@@ -54,7 +55,8 @@ class FlorestaDaemonImpl(
                 .getString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
                 .takeIf { it.isNotEmpty() }
             val network = pickedNetwork()
-            val filtersStartHeight = filtersStartHeightFor(network)
+            val walletYear = walletYearFor(network)
+            val filtersStartHeight = walletYear?.let(WalletBirthday::bitcoinHeightForYear)
             val userAgent = "/Floresta:${Constants.FLORESTA_VERSION}/"
             val builtinSnapshotJson = builtinSnapshotFor(network)
             val startupSnapshotJson: String? = pendingSnapshot ?: builtinSnapshotJson
@@ -100,7 +102,7 @@ class FlorestaDaemonImpl(
             Log.i(TAG, "start: Floresta running (snapshotSource=$snapshotSource)")
             isRunning = true
             // Only a started node gets broadcasts: after a failed start another may own its port.
-            runningNode = RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE), electrumAddress)
+            runningNode = RunningNode(network.name, rpcPort, File(effectiveDataDir, RPC_COOKIE_FILE), electrumAddress, walletYear)
         }.onFailure { e ->
             Log.e(TAG, "start error: ", e)
             // runningDataDir stays: a start can fail after the node's RPC server is already
@@ -115,14 +117,8 @@ class FlorestaDaemonImpl(
         runningTorRoute = torRoute
     }
 
-    private suspend fun filtersStartHeightFor(network: FlorestaNetwork): Int? {
-        if (network != FlorestaNetwork.BITCOIN) return null
-        val year = preferencesDataSource
-            .getString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "")
-            .toIntOrNull()
-            ?: WalletBirthday.DEFAULT_YEAR
-        return WalletBirthday.bitcoinHeightForYear(year)
-    }
+    private suspend fun walletYearFor(network: FlorestaNetwork): Int? =
+        if (network == FlorestaNetwork.BITCOIN) preferencesDataSource.walletYear() else null
 
     override suspend fun stop() {
         lifecycle.withLock { stopLocked() }

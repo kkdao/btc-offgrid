@@ -37,7 +37,8 @@ interface FlorestaDaemon {
 
 /**
  * One started node: the network setting name it runs, the RPC port it listens on, the cookie
- * it writes and its Electrum server's host:port. Read together, so a request checked against
+ * it writes, its Electrum server's host:port and the year it looks for coins from, null on a
+ * network with no such year. Read together, so a request checked against
  * [network] goes to that same node.
  */
 data class RunningNode(
@@ -45,4 +46,5 @@ data class RunningNode(
     val rpcPort: String,
     val cookieFile: File,
     val electrumAddress: String = "",
+    val walletYear: Int? = null,
 )

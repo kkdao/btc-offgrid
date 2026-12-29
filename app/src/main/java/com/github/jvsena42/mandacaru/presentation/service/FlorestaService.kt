@@ -33,6 +33,8 @@ import com.github.jvsena42.mandacaru.domain.floresta.UtreexoBridgeAutoConnect
 import com.github.jvsena42.mandacaru.domain.floresta.RescanCompletionTracker
 import com.github.jvsena42.mandacaru.domain.floresta.RescanOutcome
 import com.github.jvsena42.mandacaru.domain.floresta.WalletRescanGate
+import com.github.jvsena42.mandacaru.domain.floresta.WalletSearch
+import com.github.jvsena42.mandacaru.domain.floresta.isWalletSearchOwed
 import com.github.jvsena42.mandacaru.domain.floresta.computeFilterSyncDecimal
 import com.github.jvsena42.mandacaru.domain.floresta.computeHeaderSyncProgress
 import com.github.jvsena42.mandacaru.domain.floresta.computeRescanProgressDecimal
@@ -84,6 +86,9 @@ class FlorestaService : Service() {
     private val walletRescanGate = WalletRescanGate()
     private val rescanCompletion = RescanCompletionTracker()
     private val rescanInFlight = AtomicBoolean(false)
+    private val walletSearch: WalletSearch by inject()
+    /** The year the node that was last asked to search was started with. */
+    @Volatile private var searchedFrom: Int? = null
 
     companion object {
         private const val TAG = "FlorestaService"
@@ -321,8 +326,7 @@ class FlorestaService : Service() {
             filterSyncDecimal = filterSyncDecimal,
             stalled = stalled,
             rescanInProgress = info.rescanInProgress,
-            rescanPending = preferencesDataSource
-                .getBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false),
+            rescanPending = preferencesDataSource.isWalletSearchOwed(),
         )
 
         updateSyncNotification(
@@ -364,6 +368,9 @@ class FlorestaService : Service() {
      * Skips while a rescan is already running so we never stack duplicates.
      * The UI reports "not synced" for as long as the flag is set, so a rescan
      * that keeps failing gives up rather than pinning it there forever.
+     *
+     * Only by a node started with the year the search was asked from: after a new year is
+     * saved this node still searches from the one before, until the app has restarted.
      */
     private fun maybeTriggerWalletRescan(snapshot: SyncSnapshot, filtersComplete: Boolean) {
         val chainFullySynced = !snapshot.ibd &&
@@ -380,20 +387,23 @@ class FlorestaService : Service() {
         if (!rescanInFlight.compareAndSet(false, true)) return
 
         ioScope.launch {
+            val from = florestaDaemon.runningNode()?.walletYear
             try {
+                if (!walletSearch.isFor(from)) return@launch
                 Log.i(TAG, "Triggering rescanblockchain after wallet-birthday change")
                 val result = florestaRpc.rescan().firstOrNull()
                 if (result?.isSuccess == true) {
+                    searchedFrom = from
                     walletRescanGate.onTriggered()
                     rescanCompletion.onTriggered()
                     Log.i(TAG, "Wallet rescan triggered; flag stays set until it completes")
                 } else {
                     Log.w(TAG, "rescan failed: ${result?.exceptionOrNull()?.message}")
-                    giveUpOnRescanIfExhausted()
+                    giveUpOnRescanIfExhausted(from)
                 }
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 Log.w(TAG, "Wallet rescan trigger failed: ${e.message}")
-                giveUpOnRescanIfExhausted()
+                giveUpOnRescanIfExhausted(from)
             } finally {
                 rescanInFlight.set(false)
             }
@@ -402,27 +412,28 @@ class FlorestaService : Service() {
 
     /**
      * Clears [PreferenceKeys.WALLET_NEEDS_RESCAN] only once the rescan we triggered
-     * is reported over without an error. One lost to a node restart is triggered
-     * again by the gate; one that failed counts against the gate's budget.
+     * is reported over without an error, and only when none was asked for since from
+     * another year. One lost to a node restart is triggered again by the gate; one
+     * that failed counts against the gate's budget.
      */
     private suspend fun settleTriggeredRescan(info: BlockchainInfo) {
         when (val outcome = rescanCompletion.onPoll(info.rescanInProgress, info.rescanError)) {
             null -> Unit
             RescanOutcome.Completed -> {
-                preferencesDataSource.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
-                Log.i(TAG, "Wallet rescan completed; flag cleared")
+                walletSearch.ended(searchedFrom)
+                Log.i(TAG, "Wallet rescan completed")
             }
             is RescanOutcome.Failed -> {
                 Log.w(TAG, "Wallet rescan failed on the node: ${outcome.reason}")
-                giveUpOnRescanIfExhausted()
+                giveUpOnRescanIfExhausted(searchedFrom)
             }
         }
     }
 
-    private suspend fun giveUpOnRescanIfExhausted() {
+    private suspend fun giveUpOnRescanIfExhausted(from: Int?) {
         if (!walletRescanGate.onFailed()) return
-        preferencesDataSource.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
-        Log.w(TAG, "Wallet rescan gave up after repeated failures; flag cleared")
+        walletSearch.ended(from)
+        Log.w(TAG, "Wallet rescan gave up after repeated failures")
     }
 
     private fun updateSyncNotification(

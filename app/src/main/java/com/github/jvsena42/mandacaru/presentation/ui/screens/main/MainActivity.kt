@@ -99,6 +99,7 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.splash.SplashScreen
 import com.github.jvsena42.mandacaru.presentation.ui.screens.transaction.ScreenTransaction
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import com.github.jvsena42.mandacaru.presentation.ui.theme.TerminalColors
+import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import com.github.jvsena42.mandacaru.presentation.utils.rememberAdaptiveLayout
 import com.github.jvsena42.mandacaru.presentation.utils.rememberNotificationPermissionState
 import com.github.jvsena42.mandacaru.presentation.utils.restartApplication
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
     private var serviceStartRequested = false
     private val daemon: FlorestaDaemon by inject()
     private val offgridSettings: OffgridSettings by inject()
+    private val restarts: RestartRequests by inject()
 
     /** The tab a notification asked for, until the main screen has shown it. */
     private val tabAsked = MutableStateFlow<Destinations?>(null)
@@ -152,6 +154,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             if (!offgridSettings.isSenderOnly()) startServiceIfNeeded()
         }
+
+        lifecycleScope.launch { restarts.asked.collect { stopNodeAndRestart() } }
 
         val isColdStart = savedInstanceState == null
         // Not after a rotation: the same intent would pull the person back to that tab.
@@ -537,7 +541,6 @@ private fun MainScreen(
                         onSentListShown = { isSentListAsked = false },
                     )
                     Destinations.SETTINGS -> ScreenSettings(
-                        restartApplication = restartApplication,
                         bottomContentPadding = bottomBarPadding,
                         onOpenLogs = onOpenLogs,
                         focusDescriptors = focusDescriptors,
