@@ -421,6 +421,15 @@ private fun MainScreen(
     }
 
     var focusDescriptors by remember { mutableStateOf(false) }
+    // The exit's shortcut on the Node tab: the Radio tab, scrolled to the list of what it sent.
+    val onOpenSentList = {
+        coroutineScope.launch {
+            // Without the sideways glide, which would run against the scroll down to the list.
+            pagerState.scrollToPage(pages.indexOf(Destinations.RADIO))
+            isSentListAsked = true
+        }
+        Unit
+    }
     val settingsIndex = pages.indexOf(Destinations.SETTINGS)
     val onAddDescriptor: () -> Unit = remember(settingsIndex) {
         {
@@ -508,6 +517,7 @@ private fun MainScreen(
                             bottomContentPadding = bottomBarPadding,
                             needsDescriptor = needsDescriptor && !showNotificationPrompt,
                             onAddDescriptor = onAddDescriptor,
+                            onOpenSentList = onOpenSentList,
                         )
                     }
                     Destinations.BLOCKCHAIN -> when (isNodeOff) {

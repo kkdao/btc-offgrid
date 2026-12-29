@@ -142,6 +142,8 @@ val presentationModule = module {
             networkPolicyManager = get(),
             peerCountryLookup = get(),
             torProxyProbe = get(),
+            exitMode = get<OffgridSettings>().exitMode,
+            exitSends = get<ExitSends>().list,
         )
     }
     viewModel {

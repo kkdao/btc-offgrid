@@ -265,6 +265,10 @@
     <string name="exit_sent_copy">Copy id</string>
     <string name="exit_sent_clip_label">Transaction id</string>
     <string name="exit_sent_copied">Transaction id copied</string>
+    <string name="node_exit_sent_none">This exit has sent nothing for others since the app started.</string>
+    <string name="node_exit_sent_last">This exit last sent for another phone at %1$s.</string>
+    <string name="node_exit_stopped_last">This exit stopped a transaction at %1$s. It was not broadcast.</string>
+    <string name="node_exit_sent_open">See the list</string>
     <string name="radio_exit_sends_title">sent by this exit</string>
     <string name="radio_exit_sends_hint">Up to the last 20 transactions other phones sent through this phone since the app started. A stopped one was not broadcast.</string>
     <string name="radio_exit_sends_stopped">Stopped, not broadcast: %1$s</string>

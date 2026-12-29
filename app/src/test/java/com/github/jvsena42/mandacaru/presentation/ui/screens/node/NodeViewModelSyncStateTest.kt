@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.node
 
+import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
@@ -9,12 +10,15 @@ import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.GetBlockchainInfoResponse
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.settings.DEFAULT_TOR_PROXY
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.domain.settings.TorRoute
 import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -87,6 +91,30 @@ class NodeViewModelSyncStateTest {
                 filterSyncDecimal = state.filterSyncDecimal,
             ).allDone
         )
+    }
+
+    @Test
+    fun `an exit shows its newest send, and a phone that stops being one shows none`() {
+        rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
+        val isExit = MutableStateFlow(true)
+        val sends = MutableStateFlow(emptyList<ExitSends.Sent>())
+        val vm = NodeViewModel(
+            rpc, FakeSnapshotService(FakeFlorestaDaemon()), FakeFlorestaDaemon(), preferences, FakeNetworkPolicy(),
+            { null }, { true }, exitMode = isExit, exitSends = sends, ioDispatcher = dispatcher,
+        )
+        dispatcher.scheduler.runCurrent()
+        assertTrue(vm.uiState.value.isExit)
+        assertNull(vm.uiState.value.lastExitSend)
+
+        val newest = ExitSends.Sent("bb", RadioId.meshtastic(2), atMs = 2)
+        sends.value = listOf(newest, ExitSends.Sent("aa", RadioId.meshtastic(1), atMs = 1))
+        dispatcher.scheduler.runCurrent()
+        assertEquals(newest, vm.uiState.value.lastExitSend)
+
+        isExit.value = false
+        dispatcher.scheduler.runCurrent()
+        assertFalse(vm.uiState.value.isExit)
+        vm.viewModelScope.cancel()
     }
 
     @Test

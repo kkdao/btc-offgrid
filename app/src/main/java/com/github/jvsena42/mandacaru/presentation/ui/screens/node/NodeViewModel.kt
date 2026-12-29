@@ -12,6 +12,7 @@ import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.data.floresta.toFlorestaNetwork
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.domain.floresta.SnapshotCodec
 import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
@@ -31,7 +32,10 @@ import com.github.jvsena42.mandacaru.presentation.utils.toSyncPercentageString
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
@@ -49,6 +53,8 @@ class NodeViewModel(
     private val networkPolicyManager: NetworkPolicy,
     private val peerCountryLookup: PeerCountryLookup,
     private val torProxyProbe: TorProxyProbe,
+    private val exitMode: Flow<Boolean> = flowOf(false),
+    private val exitSends: Flow<List<ExitSends.Sent>> = flowOf(emptyList()),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel(), EventFlow<NodeEvents> by EventFlowImpl() {
 
@@ -57,6 +63,11 @@ class NodeViewModel(
     val uiState = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            combine(exitMode, exitSends) { isExit, sends -> isExit to sends.firstOrNull() }.collect { (isExit, last) ->
+                _uiState.update { it.copy(isExit = isExit, lastExitSend = last) }
+            }
+        }
         getInLoop()
         viewModelScope.launch {
             networkPolicyManager.isWaitingForWifi.collect { waiting ->

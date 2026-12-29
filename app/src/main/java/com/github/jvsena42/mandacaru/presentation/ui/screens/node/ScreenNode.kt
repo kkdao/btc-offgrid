@@ -99,8 +99,10 @@ import androidx.compose.ui.unit.sp
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalCard
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalTitle
 import java.text.NumberFormat
+import com.github.jvsena42.mandacaru.presentation.utils.clockText
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.domain.floresta.SyncPhase
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.PeerInfoResult
 import com.github.jvsena42.mandacaru.presentation.ui.components.ExpandableHeader
@@ -115,6 +117,7 @@ fun ScreenNode(
     bottomContentPadding: Dp = 0.dp,
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
+    onOpenSentList: () -> Unit = {},
     viewModel: NodeViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -248,6 +251,13 @@ fun ScreenNode(
                         )
                     }
                 }
+            }
+            if (uiState.isExit) {
+                ExitSentCard(
+                    last = uiState.lastExitSend,
+                    onOpen = onOpenSentList,
+                    modifier = bannerWidth.padding(horizontal = bannerHorizontalPadding, vertical = 8.dp),
+                )
             }
             ScreenNode(
                 uiState = uiState,
@@ -584,6 +594,25 @@ private fun ScreenNodeOverlays(
 
     if (uiState.isApplyingSnapshot) {
         ApplyingSnapshotOverlay()
+    }
+}
+
+/** On an exit: when it last sent for another phone, and a tap to the whole list on the Radio tab. */
+@Composable
+internal fun ExitSentCard(last: ExitSends.Sent?, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    TerminalCard(modifier = modifier) {
+        Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val text = if (last == null) {
+                stringResource(R.string.node_exit_sent_none)
+            } else {
+                val time = clockText(last.atMs)
+                stringResource(if (last.stopped) R.string.node_exit_stopped_last else R.string.node_exit_sent_last, time)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("node_exit_sent"))
+            TextButton(onClick = onOpen, modifier = Modifier.testTag("node_exit_sent_open")) {
+                Text(stringResource(R.string.node_exit_sent_open))
+            }
+        }
     }
 }
 

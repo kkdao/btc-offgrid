@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.node
 
 import androidx.compose.runtime.Stable
 import com.github.jvsena42.mandacaru.domain.floresta.SnapshotPreview
+import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.settings.ADVANCED_FEATURES_ENABLED_BY_DEFAULT
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.domain.settings.TorRoute
@@ -53,6 +54,10 @@ data class NodeUiState(
     val isWaitingForWifi: Boolean = false,
     val unreachableTorRoute: TorRoute? = null,
     val torSettingPendingRestart: Boolean = false,
+    /** This phone is an exit: the tab leads to the list of what it sent for others. */
+    val isExit: Boolean = false,
+    /** The newest line of that list, null for none since the app started. */
+    val lastExitSend: ExitSends.Sent? = null,
 ) {
     /** An unreachable proxy that carries every peer leaves the node with no peers at all. */
     val torCutsOffAllPeers: Boolean
