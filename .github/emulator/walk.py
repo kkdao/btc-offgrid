@@ -177,13 +177,43 @@ def check_fee_hint():
     hint = "No fee rate from an exit yet"
     tap("Wallet", kind="TextView")
     wait_for("wallet", kind="TextView")
-    for _ in range(6):
-        if find(hint, whole=False):
+    ready = {"Ready to send by radio?", "Radio not connected. Connect it on the Radio tab.",
+             "No exit picked. Pick one on the Radio tab."}
+    for _ in range(10):
+        words = {node[0].strip() for node in screen()}
+        if ready and ready <= words:
+            keep("new-ready-list")
+            ready = set()
+        if any(hint in line for line in words):
             break
-        shell("input swipe 540 1500 540 800 300")
+        shell("input swipe 540 1500 540 1000 300")
         time.sleep(1)
     wait_for(hint, seconds=10, whole=False)
     keep("new-fee-hint")
+    if ready:
+        stop("the list of what a send by radio needs never showed whole")
+
+
+def check_exit_shortcut():
+    """On an exit the Node tab leads to the list of what it sent. Turned off again after.
+    The Radio tab is still scrolled from the step before, so its title is not waited for."""
+    tap("Radio", kind="TextView")
+    scroll_to("This phone is an exit")
+    tap("This phone is an exit")
+    time.sleep(2)
+    tap("Node", kind="TextView")
+    wait_for("This exit has sent nothing for others since the app started.")
+    keep("new-exit-shortcut")
+    tap("See the list")
+    wait_for("Nothing sent yet.", seconds=20)
+    keep("new-exit-list")
+    scroll_to("This phone is an exit")
+    tap("This phone is an exit")
+    time.sleep(2)
+    tap("Node", kind="TextView")
+    wait_for("node", kind="TextView")
+    if find("See the list"):
+        stop("the exit's shortcut shows on a phone that is no exit")
 
 
 def check_tab_asked():
@@ -298,8 +328,9 @@ def main():
     check_tab_asked()
     check_radio_tab()
     check_radio_kind()
+    check_exit_shortcut()
     check_no_crash()
-    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for, the kind of radio changed and changed back")
+    print(f"PASSED: {old_version} to {new_version}, the network and the key kept, every tab opened, the fee hint shown, no rename offered with no radio, the Radio tab opened when asked for, the kind of radio changed and changed back, the exit's shortcut opened its list")
 
 
 main()
