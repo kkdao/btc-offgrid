@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ConfirmAsker
+import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitCheck
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.ExitChecker
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
@@ -98,6 +99,8 @@ class SendViewModel(
     private val confirmAsker: ConfirmAsker? = null,
     /** The picked exit: what an exit said shows only while that exit is the one picked. */
     private val exitId: Flow<RadioId?> = flowOf(null),
+    /** Whether this phone's radio is connected now. */
+    private val isRadioConnected: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
@@ -121,11 +124,19 @@ class SendViewModel(
         viewModelScope.launch { exitRates.collect { heard -> _uiState.update { it.copy(exitRates = heard) } } }
         viewModelScope.launch { canAskExit.collect { can -> _uiState.update { it.copy(canAskExit = can) } } }
         viewModelScope.launch { isExit.collect { on -> _uiState.update { it.copy(isExit = on) } } }
+        viewModelScope.launch { isRadioConnected.collect { on -> _uiState.update { it.copy(isRadioConnected = on) } } }
+        viewModelScope.launch { exitId.collect { exit -> _uiState.update { it.copy(isExitPicked = exit != null) } } }
         exitChecker?.let { checker ->
             viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
             viewModelScope.launch {
-                combine(checker.last, exitId) { check, exit -> check?.takeIf { it.exitId == exit }?.text.orEmpty() }
-                    .collect { text -> _uiState.update { it.copy(exitAskText = text) } }
+                combine(checker.last, exitId) { check, exit -> check?.takeIf { it.exitId == exit } }
+                    .collect { check -> _uiState.update { it.copy(exitAskText = check?.text.orEmpty()) } }
+            }
+            viewModelScope.launch {
+                // Through another radio the exit can be out of reach, so it has to answer again.
+                combine(checker.last, exitId, checker.radioChanges) { check, exit, changes ->
+                    check?.takeIf { it.exitId == exit && it.radioChanges == changes }
+                }.collect { check -> _uiState.update { it.copy(exitCheck = check) } }
             }
         }
         exitChecker?.let { checker ->
@@ -843,6 +854,10 @@ data class SendUiState(
     val isAskingExit: Boolean = false,
     /** What the exit said when last asked, "" for nothing yet. */
     val exitAskText: String = "",
+    /** The last check of the exit picked now, through the radio picked now, or null. */
+    val exitCheck: ExitCheck? = null,
+    val isRadioConnected: Boolean = false,
+    val isExitPicked: Boolean = false,
     /** The send being asked about by radio, one at a time, or null. */
     val askingConfirmTxid: String? = null,
     /** What the exit said about each send asked about, by txid. */

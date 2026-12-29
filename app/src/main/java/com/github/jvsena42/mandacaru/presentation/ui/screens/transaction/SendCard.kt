@@ -4,10 +4,9 @@ import kotlin.time.Duration.Companion.seconds
 import java.time.format.DateTimeFormatter
 import java.time.ZoneId
 import java.time.Instant
-import androidx.compose.runtime.mutableLongStateOf
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.data.offgrid.feeRateText
 import com.github.jvsena42.mandacaru.data.offgrid.exitRateOffer
-import com.github.jvsena42.mandacaru.data.offgrid.EXIT_RATES_MAX_AGE_MS
 import android.os.SystemClock
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.github.jvsena42.mandacaru.presentation.utils.VibrateOnNew
@@ -181,7 +180,7 @@ internal fun SendCard(
                             modifier = Modifier.testTag("text_send_not_sent"),
                         )
                     }
-                    BuiltSummary(built, isFeeRateHigh = uiState.isFeeRateHigh, feeSharePercent = uiState.feeSharePercent)
+                    BuiltSummary(built, uiState.isFeeRateHigh, uiState.feeSharePercent, uiState.exitRates)
                     if (uiState.isTooBigForRadio) {
                         Text(
                             stringResource(R.string.send_too_big_for_radio),
@@ -579,6 +578,8 @@ private fun WalletStatus(uiState: SendUiState, onRefresh: () -> Unit) {
 
 @Composable
 private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onScanPayee: () -> Unit) {
+    val nowMs = rememberRatesClock(uiState.exitRates)
+    ReadinessList(uiState, nowMs)
     if (uiState.isReplacingTried) {
         Text(
             stringResource(R.string.send_replaces_tried),
@@ -639,7 +640,7 @@ private fun SendForm(uiState: SendUiState, onAction: (SendAction) -> Unit, onSca
             .fillMaxWidth()
             .testTag("input_send_fee_rate"),
     )
-    ExitRateLine(uiState, onAction)
+    ExitRateLine(uiState, nowMs, onAction)
     SendError(uiState.error)
     Button(
         onClick = { onAction(SendAction.OnBuild) },
@@ -664,7 +665,7 @@ private fun SendError(error: String) {
 }
 
 @Composable
-private fun BuiltSummary(built: BuiltSend, isFeeRateHigh: Boolean, feeSharePercent: Long?) {
+private fun BuiltSummary(built: BuiltSend, isFeeRateHigh: Boolean, feeSharePercent: Long?, exitRates: ExitFeeRates.Heard?) {
     built.replacesTxid?.let { old ->
         Text(
             stringResource(R.string.send_replaces, old.take(TXID_EDGE) + "…" + old.takeLast(TXID_EDGE)),
@@ -697,6 +698,8 @@ private fun BuiltSummary(built: BuiltSend, isFeeRateHigh: Boolean, feeSharePerce
         stringResource(R.string.send_fee, sats(built.feeSats), "%.1f".format(built.feeRateSatPerVb)),
         style = MaterialTheme.typography.bodyMedium,
     )
+    // Before the signer signs it, while another rate costs only a start over.
+    ExitRateCompare(built.feeRateSatPerVb, exitRates)
     Text(
         pluralStringResource(R.plurals.send_spent, built.inputs.size, sats(built.inputs.sumOf { it.sats }), built.inputs.size),
         style = MaterialTheme.typography.bodySmall,
@@ -883,21 +886,11 @@ private fun sats(value: Long): String = String.format(Locale.US, "%,d", value)
 
 /**
  * The exit's half hour rate with a use it button, and a warning when the typed rate is below the
- * exit's minimum. Read again every half minute, so it hides once the rates are too old.
+ * exit's minimum or half hour rate. Hidden once the rates are too old at [nowMs].
  */
 @Composable
-private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
+private fun ExitRateLine(uiState: SendUiState, nowMs: Long, onAction: (SendAction) -> Unit) {
     val heard = uiState.exitRates
-    var nowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(heard) {
-        while (heard != null) {
-            nowMs = SystemClock.elapsedRealtime()
-            // Wakes right at the 30 minute mark too, so an old rate never stays on screen, then stops.
-            val untilOld = heard.fetchedAtMs + EXIT_RATES_MAX_AGE_MS - nowMs
-            if (untilOld <= 0) break
-            delay(untilOld.coerceAtMost(EXIT_RATE_TICK_MS))
-        }
-    }
     // Given the same clock, so what the ask said shows again the moment old rates hide.
     AskExitLine(uiState, nowMs, onAction)
     val offer = exitRateOffer(heard, nowMs) ?: return
@@ -946,6 +939,13 @@ private fun ExitRateLine(uiState: SendUiState, onAction: (SendAction) -> Unit) {
                 modifier = Modifier.testTag("send_exit_minimum_high"),
             )
         }
+    } else if (rateAgainstExit(typed, offer) == RateAgainstExit.BELOW) {
+        Text(
+            stringResource(R.string.send_exit_rate_slow),
+            color = TerminalColors.Amber,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("send_exit_rate_slow"),
+        )
     }
 }
 
@@ -994,7 +994,6 @@ internal fun isAskExitTextShown(uiState: SendUiState, nowMs: Long): Boolean =
 internal fun isPickExitHintShown(uiState: SendUiState, nowMs: Long): Boolean =
     !uiState.isExit && !uiState.canAskExit && exitRateOffer(uiState.exitRates, nowMs)?.halfHourTenths == null
 
-private const val EXIT_RATE_TICK_MS = 30_000L
 private val EXIT_RATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**

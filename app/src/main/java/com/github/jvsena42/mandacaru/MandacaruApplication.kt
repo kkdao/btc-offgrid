@@ -214,6 +214,7 @@ val presentationModule = module {
                 state == RadioState.Connected && exit != null
             },
             isExit = offgrid.exitMode,
+            isRadioConnected = get<RadioLink>().state.map { it == RadioState.Connected },
         )
     }
     viewModel { BlockchainViewModel(florestaRpc = get()) }

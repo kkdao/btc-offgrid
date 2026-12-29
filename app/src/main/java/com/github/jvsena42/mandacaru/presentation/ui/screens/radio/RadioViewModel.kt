@@ -614,8 +614,20 @@ class RadioViewModel(
     }
 }
 
-/** What a check of [exitId] found, said for the user. */
-data class ExitCheck(val exitId: RadioId, val text: String, val isProblem: Boolean)
+/**
+ * What a check of [exitId] found, said for the user. [isAnswered] when the exit itself answered,
+ * and [canSendForThisPhone] when it said its node runs, on this phone's network. [atMs] is the
+ * time of day the check ended, and [radioChanges] is [ExitChecker.radioChanges] when it began.
+ */
+data class ExitCheck(
+    val exitId: RadioId,
+    val text: String,
+    val isProblem: Boolean,
+    val isAnswered: Boolean = false,
+    val canSendForThisPhone: Boolean = false,
+    val atMs: Long = 0,
+    val radioChanges: Int = 0,
+)
 
 /** Added where the advice is something to do on the exit phone: a stranger's exit is not the user's to fix. */
 private const val NOT_YOURS = "If this is someone else's exit, pick another."
@@ -628,6 +640,10 @@ private const val NOT_YOURS = "If this is someone else's exit, pick another."
  */
 internal fun shownOffer(offer: RadioNameOffer?, own: OwnRadio?, isExit: Boolean): RadioNameOffer? =
     offer?.takeIf { own != null && it.radioId == own.id && it.from == own.nameRead && (it.isTakeOff || isExit) }
+
+/** Whether the exit said its node runs, on [mine], this phone's network. */
+private fun OffgridSender.ExitStatus.canSendFor(mine: OffgridNetwork?): Boolean =
+    this is OffgridSender.ExitStatus.Answered && hasNode && mine != null && network == mine
 
 /** The words for what [exitId] answered when asked which network its node runs. */
 internal fun exitCheckOf(exitId: RadioId, status: OffgridSender.ExitStatus, mine: OffgridNetwork?): ExitCheck {
@@ -658,7 +674,8 @@ internal fun exitCheckOf(exitId: RadioId, status: OffgridSender.ExitStatus, mine
             else -> "The exit radio didn't confirm the question. Move the radios closer or check again." to true
         }
     }
-    return ExitCheck(exitId, text, isProblem)
+    val isAnswered = status is OffgridSender.ExitStatus.Answered
+    return ExitCheck(exitId, text, isProblem, isAnswered, canSendForThisPhone = status.canSendFor(mine))
 }
 
 /** The words for what saving an own server address came to. */

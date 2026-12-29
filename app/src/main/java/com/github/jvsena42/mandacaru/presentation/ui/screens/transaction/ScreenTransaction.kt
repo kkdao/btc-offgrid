@@ -303,6 +303,7 @@ fun ScreenTransactionContent(
                 canBroadcast = !uiState.isNodeOff,
                 problem = uiState.sheetSendProblem,
                 recordNote = uiState.recordNote?.text.orEmpty(),
+                exitRates = sendState.exitRates,
                 radio = RadioSendUi(
                     // Once the exit said it sent it, only the wallet is waited for: nothing to show.
                     isSending = uiState.isSendingByRadio && !uiState.isRadioResultGood,

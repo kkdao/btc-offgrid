@@ -108,6 +108,7 @@ class SendViewModelTest {
         runCurrent()
         assertFalse(vm.uiState.value.isAskingExit)
         assertTrue(vm.uiState.value.exitAskText, vm.uiState.value.exitAskText.startsWith("No answer from this radio"))
+        assertEquals(EXIT_ID, vm.uiState.value.exitCheck?.exitId)
         // Another exit picked: what the last one said no longer shows as this one's.
         settings.setExitId(EXIT_ID + 1)
         runCurrent()
@@ -287,6 +288,35 @@ class SendViewModelTest {
         )
 
         fun end() = radioScope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+    }
+
+    @Test
+    fun `an exit that answered counts as ready until another radio is picked`() = runTest(dispatcher) {
+        val s = AskSetup()
+        runCurrent()
+        s.radioScope.launch { s.checker.check() }
+        runCurrent()
+        val ask = com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.decode(s.link.sent.last().second)
+            as com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.StatusAsk
+        s.link.receive(
+            EXIT_ID,
+            com.github.jvsena42.mandacaru.domain.offgrid.OffgridCodec.encode(
+                com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage.Status(
+                    ask.attempt, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.BITCOIN.code,
+                ),
+            ),
+        )
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertTrue(s.vm.uiState.value.exitCheck!!.isAnswered)
+        val said = s.vm.uiState.value.exitAskText
+        assertTrue(said.isNotEmpty())
+
+        s.radioScope.launch { s.checker.radioChanged() }
+        runCurrent()
+        assertEquals(null, s.vm.uiState.value.exitCheck)
+        assertEquals(said, s.vm.uiState.value.exitAskText)
+        s.end()
     }
 
     @Test

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
+import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
 import com.github.jvsena42.mandacaru.domain.scan.DecodedOutput
 import com.github.jvsena42.mandacaru.domain.scan.DecodedTransaction
 import com.github.jvsena42.mandacaru.domain.scan.PayloadType
@@ -62,6 +63,7 @@ fun TransactionConfirmSheet(
     onDismiss: () -> Unit,
     problem: String = "",
     recordNote: String = "",
+    exitRates: ExitFeeRates.Heard? = null,
 ) {
     // A radio send takes a while: the sheet cannot be swiped away until the answer is in. Only
     // hiding is refused, so a sheet shown during a send still opens.
@@ -83,6 +85,7 @@ fun TransactionConfirmSheet(
             onDismiss = onDismiss,
             problem = problem,
             recordNote = recordNote,
+            exitRates = exitRates,
         )
     }
 }
@@ -99,6 +102,7 @@ private fun TransactionConfirmContent(
     onDismiss: () -> Unit,
     problem: String = "",
     recordNote: String = "",
+    exitRates: ExitFeeRates.Heard? = null,
 ) {
     val isBusy = isBroadcasting || radio.isSending
     Box(
@@ -130,7 +134,7 @@ private fun TransactionConfirmContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            SummaryCard(decoded)
+            SummaryCard(decoded, exitRates)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -255,7 +259,7 @@ private fun RadioSendStatus(radio: RadioSendUi) {
 }
 
 @Composable
-private fun SummaryCard(decoded: DecodedTransaction) {
+private fun SummaryCard(decoded: DecodedTransaction, exitRates: ExitFeeRates.Heard?) {
     TerminalCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -312,6 +316,7 @@ private fun SummaryCard(decoded: DecodedTransaction) {
                     label = stringResource(R.string.confirm_fee_rate),
                     value = stringResource(R.string.value_sat_vb, formatFeeRate(rate)),
                 )
+                ExitRateCompare(rate, exitRates, isRateChecked = decoded.isBuiltHere)
             }
             Divider()
             DetailRow(

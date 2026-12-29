@@ -32,6 +32,7 @@ class ExitChecker(
     private val settings: OffgridSettings,
     private val log: RadioLog,
     private val exitRates: ExitFeeRates? = null,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     /** The ask that runs now and the exit it asks. */
     private class Running(val exit: RadioId, val job: Job)
@@ -119,6 +120,7 @@ class ExitChecker(
         try {
             _isChecking.value = true
             _last.value = null
+            val askedAt = _radioChanges.value
             val mine = runSuspendCatching { settings.network() }.getOrNull()
             val status = OffgridSender(link, mine ?: OffgridNetwork.BITCOIN).askStatus(exit)
             val answered = status as? OffgridSender.ExitStatus.Answered
@@ -129,7 +131,7 @@ class ExitChecker(
                 // An exit that now says it can't send for this phone keeps no earlier offer.
                 answered != null && (answered.network != mine || !answered.hasNode) -> exitRates?.clear(exit)
             }
-            val check = exitCheckOf(exit, status, mine)
+            val check = exitCheckOf(exit, status, mine).copy(atMs = nowMs(), radioChanges = askedAt)
             log.add("Sender: exit check, ${check.text}")
             _last.value = check
         } finally {
