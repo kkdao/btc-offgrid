@@ -1,0 +1,212 @@
+diff --git a/Bluetooth.h b/Bluetooth.h
+--- a/Bluetooth.h
++++ b/Bluetooth.h
+@@ -39,6 +39,14 @@
+   BLEDis  bledis;
+   BLEBas  blebas;
+   bool SerialBT_init = false;
++  #if BOARD_MODEL == BOARD_TECHO
++    // btc-offgrid: the Bluetooth update service, so that the radio can be given other
++    // firmware without a cable. Only a paired phone may use it.
++    BLEDfu bledfu;
++    // btc-offgrid: true from the start in which the radio set itself up until its first pairing ends.
++    bool first_start = false;
++    #define FIRST_PAIRING_TIMEOUT 600000
++  #endif
+ #endif
+ 
+ #define BT_PAIRING_TIMEOUT 35000
+@@ -409,6 +417,9 @@
+     pairing_pin = 0;
+     bt_ssp_pin = 0;
+     bt_state = BT_STATE_ON;
++    #if BOARD_MODEL == BOARD_TECHO
++      first_start = false;
++    #endif
+   }
+ 
+   void bt_pairing_complete(uint16_t conn_handle, uint8_t auth_status) {
+@@ -504,6 +515,10 @@
+       Bluefruit.configPrphBandwidth(BANDWIDTH_MAX);
+       Bluefruit.autoConnLed(false);
+       if (Bluefruit.begin()) {
++        #if BOARD_MODEL == BOARD_TECHO
++          // btc-offgrid: pairings made with the firmware that was here before.
++          if (first_start) { Bluefruit.Periph.clearBonds(); }
++        #endif
+         uint32_t pin = bt_get_passkey();
+         char pin_char[6];
+         sprintf(pin_char,"%lu", pin);
+@@ -556,6 +571,10 @@
+ 
+       // Guard to ensure SerialBT service is not duplicated through BT being power cycled
+       if (!SerialBT_init) {
++          #if BOARD_MODEL == BOARD_TECHO
++            bledfu.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_ENC_WITH_MITM);
++            bledfu.begin();
++          #endif
+           SerialBT.bufferTXD(true); // enable buffering
+ 
+           SerialBT.setPermission(SECMODE_ENC_WITH_MITM, SECMODE_ENC_WITH_MITM); // enable encryption for BLE serial
+@@ -608,7 +627,11 @@
+   void bt_debond_all() { }
+ 
+   void update_bt() {
+-    if (bt_allow_pairing && millis()-bt_pairing_started >= BT_PAIRING_TIMEOUT) {
++    uint32_t pairing_timeout = BT_PAIRING_TIMEOUT;
++    #if BOARD_MODEL == BOARD_TECHO
++      if (first_start) { pairing_timeout = FIRST_PAIRING_TIMEOUT; }
++    #endif
++    if (bt_allow_pairing && millis()-bt_pairing_started >= pairing_timeout) {
+       bt_disable_pairing();
+     }
+   }
+diff --git a/Boards.h b/Boards.h
+--- a/Boards.h
++++ b/Boards.h
+@@ -774,6 +774,11 @@
+       #define BLE_MANUFACTURER "LilyGO"
+       #define BLE_MODEL "T-Echo"
+ 
++      // btc-offgrid: the start-up program checks the file it is given, and the hash
++      // of this file is nowhere in the radio, so the check against it is left out.
++      #undef VALIDATE_FIRMWARE
++      #define VALIDATE_FIRMWARE false
++
+       #define HAS_INPUT true
+       #define EEPROM_SIZE 296
+       #define EEPROM_OFFSET EEPROM_SIZE-EEPROM_RESERVED
+diff --git a/RNode_Firmware.ino b/RNode_Firmware.ino
+--- a/RNode_Firmware.ino
++++ b/RNode_Firmware.ino
+@@ -91,6 +91,9 @@
+     #endif
+ 
+     if (!eeprom_begin()) { Serial.write("EEPROM initialisation failed.\r\n"); }
++    #if BOARD_MODEL == BOARD_TECHO
++      set_up_first_start();
++    #endif
+   #endif
+ 
+   // Seed the PRNG for CSMA R-value selection
+@@ -299,6 +302,11 @@
+   // Validate board health, EEPROM and config
+   validate_status();
+ 
++  #if BOARD_MODEL == BOARD_TECHO
++    // btc-offgrid: show the pairing code right after an install, with no button to hold.
++    if (first_start && hw_ready) { bt_enable_pairing(); }
++  #endif
++
+   if (op_mode != MODE_TNC) LoRa->setFrequency(0);
+ }
+ 
+@@ -1654,6 +1662,14 @@
+ void work_while_waiting() { loop(); }
+ 
+ void loop() {
++  #if BOARD_MODEL == BOARD_TECHO
++    // btc-offgrid: the firmware that was here before an install can have started the chip's
++    // watchdog, which a restart does not end. Without this it restarts the radio, once.
++    if (NRF_WDT->RUNSTATUS) {
++      for (uint8_t i = 0; i < 8; i++) { NRF_WDT->RR[i] = WDT_RR_RR_Reload; }
++    }
++  #endif
++
+   if (radio_online) {
+     #if MCU_VARIANT == MCU_ESP32
+       modem_packet_t *modem_packet = NULL;
+diff --git a/Utilities.h b/Utilities.h
+--- a/Utilities.h
++++ b/Utilities.h
+@@ -1361,6 +1361,10 @@
+ 		if (model == MODEL_11) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
+ 		if (model == MODEL_12) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
+ 
++		// btc-offgrid: without these two a T-Echo stays at the 2 dBm it starts with.
++		if (model == MODEL_16) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
++		if (model == MODEL_17) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
++
+ 		if (model == MODEL_C6) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
+     if (model == MODEL_C7) LoRa->setTxPower(mapped_lora_txp, PA_OUTPUT_RFO_PIN);
+ 
+@@ -1468,6 +1472,12 @@
+ 
+   uint8_t eeprom_read(uint32_t mapped_addr) {
+       uint8_t byte;
++      #if BOARD_MODEL == BOARD_TECHO
++        // btc-offgrid: with no room for the file it is not open, and reading it would stop the
++        // radio. What is not there reads as never written, so the radio says it is not set up.
++        byte = 0xFF;
++        if (!file) { return byte; }
++      #endif
+       void* byte_ptr = &byte;
+       file.seek(mapped_addr);
+       file.read(byte_ptr, 1);
+@@ -1564,6 +1574,10 @@
+     // todo: clean up this implementation, writing one byte and syncing
+     // each time is really slow, but this is also suboptimal
+     uint8_t read_byte;
++    #if BOARD_MODEL == BOARD_TECHO
++      // btc-offgrid: not open, as in eeprom_read().
++      if (!file) { return; }
++    #endif
+     void* read_byte_ptr = &read_byte;
+     file.seek(mapped_addr);
+     file.read(read_byte_ptr, 1);
+@@ -1735,6 +1749,55 @@
+   #endif
+ }
+ 
++#if BOARD_MODEL == BOARD_TECHO
++// btc-offgrid: RNode is set up from a computer after an install, and shows no pairing code before
++// that. An install from a phone has no computer, so the radio writes the same details itself.
++bool details_valid() {
++	return eeprom_lock_set() && eeprom_product_valid() && eeprom_model_valid() && eeprom_hwrev_valid() && eeprom_checksum_valid();
++}
++
++bool write_details() {
++	uint8_t image[EEPROM_SIZE];
++	memset(image, 0xFF, sizeof(image));
++	uint8_t *info = image+(EEPROM_OFFSET);
++
++	info[ADDR_PRODUCT] = PRODUCT_TECHO;
++	// The 868 and 915 MHz one. Nothing in the firmware treats the 433 MHz one another way.
++	info[ADDR_MODEL] = MODEL_17;
++	info[ADDR_HW_REV] = 0x01;
++	uint32_t serial = NRF_FICR->DEVICEID[0];
++	for (uint8_t i = 0; i < 4; i++) {
++		info[ADDR_SERIAL+i] = serial >> (24-8*i);
++		info[ADDR_MADE+i] = 0x00;
++	}
++	unsigned char *hash = MD5::make_hash((char*)info, CHECKSUMMED_SIZE);
++	memcpy(info+ADDR_CHKSUM, hash, 16);
++	free(hash);
++	memset(info+ADDR_SIGNATURE, 0x00, 128);
++	info[ADDR_INFO_LOCK] = INFO_LOCK_BYTE;
++	info[ADDR_CONF_BT] = BT_ENABLE_BYTE;
++
++	// Written in one go: when the power goes, the next start finds no valid details and begins again.
++	file.close();
++	InternalFS.remove(EEPROM_FILE);
++	if (!file.open(EEPROM_FILE, FILE_O_WRITE)) { return false; }
++	bool written = file.write(image, sizeof(image)) == sizeof(image);
++	eeprom_flush();
++	return written && details_valid();
++}
++
++void set_up_first_start() {
++	if (details_valid()) { return; }
++	// The firmware that was here before may have left no room. Only then are its files erased.
++	first_start = write_details();
++	if (!first_start) {
++		file.close();
++		InternalFS.format();
++		first_start = write_details();
++	}
++}
++#endif
++
+ void bt_conf_save(bool is_enabled) {
+ 	if (is_enabled) {
+ 		eeprom_update(eeprom_addr(ADDR_CONF_BT), BT_ENABLE_BYTE);

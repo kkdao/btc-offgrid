@@ -1,0 +1,52 @@
+# Checks the firmware for radios in app/src/main/assets/rnode against the source in the rnode
+# folder. To change the firmware, change the source, take the files this workflow built and
+# commit them all.
+name: Radio firmware
+
+on:
+  pull_request:
+    paths: ['rnode/**', 'app/src/main/assets/rnode/**', '.github/workflows/radio-firmware.yml']
+  push:
+    branches: [main, 'ci/**']
+    paths: ['rnode/**', 'app/src/main/assets/rnode/**', '.github/workflows/radio-firmware.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radio-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  same-file:
+    name: The files in the app are built from this source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rnode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get the source and change it
+        run: ./prepare.sh
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Keep the built files
+        uses: actions/upload-artifact@v7
+        with:
+          name: rnode-t-echo
+          path: |
+            rnode/build/t-echo.bin
+            rnode/build/t-echo.dat
+
+      - name: Compare
+        run: |
+          sha256sum build/t-echo.* ../app/src/main/assets/rnode/t-echo.*
+          cmp build/t-echo.bin ../app/src/main/assets/rnode/t-echo.bin
+          cmp build/t-echo.dat ../app/src/main/assets/rnode/t-echo.dat
