@@ -523,18 +523,24 @@ class SettingsViewModelTest {
     fun `an older year set while the wallet loads still stands`() = runTest(dispatcher) {
         preferences.setString(PreferenceKeys.WALLET_BIRTHDAY_YEAR, "2024")
         rpc.loadDescriptorResult = Result.success(JSONObject())
+        val answer = CompletableDeferred<Unit>()
+        rpc.beforeLoadAnswer = { answer.await() }
         val vm = buildViewModel()
         vm.onAction(SettingsAction.OnLoadYearSelected(2019))
         vm.onAction(SettingsAction.OnDescriptorChanged(ZPUB))
         vm.onAction(SettingsAction.OnClickUpdateDescriptor)
         runCurrent()
         assertEquals(1, rpc.loadedDescriptors.size)
+        assertEquals("2024", searchedFrom())
         vm.onAction(SettingsAction.OnBirthdayYearSelected(2012))
         vm.onAction(SettingsAction.OnConfirmBirthdayRestart)
-        advanceTimeBy(LOADING_HOLD_MS)
         runCurrent()
         assertEquals("2012", searchedFrom())
+        // Only now the node answers the load that was started with 2019.
+        answer.complete(Unit)
+        runCurrent()
         vm.viewModelScope.cancel()
+        assertEquals("2012", searchedFrom())
     }
 
     @Test
