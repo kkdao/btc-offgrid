@@ -82,7 +82,7 @@ class WalletRescanGateTest {
     @Test
     fun `a failed attempt backs off twice the grace window`() {
         armAndReachGrace()
-        assertFalse(gate.onFailed())
+        gate.onFailed()
 
         timeSource += 119.seconds
         assertFalse(readyToTrigger())
@@ -98,7 +98,7 @@ class WalletRescanGateTest {
             2.minutes, 4.minutes, 8.minutes, 16.minutes, 30.minutes, 30.minutes,
         )
         expectedGaps.forEach { gap ->
-            assertFalse(gate.onFailed())
+            gate.onFailed()
             timeSource += gap - 1.seconds
             assertFalse("expected no retry before $gap had passed", readyToTrigger())
             timeSource += 1.seconds
@@ -107,29 +107,13 @@ class WalletRescanGateTest {
     }
 
     @Test
-    fun `gives up after ten failed attempts`() {
+    fun `a rescan the node keeps refusing is still tried every thirty minutes`() {
         armAndReachGrace()
-        repeat(9) { attempt ->
-            assertFalse("gave up early on attempt ${attempt + 1}", gate.onFailed())
-            timeSource += 30.minutes
-        }
-        assertTrue(gate.onFailed())
-    }
-
-    @Test
-    fun `a successful trigger resets the attempt budget`() {
-        armAndReachGrace()
-        repeat(9) {
+        repeat(40) {
             gate.onFailed()
             timeSource += 30.minutes
+            assertTrue("not tried again after refusal ${it + 1}", readyToTrigger())
         }
-        gate.onTriggered()
-
-        repeat(9) {
-            assertFalse(gate.onFailed())
-            timeSource += 30.minutes
-        }
-        assertTrue(gate.onFailed())
     }
 
     @Test

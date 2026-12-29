@@ -368,8 +368,8 @@ class FlorestaService : Service() {
      * downloads every filter in its range, so it must not fire needlessly.
      *
      * Skips while a rescan is already running so we never stack duplicates.
-     * The UI reports "not synced" for as long as the flag is set, so a rescan
-     * that keeps being refused gives up rather than pinning it there forever.
+     * The UI reports "not synced" for as long as the flag is set. A rescan that is
+     * refused is asked for again ever later, unless the node has no wallet to search for.
      *
      * Only by a node started with the year the search was asked from: after a new year is
      * saved this node still searches from the one before, until the app has restarted.
@@ -401,11 +401,12 @@ class FlorestaService : Service() {
                     Log.i(TAG, "Wallet rescan triggered; flag stays set until it completes")
                 } else {
                     Log.w(TAG, "rescan failed: ${result?.exceptionOrNull()?.message}")
-                    giveUpOnRescanIfExhausted(from)
+                    walletRescanGate.onFailed()
+                    walletSearch.refused(from, result?.exceptionOrNull())
                 }
             } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                 Log.w(TAG, "Wallet rescan trigger failed: ${e.message}")
-                giveUpOnRescanIfExhausted(from)
+                walletRescanGate.onFailed()
             } finally {
                 rescanInFlight.set(false)
             }
@@ -432,14 +433,6 @@ class FlorestaService : Service() {
                 walletRescanGate.onScanFailed()
             }
         }
-    }
-
-    private suspend fun giveUpOnRescanIfExhausted(from: Int?) {
-        if (!walletRescanGate.onFailed()) return
-        // Asked for again when that can't be saved: the note stays.
-        runSuspendCatching { walletSearch.ended(from) }
-            .onSuccess { Log.w(TAG, "Wallet rescan gave up after repeated failures") }
-            .onFailure { e -> Log.w(TAG, "Could not save that the rescan is given up", e) }
     }
 
     private fun updateSyncNotification(

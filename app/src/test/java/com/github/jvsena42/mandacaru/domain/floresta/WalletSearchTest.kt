@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
+import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import kotlinx.coroutines.CompletableDeferred
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WalletSearchTest {
@@ -52,6 +54,19 @@ class WalletSearchTest {
 
         assertEquals(2019, preferences.walletYear())
         assertTrue(preferences.isWalletSearchOwed())
+    }
+
+    @Test
+    fun `a search the node refuses stays owed, unless it has no wallet to search for`() = runTest {
+        search.askFrom(2019)
+        for (reason in listOf(NodeRejectedException("Wallet error"), IOException("No addresses to rescan"), null)) {
+            search.refused(2019, reason)
+            assertTrue("given up on after $reason", preferences.isWalletSearchOwed())
+        }
+        search.refused(2024, NodeRejectedException("No addresses to rescan"))
+        assertTrue("a node of another year ends it", preferences.isWalletSearchOwed())
+        search.refused(2019, NodeRejectedException("No addresses to rescan"))
+        assertFalse(preferences.isWalletSearchOwed())
     }
 
     @Test

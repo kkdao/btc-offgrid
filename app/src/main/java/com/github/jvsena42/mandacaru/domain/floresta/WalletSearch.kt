@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.domain.floresta
 
+import com.github.jvsena42.mandacaru.data.NodeRejectedException
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.settings.getSelectedNetwork
@@ -46,8 +47,21 @@ class WalletSearch(private val preferences: PreferencesDataSource) {
         preferences.isWalletSearchOwed() && preferences.walletYear() == nodeYear
     }
 
+    /**
+     * The node refused to start the search from [nodeYear]. It stays owed, unless the node has no
+     * wallet: there is nothing to look for then, and it searches a wallet loaded later by itself.
+     */
+    suspend fun refused(nodeYear: Int?, reason: Throwable?) {
+        if (reason is NodeRejectedException && NO_WALLET in reason.message.orEmpty()) ended(nodeYear)
+    }
+
     /** A search from [nodeYear] is over. One asked for since then, from another year, is still owed. */
     suspend fun ended(nodeYear: Int?) = lock.withLock {
         if (preferences.walletYear() == nodeYear) preferences.setBoolean(PreferenceKeys.WALLET_NEEDS_RESCAN, false)
+    }
+
+    private companion object {
+        /** What the node answers to a rescan with no wallet loaded. */
+        const val NO_WALLET = "No addresses to rescan"
     }
 }
