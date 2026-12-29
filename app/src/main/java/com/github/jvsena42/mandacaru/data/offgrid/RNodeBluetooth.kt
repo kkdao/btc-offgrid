@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.cleanRadioName
 import com.juul.kable.Peripheral
@@ -52,17 +53,10 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
 
     private suspend fun tryOpen(): Boolean = withTimeoutOrNull(PAIRING_TIME) {
         val isReading = CompletableDeferred<Boolean>()
-        try {
+        // Not only an IOException: Kable has kinds of its own for what Android turns down.
+        runSuspendCatching {
             peripheral.connect()
-            reading = scope.launch {
-                try {
-                    peripheral.observe(FROM_RADIO) { isReading.complete(true) }.collect { received.send(it) }
-                } catch (_: IOException) {
-                    // Losing the connection also shows in awaitLost.
-                } finally {
-                    isReading.complete(false)
-                }
-            }
+            reading = scope.launchReading(peripheral.observe(FROM_RADIO) { isReading.complete(true) }, isReading, received::send)
             val losing = scope.launch {
                 awaitLost()
                 isReading.complete(false)
@@ -72,9 +66,7 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
             } finally {
                 losing.cancel()
             }
-        } catch (_: IOException) {
-            false
-        }
+        }.getOrDefault(false)
     } ?: false
 
     override suspend fun awaitLost() {
@@ -101,6 +93,22 @@ class RNodeBluetooth(address: String, private val scope: CoroutineScope) : RNode
     }
 
     companion object {
+        /**
+         * Hands on what the radio says until it says no more. However that ends, the app goes on: a
+         * lost connection also shows in [awaitLost], and [isReading] then says there is nothing to read.
+         */
+        internal fun CoroutineScope.launchReading(
+            packets: Flow<ByteArray>,
+            isReading: CompletableDeferred<Boolean>,
+            onPacket: suspend (ByteArray) -> Unit,
+        ): Job = launch {
+            try {
+                runSuspendCatching { packets.collect { onPacket(it) } }
+            } finally {
+                isReading.complete(false)
+            }
+        }
+
         private val SERVICE = Uuid.parse("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
         private val TO_RADIO = characteristicOf(SERVICE, Uuid.parse("6e400002-b5a3-f393-e0a9-e50e24dcca9e"))
         private val FROM_RADIO = characteristicOf(SERVICE, Uuid.parse("6e400003-b5a3-f393-e0a9-e50e24dcca9e"))
