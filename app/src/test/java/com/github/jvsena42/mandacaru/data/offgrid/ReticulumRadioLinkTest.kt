@@ -94,6 +94,20 @@ class ReticulumRadioLinkTest {
     }
 
     @Test
+    fun `what the radio says about itself is shown, and its battery does not fill the log`() = runTest {
+        val link = connected()
+        radios[0].say(0x47, 0x44)
+        radios[0].say(0x27, 1, 62)
+        testScheduler.runCurrent()
+        val own = link.ownRadio.value!!
+        assertEquals("T-Echo", own.model)
+        assertEquals("RNode 1.85", own.firmware)
+        assertEquals("62%", own.battery?.text())
+        assertEquals(916_500_000, own.frequencyHz)
+        assertEquals(1, log.lines.value.count { "connected to" in it })
+    }
+
+    @Test
     fun `with no region picked the radio stays off and nothing is sent`() = runTest {
         preferences.strings.clear()
         val link = connected()

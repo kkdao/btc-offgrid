@@ -103,6 +103,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
+import java.util.Locale
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -295,6 +296,12 @@ private fun OwnRadioDetails(own: OwnRadio) {
             value = "${own.nameRead ?: own.name} ${radioIdText(own.id)}",
             modifier = Modifier.testTag("radio_own_name"),
         )
+        own.model?.let {
+            TerminalField(stringResource(R.string.radio_field_model), it, Modifier.testTag("radio_own_model"))
+        }
+        own.firmware?.let {
+            TerminalField(stringResource(R.string.radio_field_firmware), it, Modifier.testTag("radio_own_firmware"))
+        }
         if (own.region == REGION_UNSET) {
             TerminalHint(
                 stringResource(R.string.radio_region_unset),
@@ -307,6 +314,10 @@ private fun OwnRadioDetails(own: OwnRadio) {
                 value = own.region?.let { RadioRegions.describe(it) } ?: stringResource(R.string.radio_region_not_read),
                 modifier = Modifier.testTag("radio_own_region"),
             )
+        }
+        own.frequencyHz?.let {
+            val mhz = String.format(Locale.ROOT, "%.1f MHz", it / HZ_PER_MHZ)
+            TerminalField(stringResource(R.string.radio_field_frequency), mhz, Modifier.testTag("radio_own_frequency"))
         }
         pairingText(own.pairing)?.let {
             TerminalField(
@@ -808,6 +819,7 @@ private fun ExitSendsPanel(sends: List<ExitSends.Sent>) {
     }
 }
 
+private const val HZ_PER_MHZ = 1_000_000.0
 private val SEND_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable

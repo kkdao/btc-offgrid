@@ -169,7 +169,8 @@ fun TerminalField(label: String, value: String, modifier: Modifier = Modifier, v
             label,
             color = TerminalColors.TextDim,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(72.dp),
+            // Room for "frequency", the longest one, on one line.
+            modifier = Modifier.width(80.dp),
         )
         Text(value, color = valueColor, style = MaterialTheme.typography.bodyMedium)
     }

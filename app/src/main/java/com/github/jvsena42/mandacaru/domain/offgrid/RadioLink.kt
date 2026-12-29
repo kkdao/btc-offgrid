@@ -172,6 +172,12 @@ data class OwnRadio(
      * same as a radio that was asked and gave none.
      */
     val isNameAnswered: Boolean = false,
+    /** The kind of radio, for example "T-Echo". Null when it did not say one this app knows. */
+    val model: String? = null,
+    /** The version of the firmware on it, as it said it. */
+    val firmware: String? = null,
+    /** The one frequency it sends on, when the phone sets it. Null when only the band is known. */
+    val frequencyHz: Int? = null,
 )
 
 /**

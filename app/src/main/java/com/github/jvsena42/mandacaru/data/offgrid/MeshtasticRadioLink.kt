@@ -57,6 +57,7 @@ import org.meshtastic.proto.Config.BluetoothConfig
 import org.meshtastic.proto.Config.LoRaConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.DeviceMetrics
+import org.meshtastic.proto.HardwareModel
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
 import org.meshtastic.proto.PortNum
@@ -417,6 +418,8 @@ class MeshtasticRadioLink(
             region = regionOf(config?.configs?.firstNotNullOfOrNull { it.lora }),
             pairing = pairingOf(bluetooth),
             battery = batteryOf(node.device_metrics),
+            model = modelOf(config?.metadata?.hw_model ?: node.user?.hw_model),
+            firmware = cleanRadioName(config?.metadata?.firmware_version)?.let { "Meshtastic ${it.take(MAX_VERSION)}" },
         )
     }
 
@@ -477,6 +480,18 @@ class MeshtasticRadioLink(
         )
 
         fun radioIdOf(nodeNum: Int): RadioId = RadioId.meshtastic(nodeNum.toLong())
+
+        private const val MAX_VERSION = 24
+
+        /** The name of [model], null when the radio gave none that says which it is. */
+        fun modelOf(model: HardwareModel?): String? = when (model) {
+            null, HardwareModel.UNSET, HardwareModel.PRIVATE_HW -> null
+            HardwareModel.T_ECHO -> "T-Echo"
+            HardwareModel.TRACKER_T1000_E -> "T1000-E"
+            HardwareModel.HELTEC_V3 -> "Heltec V3"
+            HardwareModel.HELTEC_V4 -> "Heltec V4"
+            else -> model.name.replace('_', ' ')
+        }
 
         /** The region in the radio settings [lora]; null while they have not arrived. */
         fun regionOf(lora: LoRaConfig?): String? = lora?.region?.name

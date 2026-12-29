@@ -35,6 +35,7 @@ import org.meshtastic.proto.Config.LoRaConfig
 import org.meshtastic.proto.Config.LoRaConfig.RegionCode
 import org.meshtastic.proto.Data
 import org.meshtastic.proto.DeviceMetrics
+import org.meshtastic.proto.HardwareModel
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.PortNum
 import org.meshtastic.proto.Routing
@@ -179,6 +180,14 @@ class MeshtasticRadioLinkTest {
         val metrics = DeviceMetrics.Builder().battery_level(62).voltage(3.8f).build()
 
         assertEquals(RadioBattery(62, 3.8f), MeshtasticRadioLink.batteryOf(metrics))
+    }
+
+    @Test
+    fun `a radio's model is named, and one that says none is not`() {
+        assertEquals("T-Echo", MeshtasticRadioLink.modelOf(HardwareModel.T_ECHO))
+        assertEquals("Heltec V3", MeshtasticRadioLink.modelOf(HardwareModel.HELTEC_V3))
+        assertEquals("STATION G2", MeshtasticRadioLink.modelOf(HardwareModel.STATION_G2))
+        for (none in listOf(null, HardwareModel.UNSET, HardwareModel.PRIVATE_HW)) assertNull(MeshtasticRadioLink.modelOf(none))
     }
 
     @Test

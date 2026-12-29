@@ -291,6 +291,9 @@
     <string name="radio_state_connected">Connected</string>
     <string name="radio_state_failed">Failed: %1$s</string>
     <string name="radio_field_name">name</string>
+    <string name="radio_field_model">model</string>
+    <string name="radio_field_firmware">firmware</string>
+    <string name="radio_field_frequency">frequency</string>
     <string name="radio_field_region">region</string>
     <string name="radio_region_unset">Region not set: the radio will not send until you change it below.</string>
     <string name="radio_region_not_read">not read from the radio yet</string>

@@ -178,17 +178,32 @@ class ReticulumRadioLink(
     }
 
     private suspend fun showState(first: CompletableDeferred<String?>) {
-        combine(up, node) { up, node ->
-            val id = node?.let { RadioId.reticulum(it.id) }
-            if (up == null || id == null) null else OwnRadio(id, up.name, up.region ?: REGION_UNSET, Pairing.RANDOM_CODE)
-        }.distinctUntilChanged().collect { own ->
+        // The battery changes now and then, so the line is logged only when it reads differently.
+        var logged: String? = null
+        val about = up.flatMapLatest { it?.rnode?.about ?: flowOf(RNodeAbout()) }
+        combine(up, node, about) { up, node, about -> ownRadioOf(up, node, about) }.distinctUntilChanged().collect { own ->
             _ownRadio.value = own
             _state.value = if (own == null) RadioState.Connecting else RadioState.Connected
-            if (own != null) {
-                log.add("Radio: connected to ${own.name}, this phone is ${own.id}, region ${own.region}")
-                first.complete(null)
-            }
+            val line = own?.let { "Radio: connected to ${it.name}, this phone is ${it.id}, region ${it.region}" }
+            if (line != null && line != logged) log.add(line)
+            logged = line
+            if (own != null) first.complete(null)
         }
+    }
+
+    private fun ownRadioOf(up: Up?, node: ReticulumNode?, about: RNodeAbout): OwnRadio? {
+        val id = node?.let { RadioId.reticulum(it.id) }
+        if (up == null || id == null) return null
+        return OwnRadio(
+            id = id,
+            name = up.name,
+            region = up.region ?: REGION_UNSET,
+            pairing = Pairing.RANDOM_CODE,
+            battery = about.battery,
+            model = about.model,
+            firmware = about.firmware?.let { "RNode $it" },
+            frequencyHz = up.region?.let { RNodeSettings.BY_REGION[it]?.frequencyHz },
+        )
     }
 
     // --- the radio ---
@@ -207,6 +222,8 @@ class ReticulumRadioLink(
                     if (problem == null) {
                         launch { sendOutbox(rnode) }
                         launch { keepOn(rnode) }
+                        // Only for the screen. A write the radio does not take ends the connection below.
+                        launch { runSuspendCatching { rnode.askAbout() } }
                         // Ends this connection, and with it "connected" on the screen. The next one starts over.
                         launch { throw IOException(rnode.awaitStuck()) }
                         lost.join()

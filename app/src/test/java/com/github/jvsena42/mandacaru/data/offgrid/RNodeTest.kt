@@ -30,6 +30,44 @@ class RNodeTest {
     }
 
     @Test
+    fun `a radio says its board, firmware and battery`() = runTest {
+        val radio = FakeRNode(mapOf(0x47 to byteArrayOf(0x44)))
+        val node = start(radio)
+        assertEquals(RNodeAbout(), node.about.value)
+        node.askAbout()
+        radio.say(0x27, 1, 62)
+        testScheduler.runCurrent()
+        assertEquals("T-Echo", node.about.value.model)
+        assertEquals("1.85", node.about.value.firmware)
+        assertEquals("62%", node.about.value.battery?.text())
+        // Charging, then a state the firmware calls unknown, then a cut short message.
+        radio.say(0x27, 2, 62)
+        testScheduler.runCurrent()
+        assertTrue(node.about.value.battery!!.isOnPower)
+        for (said in listOf(byteArrayOf(0, 62), byteArrayOf(1), byteArrayOf(), byteArrayOf(1, 120))) {
+            radio.say(0x27, 1, 50)
+            testScheduler.runCurrent()
+            assertEquals("50%", node.about.value.battery?.text())
+            radio.say(0x27, *said)
+            testScheduler.runCurrent()
+            assertEquals(null, node.about.value.battery)
+        }
+    }
+
+    @Test
+    fun `a board that is not known, and no answer, show nothing`() = runTest {
+        for (answer in listOf(byteArrayOf(0x7F), byteArrayOf(), null)) {
+            val radio = FakeRNode(mapOf(0x47 to answer, 0x50 to null))
+            val node = start(radio)
+            node.askAbout()
+            testScheduler.runCurrent()
+            assertEquals(listOf(0x50, 0x47), radio.asked.map { it.command })
+            assertEquals(null, node.about.value.model)
+            assertEquals(null, node.about.value.firmware)
+        }
+    }
+
+    @Test
     fun `a radio is turned off, set and turned on in that order`() = runTest {
         val radio = FakeRNode()
         val node = start(radio)

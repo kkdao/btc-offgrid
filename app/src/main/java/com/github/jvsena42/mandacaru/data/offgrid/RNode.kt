@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.data.offgrid
 
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioBattery
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
@@ -7,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,6 +23,28 @@ interface RNodePort {
 
     /** Returns once the radio has all of [bytes]. Throws [IOException] when it may not have. */
     suspend fun write(bytes: ByteArray)
+}
+
+/** What a radio said about itself; null for what it has not said. */
+data class RNodeAbout(val board: Int? = null, val firmware: String? = null, val battery: RadioBattery? = null) {
+    /** The board by name, null for one not in the list of the firmware's Boards.h kept here. */
+    val model: String? get() = BOARDS[board]
+
+    private companion object {
+        val BOARDS = mapOf(
+            0x33 to "T-Beam",
+            0x36 to "LoRa32 v2.0",
+            0x37 to "LoRa32 v2.1",
+            0x3A to "Heltec V3",
+            0x3B to "T-Deck",
+            0x3C to "Heltec T114",
+            0x3D to "T-Beam Supreme",
+            0x3F to "Heltec V4",
+            0x42 to "T3-S3",
+            0x44 to "T-Echo",
+            0x51 to "RAK4631",
+        )
+    }
 }
 
 /** How setting up a radio ended. */
@@ -58,6 +82,17 @@ class RNode(
     /** Whether the radio sends and receives with the settings of the last [setUp]. */
     val isOn: StateFlow<Boolean> = _isOn.asStateFlow()
 
+    private val _about = MutableStateFlow(RNodeAbout())
+
+    /** What the radio said about itself so far. Only shown, nothing is decided by it. */
+    val about: StateFlow<RNodeAbout> = _about.asStateFlow()
+
+    /** Asks the radio for its board and firmware. The answers show in [about] when they come. */
+    suspend fun askAbout() {
+        write(Kiss.encode(FIRMWARE, byteArrayOf(0)))
+        write(Kiss.encode(BOARD, byteArrayOf(0)))
+    }
+
     /** Reads what the radio says, for as long as the port gives anything. */
     suspend fun run() {
         val decoder = Kiss.Decoder()
@@ -78,7 +113,13 @@ class RNode(
                 if (frame.payload.firstOrNull() != ON) _isOn.value = false
                 replies.trySend(frame)
             }
-            else -> replies.trySend(frame)
+            // Said by the radio itself every now and then, never as an answer.
+            BATTERY -> _about.update { it.copy(battery = batteryIn(frame.payload)) }
+            BOARD -> _about.update { it.copy(board = frame.payload.firstOrNull()?.let { b -> b.toInt() and BYTE }) }
+            else -> {
+                if (frame.command == FIRMWARE) _about.update { it.copy(firmware = versionIn(frame.payload)) }
+                replies.trySend(frame)
+            }
         }
     }
 
@@ -99,7 +140,7 @@ class RNode(
             if (ask(DETECT, byteArrayOf(DETECT_REQUEST))?.firstOrNull() != DETECT_ANSWER) {
                 return RNodeSetup.Failed("no RNode answered")
             }
-            val firmware = ask(FIRMWARE, byteArrayOf(0))?.joinToString(".") { (it.toInt() and BYTE).toString() }
+            val firmware = ask(FIRMWARE, byteArrayOf(0))?.let(::versionIn)
             val wrong = apply(settings)
             if (wrong != null) return RNodeSetup.Failed(wrong)
             _isOn.value = true
@@ -191,6 +232,8 @@ class RNode(
         private const val CODING_RATE = 0x05
         private const val RADIO_STATE = 0x06
         private const val DETECT = 0x08
+        private const val BATTERY = 0x27
+        private const val BOARD = 0x47
         private const val FIRMWARE = 0x50
         private const val RESET = 0x55
         private const val ERROR = 0x90
@@ -202,6 +245,26 @@ class RNode(
 
         private const val BYTE = 0xFF
         private const val REPLY_BUFFER = 64
+
+        // The battery states of the firmware: unknown is 0 and says nothing of the percent.
+        private const val DISCHARGING = 1
+        private const val CHARGING = 2
+        private const val CHARGED = 3
+        private const val ON_POWER = 101
+        private val PERCENT = 0..100
+
+        private fun versionIn(payload: ByteArray): String? =
+            payload.takeIf { it.isNotEmpty() }?.joinToString(".") { (it.toInt() and BYTE).toString() }
+
+        /** The state and the percent. On power the percent says little, so it is told as on power. */
+        private fun batteryIn(payload: ByteArray): RadioBattery? {
+            val percent = payload.getOrNull(1)?.toInt()?.takeIf { it in PERCENT } ?: return null
+            return when (payload[0].toInt()) {
+                DISCHARGING -> RadioBattery(percent, volts = null)
+                CHARGING, CHARGED -> RadioBattery(ON_POWER, volts = null)
+                else -> null
+            }
+        }
 
         private fun number(value: Int): ByteArray = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(value).array()
     }
