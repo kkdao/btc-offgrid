@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A bug that could lose or steal coins
+    url: https://github.com/kkdao/btc-offgrid/blob/main/CONTRIBUTING.md
+    about: Don't open an issue, it is public. This page says where to send it.
+  - name: A question
+    url: https://t.me/DIYbitcoin
+    about: Ask in the Telegram chat.
+  - name: You fixed or built something yourself
+    url: https://github.com/kkdao/btc-offgrid/blob/main/CONTRIBUTING.md#opening-a-pull-request
+    about: Open a pull request instead of an issue. This page says how.

@@ -1,0 +1,26 @@
+name: Idea
+description: Something the app should do and doesn't
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: The situation you are in and where the app got in your way.
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: Your idea, if you have one. You can leave it empty.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Building it
+      options:
+        - label: I want to build this myself and open a pull request

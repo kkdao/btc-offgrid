@@ -1,0 +1,75 @@
+name: Bug report
+description: Something in the app didn't work
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Could it lose or steal someone's coins?** Stop here, this page is public. Email `diybitcoin@protonmail.com` instead.
+
+        **Never post your seed words or your public key.** Cover addresses, amounts and transaction ids in screenshots.
+
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: In the app under Settings, About. If you used two phones, give both.
+      placeholder: 0.1.4-beta
+    validations:
+      required: true
+
+  - type: input
+    id: phones
+    attributes:
+      label: Phone and Android version
+      description: If you used two, say which one was the exit.
+      placeholder: Pixel 7 with Android 15 as the sender, Huawei P20 with Android 10 as the exit
+    validations:
+      required: true
+
+  - type: dropdown
+    id: network
+    attributes:
+      label: Radio network
+      description: On the Radio tab, under radio network.
+      options:
+        - Meshtastic
+        - Reticulum
+        - No radio was involved
+    validations:
+      required: true
+
+  - type: input
+    id: radios
+    attributes:
+      label: Radios and their firmware
+      description: The Radio tab shows both once a radio is connected.
+      placeholder: Two LILYGO T-Echo, firmware 2.7
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      placeholder: |
+        1. On the Wallet tab I tapped ...
+        2. Then ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshot or log
+      description: For a radio problem, tap copy next to the log at the bottom of the Radio tab and paste it here. It shows your radio's name and region.
+    validations:
+      required: false
