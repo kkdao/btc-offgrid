@@ -147,6 +147,26 @@ class OffgridSenderTest {
     }
 
     @Test
+    fun `on a link where fee rates take longer they are waited for, unless none can count`() = runTest {
+        val slow = object : RadioLink by link {
+            override val feeRatesWaitMs = SLOW_RATES_MS
+        }
+        val sender = OffgridSender(slow, OffgridNetwork.BITCOIN, resultTimeoutMs = TIMEOUT_MS, newAttempt = { ATTEMPT })
+        val asked = async { sender.askStatus(exit) }.also { runCurrent() }
+        link.receive(exit, status())
+        advanceTimeBy(SLOW_RATES_MS - 1)
+        link.receive(exit, OffgridCodec.encode(feeRates()))
+        assertEquals(9, (asked.await() as OffgridSender.ExitStatus.Answered).feeRates!!.halfHourTenths)
+
+        for (network in listOf(OffgridNetwork.SIGNET.code, OffgridMessage.Status.NO_NODE)) {
+            val other = async { sender.askStatus(exit) }.also { runCurrent() }
+            link.receive(exit, OffgridCodec.encode(OffgridMessage.Status(ATTEMPT, network)))
+            advanceTimeBy(OffgridSender.FEE_RATES_WAIT_MS + 1)
+            assertTrue("$network", other.isCompleted)
+        }
+    }
+
+    @Test
     fun `fee rates count only from the exit, encrypted, for this ask and this phone's network`() = runTest {
         val asked = async { sender.askStatus(exit) }.also { runCurrent() }
         link.receive(stranger, OffgridCodec.encode(feeRates()))
@@ -700,6 +720,7 @@ class OffgridSenderTest {
 
     private companion object {
         const val TIMEOUT_MS = 1_000L
+        const val SLOW_RATES_MS = 40_000L
         const val ATTEMPT = 0x1234
     }
 }

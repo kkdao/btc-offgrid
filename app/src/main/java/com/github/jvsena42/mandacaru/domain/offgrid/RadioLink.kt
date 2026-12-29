@@ -42,6 +42,12 @@ interface RadioLink {
      */
     val mayHaveOldExits: Boolean get() = true
 
+    /**
+     * How long an exit's fee rates can take to come once its status was heard. Longer on a link
+     * where an exit sends them only when the status before them is confirmed or given up.
+     */
+    val feeRatesWaitMs: Long get() = OffgridSender.FEE_RATES_WAIT_MS
+
     /** Direct text messages to this radio, as any Meshtastic app sends them. None by default. */
     val incomingText: Flow<RadioMessage> get() = emptyFlow()
 

@@ -191,15 +191,16 @@ class OffgridSender(
             // both are listened for from before the ask leaves, and either may come first.
             val status = CompletableDeferred<OffgridMessage.Status>()
             val rates = CompletableDeferred<OffgridMessage.FeeRates>()
-            // Closed FEE_RATES_WAIT_MS after the status is heard, or when rates come: counted
-            // from the status itself, not from the ask's acknowledgement.
+            // Closed a while after the status is heard, or when rates come: counted from the
+            // status itself, not from the ask's acknowledgement.
             val ratesClosed = CompletableDeferred<Unit>()
             launch(start = CoroutineStart.UNDISPATCHED) {
                 link.incomingFromExit.collect { message ->
                     when (val heard = infoIn(message, exit, attempt)) {
                         is OffgridMessage.Status -> if (status.complete(heard)) {
                             launch {
-                                delay(FEE_RATES_WAIT_MS)
+                                // Rates for another network than this phone's would not count: no long wait.
+                                delay(if (heard.network == network.code) link.feeRatesWaitMs else FEE_RATES_WAIT_MS)
                                 ratesClosed.complete(Unit)
                             }
                         }
@@ -483,7 +484,7 @@ class OffgridSender(
         const val MAX_TRIES_PER_PART = 3
         const val RESULT_TIMEOUT_MS = 120 * 1000L
 
-        /** How long fee rates are waited for once the status is in: they leave side by side. */
+        /** How long fee rates are waited for once the status is in, on a link where they leave side by side. */
         const val FEE_RATES_WAIT_MS = 5 * 1000L
 
         /**

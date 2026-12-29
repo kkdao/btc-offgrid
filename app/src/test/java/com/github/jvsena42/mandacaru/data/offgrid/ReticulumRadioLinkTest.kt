@@ -365,6 +365,11 @@ class ReticulumRadioLinkTest {
             assertTrue(answers.all { it.isCompleted && it.await() == SendResult.Delivered })
             assertEquals(2, exit.sent.size)
             assertEquals(ReticulumRadioLink.LATE_ANSWER_TIMEOUT_MS, library.timeoutMs)
+            assertEquals(
+                "a sender waits for the second one as long as both can take",
+                ReticulumRadioLink.ANSWER_TIMEOUT_MS + ReticulumRadioLink.LATE_ANSWER_TIMEOUT_MS,
+                link.feeRatesWaitMs,
+            )
         }
     }
 
