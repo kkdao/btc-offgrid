@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.presentation.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.getValue
@@ -32,3 +33,9 @@ class AboveBar {
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.aboveBar(target: AboveBar): Modifier =
     onSizeChanged { target.size = it }.bringIntoViewRequester(target.requester)
+
+/**
+ * Whether [page] is the open tab, and no other one was tapped. [AboveBar] moves the tabs too, so a
+ * page that is only built beside the open one, or is being left, must not use it.
+ */
+fun PagerState.isOpenTab(page: Int): Boolean = settledPage == page && targetPage == page

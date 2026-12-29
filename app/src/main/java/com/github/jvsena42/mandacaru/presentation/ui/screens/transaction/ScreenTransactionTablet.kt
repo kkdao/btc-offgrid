@@ -33,6 +33,7 @@ internal fun TransactionTabletDashboard(
     onSendAction: (SendAction) -> Unit = {},
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
+    isOpenTab: Boolean = true,
 ) {
     Column(
         modifier = modifier,
@@ -111,6 +112,7 @@ internal fun TransactionTabletDashboard(
                         uiState = sendState,
                         onAction = onSendAction,
                         onScanSigned = { onAction(TransactionAction.OnClickScan) },
+                        isOpenTab = isOpenTab,
                     )
                 }
                 // Next to Broadcast, where the send was tapped, so a card that comes up is seen.

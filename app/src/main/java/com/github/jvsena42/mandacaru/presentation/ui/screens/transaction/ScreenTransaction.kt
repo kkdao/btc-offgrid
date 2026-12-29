@@ -99,6 +99,7 @@ fun ScreenTransaction(
     bottomContentPadding: Dp = 0.dp,
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
+    isOpenTab: Boolean = true,
     viewModel: TransactionViewModel = koinViewModel(),
     sendViewModel: SendViewModel = koinViewModel(),
 ) {
@@ -112,6 +113,7 @@ fun ScreenTransaction(
         bottomContentPadding = bottomContentPadding,
         needsDescriptor = needsDescriptor,
         onAddDescriptor = onAddDescriptor,
+        isOpenTab = isOpenTab,
     )
 }
 
@@ -126,6 +128,7 @@ fun ScreenTransactionContent(
     bottomContentPadding: Dp = 0.dp,
     needsDescriptor: Boolean = false,
     onAddDescriptor: () -> Unit = {},
+    isOpenTab: Boolean = true,
 ) {
     val snackBarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -201,6 +204,7 @@ fun ScreenTransactionContent(
                     focusManager = focusManager,
                     needsDescriptor = needsDescriptor,
                     onAddDescriptor = onAddDescriptor,
+                    isOpenTab = isOpenTab,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 1600.dp)
@@ -243,6 +247,7 @@ fun ScreenTransactionContent(
                             onScanSigned = { onAction(TransactionAction.OnClickScan) },
                             onAddDescriptor = onAddDescriptor,
                             coveredHeight = bottomContentPadding,
+                            isOpenTab = isOpenTab,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }

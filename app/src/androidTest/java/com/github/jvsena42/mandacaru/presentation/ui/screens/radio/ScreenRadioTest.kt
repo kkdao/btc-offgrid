@@ -237,7 +237,7 @@ class ScreenRadioTest {
 
         composeRule.waitUntil(timeoutMillis = 5_000) { shown == 1 }
         val screenEnd = composeRule.onRoot().getUnclippedBoundsInRoot().bottom
-        val listEnd = composeRule.onNodeWithTag("radio_exit_sends_empty").getUnclippedBoundsInRoot().bottom
+        val listEnd = composeRule.onNodeWithTag("radio_exit_sends_empty").assertIsDisplayed().getUnclippedBoundsInRoot().bottom
         assertTrue("the list ends at $listEnd, the bar starts at ${screenEnd - bar}", listEnd <= screenEnd - bar)
     }
 

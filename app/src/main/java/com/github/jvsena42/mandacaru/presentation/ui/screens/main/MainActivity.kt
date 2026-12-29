@@ -88,6 +88,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.presentation.service.FlorestaService
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalHint
+import com.github.jvsena42.mandacaru.presentation.ui.components.isOpenTab
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.ScreenBlockchain
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.ScreenDeveloperLogs
 import com.github.jvsena42.mandacaru.presentation.ui.screens.node.ScreenNode
@@ -530,11 +531,13 @@ private fun MainScreen(
                         bottomContentPadding = bottomBarPadding,
                         needsDescriptor = needsDescriptor,
                         onAddDescriptor = onAddDescriptor,
+                        isOpenTab = pagerState.isOpenTab(page),
                     )
                     Destinations.RADIO -> ScreenRadio(
                         restartApplication = restartApplication,
                         bottomContentPadding = bottomBarPadding,
                         isSentListAsked = isSentListAsked,
+                        isOpenTab = pagerState.isOpenTab(page),
                         onSentListShown = { isSentListAsked = false },
                     )
                     Destinations.SETTINGS -> ScreenSettings(

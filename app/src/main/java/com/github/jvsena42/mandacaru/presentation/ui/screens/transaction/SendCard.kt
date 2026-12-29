@@ -101,6 +101,8 @@ internal fun SendCard(
     onAddDescriptor: () -> Unit = {},
     /** What covers the end of the tab this card is on. */
     coveredHeight: Dp = 0.dp,
+    /** The app also builds this card while the tab next to it is the open one. */
+    isOpenTab: Boolean = true,
 ) {
     var isPayeeScannerVisible by remember { mutableStateOf(false) }
     var isStartOverAsked by rememberSaveable { mutableStateOf(false) }
@@ -168,10 +170,17 @@ internal fun SendCard(
                     SendForm(uiState, onAction, onScanPayee = { isPayeeScannerVisible = true })
                 }
             } else {
-                // Brought on screen once built, so the next step is never below the fold.
+                // Brought on screen once each time the app runs, and only with this tab open: the scroll moves
+                // the tabs too, so it would open this one.
                 val nextStep = remember { AboveBar() }
                 val coveredPx by rememberUpdatedState(with(LocalDensity.current) { coveredHeight.toPx() })
-                LaunchedEffect(built) { nextStep.bringIntoView(coveredPx) }
+                var broughtUp by rememberSaveable { mutableStateOf(0) }
+                val current = built.psbtBase64.hashCode()
+                LaunchedEffect(current, isOpenTab) {
+                    if (!isOpenTab || broughtUp == current) return@LaunchedEffect
+                    broughtUp = current
+                    nextStep.bringIntoView(coveredPx)
+                }
                 Column(
                     modifier = Modifier.aboveBar(nextStep),
                     verticalArrangement = Arrangement.spacedBy(12.dp),

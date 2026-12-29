@@ -114,6 +114,7 @@ fun ScreenRadio(
     restartApplication: () -> Unit,
     bottomContentPadding: Dp = 0.dp,
     isSentListAsked: Boolean = false,
+    isOpenTab: Boolean = true,
     onSentListShown: () -> Unit = {},
     viewModel: RadioViewModel = koinViewModel(),
 ) {
@@ -124,6 +125,7 @@ fun ScreenRadio(
         restartApplication = restartApplication,
         bottomContentPadding = bottomContentPadding,
         isSentListAsked = isSentListAsked,
+        isOpenTab = isOpenTab,
         onSentListShown = onSentListShown,
     )
 }
@@ -136,6 +138,7 @@ fun ScreenRadioContent(
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
     isSentListAsked: Boolean = false,
+    isOpenTab: Boolean = true,
     onSentListShown: () -> Unit = {},
 ) {
     val layout = rememberAdaptiveLayout()
@@ -145,6 +148,7 @@ fun ScreenRadioContent(
     val coveredPx by rememberUpdatedState(with(LocalDensity.current) { bottomContentPadding.toPx() })
     val currentOnSentListShown by rememberUpdatedState(onSentListShown)
     val isExit by rememberUpdatedState(uiState.isExit)
+    val currentIsOpenTab by rememberUpdatedState(isOpenTab)
     LaunchedEffect(isSentListAsked) {
         if (!isSentListAsked) return@LaunchedEffect
         // Whether the phone is an exit is read from storage a moment after the tab opens. A phone
@@ -154,7 +158,8 @@ fun ScreenRadioContent(
             if (hasList) {
                 // The list is drawn in the frame after the one that learned the phone is an exit.
                 withFrameNanos { }
-                sentList.bringIntoView(coveredPx)
+                // Another tab tapped during the wait stays open.
+                if (currentIsOpenTab) sentList.bringIntoView(coveredPx)
             }
         } finally {
             // Also when a touch stops the scroll half way: the next notice asks anew.
