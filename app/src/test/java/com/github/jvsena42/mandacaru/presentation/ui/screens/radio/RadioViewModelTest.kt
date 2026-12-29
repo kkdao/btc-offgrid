@@ -14,6 +14,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OwnRadio
 import com.github.jvsena42.mandacaru.domain.offgrid.Pairing
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioSettingResult
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
@@ -316,6 +317,27 @@ class RadioViewModelTest {
         assertEquals(EXIT, settings.exitId.value)
         assertEquals(EXIT, state.exitId)
         assertEquals(1, state.logLines.count { it.endsWith("Sender: exit set to Exit radio") })
+    }
+
+    @Test
+    fun `on Reticulum only what is listed as an exit can be picked`() {
+        val phone = RadioId.reticulum("ab".repeat(16))!!
+        // Someone who wrote to this phone while it was an exit, still in the list.
+        link.nodes.value = listOf(RadioNode(phone, "abababab", hasKey = true))
+        viewModel.onAction(RadioAction.OnPickExit(phone))
+        idle()
+        assertEquals(null, settings.exitId.value)
+        assertTrue(log.lines.value.last().contains("wasn't picked"))
+
+        link.nodes.value = emptyList()
+        viewModel.onAction(RadioAction.OnPickExit(phone))
+        idle()
+        assertEquals(null, settings.exitId.value)
+
+        link.nodes.value = listOf(RadioNode(phone, "abababab btc exit", hasKey = true))
+        viewModel.onAction(RadioAction.OnPickExit(phone))
+        idle()
+        assertEquals(phone, settings.exitId.value)
     }
 
     @Test

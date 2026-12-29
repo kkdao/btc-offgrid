@@ -417,6 +417,21 @@ class ReticulumRadioLinkTest {
     }
 
     @Test
+    fun `who wrote to an exit is gone from the list before the phone is a sender`() = runTest {
+        isExit.value = true
+        val link = connected()
+        exit.events.onMessage(PHONE.stored(), "aa", byteArrayOf(1))
+        runCurrent()
+        assertEquals(PHONE, link.nodes.value.single().id)
+
+        var listed: Int? = null
+        library.onMake = { listed = link.nodes.value.size }
+        isExit.value = false
+        runCurrent()
+        assertEquals(0, listed)
+    }
+
+    @Test
     fun `a message says who sent it and with which key`() = runTest {
         val link = connected()
         val heard = mutableListOf<RadioMessage>()

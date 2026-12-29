@@ -237,6 +237,12 @@ class RadioViewModel(
 
     private fun pickExit(radioId: RadioId) {
         val node = link.nodes.value.firstOrNull { it.id == radioId }
+        // On Reticulum who wrote to this phone as an exit can still be on the screen for a moment
+        // after it became a sender, and is no exit.
+        if (!radioId.isMeshtastic && node?.isNamedExit != true) {
+            log.add("Sender: that is not an exit this phone knows, so it wasn't picked")
+            return
+        }
         val pick = ++picks
         viewModelScope.launch {
             // The key it has when picked is the one to hold it to; one kept earlier stays. Not

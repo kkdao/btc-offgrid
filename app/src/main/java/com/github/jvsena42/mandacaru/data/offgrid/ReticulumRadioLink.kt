@@ -320,6 +320,8 @@ class ReticulumRadioLink(
             }
         } finally {
             node.value = null
+            // Who wrote to an exit is nobody a sender may pick as its own.
+            _nodes.value = emptyList()
             // Also one that was made while this was being ended.
             made?.stop()
         }
