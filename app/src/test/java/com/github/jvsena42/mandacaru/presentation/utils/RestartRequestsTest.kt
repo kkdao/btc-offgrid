@@ -49,23 +49,20 @@ class RestartRequestsTest {
         val writing = CompletableDeferred<Unit>()
         var isSaved = false
         val screen = CoroutineScope(StandardTestDispatcher(testScheduler)).launch {
-            restarts.saveAndAsk {
+            restarts.saveAndAsk(onNotSaved = {}) {
                 writing.await()
                 isSaved = true
             }
         }
         runCurrent()
         screen.cancel()
-        var savedAtRestart: Boolean? = null
-        launch {
-            restarts.awaitSaved()
-            savedAtRestart = isSaved
-        }
+        var savedAtStop: Boolean? = null
+        launch { restarts.stopNodeOnceSaved { savedAtStop = isSaved } }
         runCurrent()
-        assertEquals(null, savedAtRestart)
+        assertEquals(null, savedAtStop)
         writing.complete(Unit)
         runCurrent()
-        assertEquals(true, savedAtRestart)
+        assertEquals(true, savedAtStop)
         advanceTimeBy(1_001)
         assertTrue(restarts.isAsked.value)
     }
@@ -76,10 +73,7 @@ class RestartRequestsTest {
         CoroutineScope(StandardTestDispatcher(testScheduler)).launch { restarts.saving { hanging.await() } }
         runCurrent()
         var isThrough = false
-        launch {
-            restarts.awaitSaved()
-            isThrough = true
-        }
+        launch { restarts.stopNodeOnceSaved { isThrough = true } }
         advanceTimeBy(60_000)
         assertFalse(isThrough)
         advanceTimeBy(1)
@@ -87,9 +81,28 @@ class RestartRequestsTest {
     }
 
     @Test
-    fun `a save that fails is not waited for`() = runTest {
-        runCatching { restarts.saving { error("no space left") } }
-        restarts.awaitSaved()
+    fun `a save that begins while the node stops is waited for before the app ends`() = runTest {
+        val writing = CompletableDeferred<Unit>()
+        val screen = CoroutineScope(StandardTestDispatcher(testScheduler))
+        var isEnding = false
+        launch {
+            restarts.stopNodeOnceSaved { screen.launch { restarts.saving { writing.await() } }.also { yield() } }
+            isEnding = true
+        }
+        runCurrent()
+        assertFalse(isEnding)
+        writing.complete(Unit)
+        runCurrent()
+        assertTrue(isEnding)
+    }
+
+    @Test
+    fun `a save that fails says so, asks for no restart and is not waited for`() = runTest {
+        var isSaid = false
+        restarts.saveAndAsk(onNotSaved = { isSaid = true }) { error("no space left") }
+        assertTrue(isSaid)
+        assertFalse(restarts.isAsked.value)
+        restarts.stopNodeOnceSaved {}
         assertEquals(0L, testScheduler.currentTime)
     }
 }

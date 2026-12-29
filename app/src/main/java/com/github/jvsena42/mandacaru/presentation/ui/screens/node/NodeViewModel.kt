@@ -397,11 +397,15 @@ class NodeViewModel(
                 }
             // Finished also when the app is closed meanwhile: the node is stopped and needs the restart.
             withContext(NonCancellable) {
-                restarts.saving { persistAndVerifyPendingSnapshot(payloadToPersist) }
-                // As before a restart: a wallet the node is taking gets its answer and its year is saved.
-                restarts.awaitSaved()
+                runSuspendCatching { restarts.saving { persistAndVerifyPendingSnapshot(payloadToPersist) } }.onFailure { error ->
+                    Log.e(TAG, "saving the snapshot failed", error)
+                    _uiState.update {
+                        it.copy(isApplyingSnapshot = false, snapshotMessage = SNAPSHOT_NOT_KEPT)
+                    }
+                    return@withContext
+                }
                 // For good: opening the app again now must not start a second node in this process.
-                florestaDaemon.stopForExit()
+                restarts.stopNodeOnceSaved { florestaDaemon.stopForExit() }
                 // Only the restart brings a node back, so it is asked for after a failure too.
                 florestaDaemon.prepareForSnapshotImport()
                     .onFailure { error -> Log.e(TAG, "prepareForSnapshotImport failed", error) }
@@ -523,6 +527,7 @@ class NodeViewModel(
         }
 
     private companion object {
+        const val SNAPSHOT_NOT_KEPT = "Couldn't save the snapshot on this phone. Free some space and try again."
         const val TAG = "NodeViewModel"
         const val SECONDS_PER_DAY = 86400L
         const val SECONDS_PER_HOUR = 3600L

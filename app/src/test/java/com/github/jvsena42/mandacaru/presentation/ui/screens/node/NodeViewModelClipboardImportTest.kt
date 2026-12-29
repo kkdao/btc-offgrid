@@ -11,12 +11,14 @@ import com.github.jvsena42.mandacaru.fakes.FakeFlorestaRpc
 import com.github.jvsena42.mandacaru.presentation.utils.RestartRequests
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -163,6 +165,38 @@ class NodeViewModelClipboardImportTest {
         assertTrue(restarts.isAsked.value)
     }
 
+    @Test
+    fun `an import stops the node only once the wallet it is taking is done`() {
+        snapshotService.peekResult = Result.success(preview(height = 800_000L))
+        val vm = buildViewModel()
+        vm.onAccumulatorReceived("""{"version":1,"network":"signet","height":800000,"roots":[]}""")
+        val answer = CompletableDeferred<Unit>()
+        CoroutineScope(dispatcher).launch { restarts.saving { answer.await() } }
+        dispatcher.scheduler.runCurrent()
+        vm.onConfirmImport()
+        dispatcher.scheduler.runCurrent()
+        assertFalse(daemon.stopped)
+        answer.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(daemon.stopped)
+    }
+
+    @Test
+    fun `an import the phone could not save leaves the node running and says so`() {
+        snapshotService.peekResult = Result.success(preview(height = 800_000L))
+        preferences.isFull = true
+        val vm = buildViewModel()
+        vm.onAccumulatorReceived("""{"version":1,"network":"signet","height":800000,"roots":[]}""")
+        dispatcher.scheduler.runCurrent()
+        vm.onConfirmImport()
+        dispatcher.scheduler.advanceTimeBy(1_001)
+        dispatcher.scheduler.runCurrent()
+        assertFalse(daemon.stopped)
+        assertFalse(restarts.isAsked.value)
+        assertFalse(vm.uiState.value.isApplyingSnapshot)
+        assertTrue(vm.uiState.value.snapshotMessage.orEmpty().startsWith("Couldn't save the snapshot"))
+    }
+
     private fun preview(height: Long) = SnapshotPreview(
         network = Network.SIGNET,
         height = height,
@@ -207,7 +241,11 @@ class NodeViewModelClipboardImportTest {
     private class FakePreferences : PreferencesDataSource {
         val store = mutableMapOf<PreferenceKeys, String>()
         private val booleans = mutableMapOf<PreferenceKeys, Boolean>()
-        override suspend fun setString(key: PreferenceKeys, value: String) { store[key] = value }
+        var isFull = false
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (isFull) throw java.io.IOException("no space left")
+            store[key] = value
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             store[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

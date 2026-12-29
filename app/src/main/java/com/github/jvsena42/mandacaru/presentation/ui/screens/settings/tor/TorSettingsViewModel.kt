@@ -114,7 +114,7 @@ class TorSettingsViewModel(
                 }
                 return@launch
             }
-            restarts.saveAndAsk {
+            restarts.saveAndAsk(onNotSaved = { showNotSaved(state) }) {
                 preferencesDataSource.setAll(
                     strings = mapOf(PreferenceKeys.CUSTOM_TOR_PROXY to proxyToSave, PreferenceKeys.TOR_MODE to state.mode.name),
                     // Older builds only read this switch, which meant all peers over Tor: any Tor mode
@@ -130,6 +130,15 @@ class TorSettingsViewModel(
                 }
             }
         }
+    }
+
+    // Its place is under the proxy, which a choice of Off hides: that one goes back to what is in use.
+    private fun showNotSaved(asked: TorSettingsUiState) = _uiState.update {
+        it.copy(
+            isApplying = false,
+            mode = if (asked.usesTor) it.mode else it.savedMode,
+            proxyError = R.string.tor_error_not_saved,
+        )
     }
 
     private suspend fun isReachable(proxyText: String): Boolean {

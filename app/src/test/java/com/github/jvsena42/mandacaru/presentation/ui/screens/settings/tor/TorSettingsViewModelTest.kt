@@ -82,6 +82,25 @@ class TorSettingsViewModelTest {
     }
 
     @Test
+    fun `a choice the phone could not save is said where it can be seen, and nothing restarts`() = runTest(dispatcher) {
+        preferences.isFull = true
+        for ((before, picked) in listOf(TorMode.OFF to TorMode.ALL, TorMode.ALL to TorMode.OFF)) {
+            preferences.strings[PreferenceKeys.TOR_MODE] = before.name
+            val vm = buildViewModel()
+            vm.onAction(TorSettingsAction.OnModeSelected(picked))
+            vm.onAction(TorSettingsAction.OnClickApply)
+            advanceUntilIdle()
+            val state = vm.uiState.value
+            assertEquals(R.string.tor_error_not_saved, state.proxyError)
+            // The message is under the proxy, which only a mode with Tor shows.
+            assertTrue(state.usesTor)
+            assertEquals(before, state.savedMode)
+            assertFalse(state.isApplying)
+            assertFalse(restarts.isAsked.value)
+        }
+    }
+
+    @Test
     fun `an invalid proxy is rejected before probing`() = runTest(dispatcher) {
         val vm = buildViewModel()
 
@@ -169,7 +188,11 @@ class TorSettingsViewModelTest {
     private class MapPreferences : PreferencesDataSource {
         val strings = mutableMapOf<PreferenceKeys, String>()
         val booleans = mutableMapOf<PreferenceKeys, Boolean>()
-        override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
+        var isFull = false
+        override suspend fun setString(key: PreferenceKeys, value: String) {
+            if (isFull) throw java.io.IOException("no space left")
+            strings[key] = value
+        }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String) =
             strings[key] ?: defaultValue
         override suspend fun setBoolean(key: PreferenceKeys, value: Boolean) { booleans[key] = value }

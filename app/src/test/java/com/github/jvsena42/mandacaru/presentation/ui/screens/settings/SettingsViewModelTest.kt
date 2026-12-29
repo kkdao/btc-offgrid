@@ -472,6 +472,32 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `a setting the phone could not save is said, and the node runs on with the one before`() = settingsTest {
+        val picks = mapOf(
+            PreferenceKeys.CURRENT_NETWORK to listOf(SettingsAction.OnNetworkSelected("SIGNET")),
+            PreferenceKeys.USE_ALSO_MOBILE_DATA to listOf(SettingsAction.OnToggleMobileData(true)),
+            PreferenceKeys.CUSTOM_ELECTRUM_PORT to
+                listOf(SettingsAction.OnElectrumPortChanged("50123"), SettingsAction.OnClickApplyElectrumPort),
+        )
+        for ((key, actions) in picks) {
+            preferences = FakePreferences()
+            preferences.fullFor = key
+            val vm = buildViewModel()
+            val before = vm.uiState.value
+            actions.forEach(vm::onAction)
+            advanceTimeBy(RESTART_HOLD_MS)
+            runCurrent()
+            val state = vm.uiState.value
+            assertTrue("nothing said for $key", state.snackBarMessage.startsWith("Couldn't save this setting"))
+            assertFalse(state.isLoading)
+            assertEquals(before.selectedNetwork, state.selectedNetwork)
+            assertEquals(before.useAlsoMobileData, state.useAlsoMobileData)
+            assertEquals(before.savedElectrumPort, state.savedElectrumPort)
+            assertFalse(restarts.isAsked.value)
+        }
+    }
+
+    @Test
     fun `a wallet the node did not take changes no year, and the pick stays for the next try`() = settingsTest {
         // Refused, then no answer at all.
         for (result in listOf(Result.failure<JSONObject>(Exception("Invalid descriptor")), null)) {
@@ -574,8 +600,7 @@ class SettingsViewModelTest {
         val (vm, answer) = loadHeld()
         var yearAtRestart: String? = null
         val restart = launch {
-            restarts.awaitSaved()
-            yearAtRestart = searchedFrom()
+            restarts.stopNodeOnceSaved { yearAtRestart = searchedFrom() }
         }
         runCurrent()
         assertEquals(null, yearAtRestart)

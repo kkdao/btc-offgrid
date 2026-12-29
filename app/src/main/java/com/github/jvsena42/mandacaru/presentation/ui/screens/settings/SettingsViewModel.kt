@@ -93,6 +93,9 @@ class SettingsViewModel(
     private var descriptorScanErrorJob: Job? = null
     private var rescanPollJob: Job? = null
     private var wasRescanning = false
+    private val onSettingNotKept: () -> Unit = {
+        _uiState.update { it.copy(snackBarMessage = SETTING_NOT_KEPT, isLoading = false) }
+    }
 
     init {
         viewModelScope.launch {
@@ -341,7 +344,7 @@ class SettingsViewModel(
 
     private fun handleMobileDataToggled(action: SettingsAction.OnToggleMobileData) {
         viewModelScope.launch(dispatchers.io) {
-            restarts.saveAndAsk {
+            restarts.saveAndAsk(onSettingNotKept) {
                 preferencesDataSource.setBoolean(
                     PreferenceKeys.USE_ALSO_MOBILE_DATA,
                     action.enabled
@@ -390,7 +393,7 @@ class SettingsViewModel(
 
     fun handleNetworkSelected(action: SettingsAction.OnNetworkSelected) {
         viewModelScope.launch(dispatchers.io) {
-            restarts.saveAndAsk {
+            restarts.saveAndAsk(onSettingNotKept) {
                 //TODO MOVE TO A REPOSITORY
                 // One write: a network without its port reaches no node.
                 preferencesDataSource.setAll(
@@ -400,7 +403,8 @@ class SettingsViewModel(
                     )
                 )
                 _uiState.update { it.copy(selectedNetwork = action.network, isLoading = true) }
-                updateElectrumAddress()
+                // Only shown: the setting is saved by now.
+                runSuspendCatching { updateElectrumAddress() }
             }
         }
     }
@@ -438,9 +442,10 @@ class SettingsViewModel(
         }
         _uiState.update { it.copy(isLoading = true) }
         viewModelScope.launch(dispatchers.io) {
-            restarts.saveAndAsk {
+            restarts.saveAndAsk(onSettingNotKept) {
                 preferencesDataSource.setString(PreferenceKeys.CUSTOM_ELECTRUM_PORT, portToSave)
-                updateElectrumAddress()
+                // Only shown: the setting is saved by now.
+                runSuspendCatching { updateElectrumAddress() }
             }
         }
     }
@@ -760,6 +765,7 @@ private const val UNREADABLE_KEY =
     "This doesn't read as a public key or descriptor this app can use. Check that nothing is missing from it."
 private const val OTHER_NETWORK_KEY =
     "This key is for another network than the one picked in Settings. Pick that network, or load this network's key."
+private const val SETTING_NOT_KEPT = "Couldn't save this setting on this phone, so nothing changed. Free some space and try again."
 private const val YEAR_NOT_KEPT = "Couldn't save the year on this phone, so the search still starts where it did. Try again."
 private const val LOADED_NOT_KEPT =
     "The node has this wallet, but the phone couldn't keep its own copy for sending. Try again."

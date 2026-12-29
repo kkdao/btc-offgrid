@@ -369,7 +369,7 @@ class FlorestaService : Service() {
      *
      * Skips while a rescan is already running so we never stack duplicates.
      * The UI reports "not synced" for as long as the flag is set, so a rescan
-     * that keeps failing gives up rather than pinning it there forever.
+     * that keeps being refused gives up rather than pinning it there forever.
      *
      * Only by a node started with the year the search was asked from: after a new year is
      * saved this node still searches from the one before, until the app has restarted.
@@ -519,6 +519,7 @@ class FlorestaService : Service() {
             return
         }
         Log.d(TAG, "stopServiceAndExitApp called")
+        restarts.stopping()
         notificationPollingJob?.cancel()
         wifiStateJob?.cancel()
         exitJob?.cancel()
@@ -533,11 +534,10 @@ class FlorestaService : Service() {
             // The exit is done with the node before the node goes away.
             withTimeoutOrNull(EXIT_STOP_WAIT_MS) { exitJob?.join() }
             Log.d(TAG, "Stopping Floresta daemon before exit")
-            // As before a restart: a wallet the node is taking gets its answer and its year is saved.
-            restarts.awaitSaved()
-            runSuspendCatching { florestaDaemon.stopForExit() }
-                .onFailure { e -> Log.e(TAG, "Error stopping Floresta daemon", e) }
-            restarts.awaitSaved()
+            restarts.stopNodeOnceSaved {
+                runSuspendCatching { florestaDaemon.stopForExit() }
+                    .onFailure { e -> Log.e(TAG, "Error stopping Floresta daemon", e) }
+            }
 
             // Send broadcast to close activities
             sendBroadcast(Intent(ACTION_EXIT_APP).setPackage(packageName))

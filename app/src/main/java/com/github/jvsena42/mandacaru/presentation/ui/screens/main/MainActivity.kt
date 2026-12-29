@@ -220,13 +220,12 @@ class MainActivity : ComponentActivity() {
         if (!restartRequested.compareAndSet(false, true)) return
         val appContext = applicationContext
         CoroutineScope(Dispatchers.IO).launch {
-            // With the node still up, so a wallet it is taking gets its answer and its year is saved.
-            restarts.awaitSaved()
-            runCatching { daemon.stopForExit() }
-                .onFailure { e -> Log.e(TAG, "Error stopping the node before restart", e) }
-            // One that began while the node stopped. It ends soon, there is no node left to wait for.
-            restarts.awaitSaved()
-            appContext.restartApplication()
+            restarts.stopNodeOnceSaved {
+                runCatching { daemon.stopForExit() }
+                    .onFailure { e -> Log.e(TAG, "Error stopping the node before restart", e) }
+            }
+            // The service ends the app then.
+            if (!restarts.isStopping) appContext.restartApplication()
         }
     }
 

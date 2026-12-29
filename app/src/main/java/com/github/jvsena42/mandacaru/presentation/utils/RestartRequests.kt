@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.utils
 
+import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +31,7 @@ class RestartRequests {
         _isAsked.value = true
     }
 
-    /** Runs [save] to its end, also when the screen goes meanwhile. The process waits for it before it ends. */
+    /** Runs [save] to its end, also when the screen goes meanwhile. The process waits for it before it ends, a minute at most. */
     suspend fun <T> saving(save: suspend () -> T): T {
         saves.update { it + 1 }
         return try {
@@ -40,15 +41,33 @@ class RestartRequests {
         }
     }
 
-    /** Runs [save], then asks for the restart that uses what it saved. */
-    suspend fun saveAndAsk(save: suspend () -> Unit) = withContext(NonCancellable) {
-        saving(save)
-        askSoon()
+    /** Runs [save], then asks for the restart that uses what it saved, or runs [onNotSaved] when it fails, as with no space left. */
+    suspend fun saveAndAsk(onNotSaved: () -> Unit, save: suspend () -> Unit) = withContext(NonCancellable) {
+        if (runSuspendCatching { saving(save) }.isSuccess) askSoon() else onNotSaved()
     }
 
-    /** Waits for every [saving] that runs, but not for ever: a node that hangs must not keep the app from restarting. */
-    suspend fun awaitSaved() {
+    /**
+     * Runs [stopNode] with nothing being saved, for a restart or an end of the app that comes next. The
+     * node is up until then, so a wallet it is taking gets its answer and its year is saved. Each wait
+     * has an end: a node that hangs must not keep the app from restarting.
+     */
+    suspend fun stopNodeOnceSaved(stopNode: suspend () -> Unit) {
+        awaitSaved()
+        stopNode()
+        // One that began while the node stopped.
+        awaitSaved()
+    }
+
+    private suspend fun awaitSaved() {
         withTimeoutOrNull(SAVE_WAIT) { saves.first { it == 0 } }
+    }
+
+    /** The user has pressed Stop: the app ends, and a restart asked for before or after that must not open it again. */
+    @Volatile var isStopping = false
+        private set
+
+    fun stopping() {
+        isStopping = true
     }
 
     private companion object {
