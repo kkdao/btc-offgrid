@@ -19,8 +19,9 @@ transaction. &nbsp; 🌐 **Exit**: the phone with internet.
    yours, and type the pairing code on its screen. A radio with no screen uses
    `123456`. On Android 10 and 11, Location must be on.
 4. **Load your wallet on the sender, while online**: Settings, **Public key or
-   descriptor**, **Scan QR**, and scan your signer's public key. On the Wallet
-   tab, wait until your coins are read.
+   descriptor**, **Scan QR**, and scan your signer's public key. If the wallet
+   is older than the year shown, tap **Pick the wallet's year**, or its older
+   coins won't show. On the Wallet tab, wait until your coins are read.
 5. **Set up the exit**, the phone with internet: Radio tab, turn on **This
    phone is an exit** and tap **let it run at night**. To let any sender in
    reach find it, tap **name this radio as an exit**, read the new name and
@@ -46,7 +47,8 @@ No **key known**? Update the radio to firmware 2.5 or newer on
 
 1. **Before you go offline**, tap **Read the coins again** on the Wallet tab.
 2. Under **Send with no internet**, fill in the address, amount and fee rate,
-   and tap **Build the transaction**.
+   and tap **Build the transaction**. The list above the form shows what is
+   still missing to send by radio, and the fee is shown beside the exit's rate.
 3. Tap **Show the QR for the signer**. Check the address and amount on your
    signer, and sign.
 4. Tap **Scan the signed transaction**, scan your signer's QR, and tap
@@ -56,6 +58,11 @@ No **key known**? Update the radio to firmware 2.5 or newer on
 
 **Signed somewhere else?** Tap **Scan to broadcast**. The app can't check that
 transaction's signatures or fee, so compare it with your signer first.
+
+**Signing with Sparrow?** Build and sign the send in Sparrow, but don't
+broadcast it there. When it is signed, click **View Final Transaction**, then
+**File**, **Show Transaction as QR**. In the app tap **Scan to broadcast**, scan
+that QR, and tap **send by radio**.
 
 <table>
 <tr>
