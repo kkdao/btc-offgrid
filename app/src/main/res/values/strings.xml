@@ -306,7 +306,6 @@
     <string name="radio_region_hint">Type the country you are in now and tap its first line. Its second line is only for a radio made for that band, as its box says. Using another country\'s region may be against the law. The radio may restart.</string>
     <string name="radio_region_search">Country you are in now</string>
     <string name="radio_region_no_match">No country matches. Check the spelling: the list has the countries Meshtastic names a region for.</string>
-    <string name="radio_region_no_match_reticulum">No country matches. So far this app sets up Reticulum radios for the Philippines and Japan only.</string>
     <string name="radio_field_pairing">pairing</string>
     <string name="radio_field_battery">battery</string>
     <string name="radio_battery_low">The radio\'s battery is low. Charge it before sending.</string>

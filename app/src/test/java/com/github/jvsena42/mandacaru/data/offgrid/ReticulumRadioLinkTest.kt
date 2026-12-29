@@ -128,7 +128,7 @@ class ReticulumRadioLinkTest {
         val link = connected()
         val own = link.ownRadio.value!!.id
         assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(EXIT, "JP"))
-        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(own, "US"))
+        assertEquals(RadioSettingResult.NOT_SENT, link.setRegion(own, "UNSET"))
         assertFalse(radios[0].isOn)
 
         assertEquals(RadioSettingResult.SENT, link.setRegion(own, "JP"))

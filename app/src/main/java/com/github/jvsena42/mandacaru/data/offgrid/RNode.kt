@@ -162,6 +162,9 @@ class RNode(
             Triple("bandwidth", BANDWIDTH, number(settings.bandwidthHz)),
             Triple("spreading factor", SPREADING_FACTOR, byteArrayOf(settings.spreadingFactor.toByte())),
             Triple("coding rate", CODING_RATE, byteArrayOf(settings.codingRate.toByte())),
+            // The radio counts the hour itself, and what is too much waits in it. Also said where
+            // there is no limit: the radio may still hold the one of the region before.
+            Triple("limit on how much it sends", HOUR_LIMIT, hourLimit(settings.hourPercent)),
         )
         for ((name, command, value) in exact) {
             if (ask(command, value)?.contentEquals(value) != true) return "the radio did not take the $name"
@@ -232,6 +235,7 @@ class RNode(
         private const val CODING_RATE = 0x05
         private const val RADIO_STATE = 0x06
         private const val DETECT = 0x08
+        private const val HOUR_LIMIT = 0x0C
         private const val BATTERY = 0x27
         private const val BOARD = 0x47
         private const val FIRMWARE = 0x50
@@ -252,6 +256,7 @@ class RNode(
         private const val CHARGED = 3
         private const val ON_POWER = 101
         private val PERCENT = 0..100
+        private const val HUNDREDTHS = 100
 
         private fun versionIn(payload: ByteArray): String? =
             payload.takeIf { it.isNotEmpty() }?.joinToString(".") { (it.toInt() and BYTE).toString() }
@@ -264,6 +269,12 @@ class RNode(
                 CHARGING, CHARGED -> RadioBattery(ON_POWER, volts = null)
                 else -> null
             }
+        }
+
+        /** In hundredths of a percent, in two bytes. The firmware takes 0 for no limit. */
+        private fun hourLimit(percent: Int): ByteArray {
+            val hundredths = if (percent >= RNodeSettings.NO_LIMIT) 0 else percent * HUNDREDTHS
+            return ByteBuffer.allocate(Short.SIZE_BYTES).putShort(hundredths.toShort()).array()
         }
 
         private fun number(value: Int): ByteArray = ByteBuffer.allocate(Int.SIZE_BYTES).putInt(value).array()

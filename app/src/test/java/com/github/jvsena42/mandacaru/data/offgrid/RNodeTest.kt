@@ -73,10 +73,20 @@ class RNodeTest {
         val node = start(radio)
         assertEquals(RNodeSetup.Ready("1.85"), node.setUp(settings))
         assertTrue(node.isOn.value)
-        assertEquals(listOf(0x08, 0x50, 0x06, 0x01, 0x02, 0x04, 0x05, 0x03, 0x06), radio.asked.map { it.command })
+        assertEquals(listOf(0x08, 0x50, 0x06, 0x01, 0x02, 0x04, 0x05, 0x0C, 0x03, 0x06), radio.asked.map { it.command })
         assertEquals(916_500_000, ByteBuffer.wrap(radio.asked[3].payload).int)
         assertEquals(250_000, ByteBuffer.wrap(radio.asked[4].payload).int)
-        assertEquals(listOf<Byte>(0, 11, 5, 22, 1), listOf(2, 5, 6, 7, 8).map { radio.asked[it].payload.single() })
+        assertEquals(listOf<Byte>(0, 11, 5, 22, 1), listOf(2, 5, 6, 8, 9).map { radio.asked[it].payload.single() })
+    }
+
+    @Test
+    fun `the limit of a region goes to the radio, and is taken off again in one without`() = runTest {
+        val radio = FakeRNode()
+        val node = start(radio)
+        assertTrue(node.setUp(RNodeSettings.BY_REGION.getValue("EU_868")) is RNodeSetup.Ready)
+        assertTrue(node.setUp(settings) is RNodeSetup.Ready)
+        // 10 percent in hundredths of a percent, then none.
+        assertEquals(listOf(1000, 0), radio.asked.filter { it.command == 0x0C }.map { ByteBuffer.wrap(it.payload).short.toInt() })
     }
 
     @Test
@@ -87,6 +97,7 @@ class RNodeTest {
             0x02 to byteArrayOf(0, 0, 0, 1),
             0x04 to byteArrayOf(12),
             0x05 to byteArrayOf(8),
+            0x0C to byteArrayOf(3, 1),
             0x03 to byteArrayOf(23),
             TURN_ON to byteArrayOf(0),
         )

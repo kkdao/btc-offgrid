@@ -9,7 +9,7 @@ class RNodeSettingsTest {
 
     @Test
     fun `every channel lies inside the band of its region`() {
-        assertEquals(listOf("PH_915", "JP"), RNodeSettings.BY_REGION.keys.toList())
+        assertEquals(RadioRegions.BANDS.keys, RNodeSettings.BY_REGION.keys)
         for ((region, settings) in RNodeSettings.BY_REGION) {
             val (from, to) = RadioRegions.BANDS.getValue(region)
             val half = settings.bandwidthHz / 2
@@ -20,6 +20,18 @@ class RNodeSettingsTest {
 
     @Test
     fun `the power stays within what each region allows`() {
-        assertEquals(mapOf("PH_915" to 22, "JP" to 13), RNodeSettings.BY_REGION.mapValues { it.value.powerDbm })
+        // The power limits of the Meshtastic firmware, src/mesh/RadioInterface.cpp.
+        val allowed = mapOf(
+            "US" to 30, "EU_433" to 10, "EU_868" to 27, "CN" to 19, "JP" to 13, "ANZ" to 30, "RU" to 20, "KR" to 23,
+            "TW" to 27, "IN" to 30, "NZ_865" to 36, "TH" to 27, "UA_433" to 10, "MY_433" to 20, "MY_919" to 27,
+            "SG_923" to 20, "PH_868" to 14, "PH_915" to 24, "KZ_433" to 10, "KZ_863" to 30, "NP_865" to 30, "BR_902" to 30,
+        )
+        assertEquals(allowed.mapValues { minOf(it.value, 22) }, RNodeSettings.BY_REGION.mapValues { it.value.powerDbm })
+    }
+
+    @Test
+    fun `where the time to send is limited the radio gets that limit`() {
+        val limited = RNodeSettings.BY_REGION.filterValues { it.hourPercent != 100 }.mapValues { it.value.hourPercent }
+        assertEquals(mapOf("EU_433" to 10, "EU_868" to 10, "TH" to 10, "UA_433" to 10), limited)
     }
 }

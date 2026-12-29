@@ -373,8 +373,7 @@ private fun RegionPicker(own: OwnRadio, uiState: RadioUiState, onAction: (RadioA
         if (query.isBlank()) return@Column
         val choices = RadioRegions.choices(query, uiState.regions)
         if (choices.isEmpty()) {
-            val text = if (uiState.kind == RadioKind.RETICULUM) R.string.radio_region_no_match_reticulum else R.string.radio_region_no_match
-            TerminalHint(stringResource(text), modifier = Modifier.testTag("radio_region_no_match"))
+            TerminalHint(stringResource(R.string.radio_region_no_match), modifier = Modifier.testTag("radio_region_no_match"))
         }
         choices.forEach { choice ->
             val onPick = {
