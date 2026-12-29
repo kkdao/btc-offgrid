@@ -86,6 +86,16 @@ class NodeViewModelSyncStateTest {
     }
 
     @Test
+    fun `a synced node lets go of the snapshot of its own network only`() {
+        for ((of, left) in listOf("bitcoin" to "", "signet" to """{"network":"signet"}""")) {
+            preferences.setStringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, """{"network":"$of"}""")
+            rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
+            buildViewModelAndPoll()
+            assertEquals(left, preferences.stringNow(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT))
+        }
+    }
+
+    @Test
     fun `the same state without a pending rescan is fully synced`() {
         rpc.blockchainInfoResults = listOf(Result.success(syncedResponse()))
 
@@ -271,6 +281,7 @@ class NodeViewModelSyncStateTest {
         private val booleans = mutableMapOf<PreferenceKeys, Boolean>()
         fun setBooleanNow(key: PreferenceKeys, value: Boolean) { booleans[key] = value }
         fun setStringNow(key: PreferenceKeys, value: String) { strings[key] = value }
+        fun stringNow(key: PreferenceKeys) = strings[key]
         override suspend fun setString(key: PreferenceKeys, value: String) { strings[key] = value }
         override suspend fun getString(key: PreferenceKeys, defaultValue: String): String =
             strings[key] ?: defaultValue

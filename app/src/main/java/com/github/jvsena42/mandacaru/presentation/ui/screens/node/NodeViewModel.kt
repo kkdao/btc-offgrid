@@ -9,6 +9,7 @@ import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import com.github.jvsena42.mandacaru.data.FlorestaRpc
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
+import com.github.jvsena42.mandacaru.data.floresta.isSnapshotOf
 import com.github.jvsena42.mandacaru.data.floresta.toFlorestaNetwork
 import com.github.jvsena42.mandacaru.data.network.NetworkPolicy
 import com.github.jvsena42.mandacaru.data.tor.TorProxyProbe
@@ -498,7 +499,8 @@ class NodeViewModel(
     private suspend fun clearPendingSnapshotIfAny() {
         val existing = preferencesDataSource
             .getString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
-        if (existing.isNotEmpty()) {
+        // One of another network is still to be used there.
+        if (isSnapshotOf(currentNetwork(), existing)) {
             Log.i(TAG, "clearPendingSnapshotIfAny: clearing ${existing.length}-char snapshot (ibd=false)")
             preferencesDataSource.setString(PreferenceKeys.PENDING_UTREEXO_SNAPSHOT, "")
         }
