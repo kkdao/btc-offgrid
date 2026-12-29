@@ -478,8 +478,8 @@ class ReticulumRadioLink(
         /** One try, for an answer that waited because the one before it was not confirmed at once. */
         const val LATE_ANSWER_TIMEOUT_MS = 10_000L
 
-        /** A little longer than the answer before it can take. */
-        val TURN_TIMEOUT = 35.seconds
+        /** A little longer than two answers before it can take: one with three tries, 30 s, and one with one, 10 s. */
+        val TURN_TIMEOUT = 45.seconds
         private val CANCEL_AGAIN_AFTER = 1.seconds
 
         /** Short, since nothing can end this wait early when the phone stops being an exit. */
