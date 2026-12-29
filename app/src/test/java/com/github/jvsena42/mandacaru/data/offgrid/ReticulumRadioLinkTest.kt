@@ -36,6 +36,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -188,6 +189,36 @@ class ReticulumRadioLinkTest {
         sender.transmit(byteArrayOf(2))
         runCurrent()
         assertArrayEquals(byteArrayOf(2), radios[1].packets.single())
+    }
+
+    @Test
+    fun `what still waited when a radio was lost is too late for the next one`() = runTest {
+        radios = listOf(FakeRNode(), FakeRNode())
+        val link = connected()
+        radios[0].isStuck = true
+        sender.transmit(byteArrayOf(1))
+        runCurrent()
+        sender.transmit(byteArrayOf(9))
+        radios[0].hangUp()
+        advanceTimeBy(10_000)
+        assertEquals(2, connections)
+        assertEquals(RadioState.Connected, link.state.value)
+        assertEquals(0, radios[1].packets.size)
+    }
+
+    @Test
+    fun `what is sent the moment a radio is ready goes out`() = runTest {
+        var isTaken = false
+        backgroundScope.launch {
+            repeat(MANY) {
+                isTaken = runCatching { sender.transmit(byteArrayOf(7)) }.isSuccess
+                if (isTaken) return@launch
+                yield()
+            }
+        }
+        connected()
+        assertTrue(isTaken)
+        assertArrayEquals(byteArrayOf(7), radios[0].packets.single())
     }
 
     @Test
@@ -509,5 +540,6 @@ class ReticulumRadioLinkTest {
         const val FREQUENCY = 0x01
         const val DETECT = 0x08
         const val RESET = 0x55
+        const val MANY = 10_000
     }
 }

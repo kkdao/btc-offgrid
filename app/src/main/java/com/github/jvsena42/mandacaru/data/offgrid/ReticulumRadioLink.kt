@@ -225,6 +225,11 @@ class ReticulumRadioLink(
         val region = kept.region()
         // With no region picked it must not send, whatever it was doing before.
         if (region == null) rnode.turnOff() else (setUp(rnode, region) as? RNodeSetup.Failed)?.let { return it.reason }
+        // What waited for an earlier connection is too late now: the library sends it again if needed.
+        // Dropped before this one can be sent to, so nothing meant for it goes with it.
+        do {
+            val late = outbox.tryReceive()
+        } while (late.isSuccess)
         up.value = Up(rnode, name, region)
         return null
     }
@@ -245,10 +250,6 @@ class ReticulumRadioLink(
         }
 
     private suspend fun sendOutbox(rnode: RNode) {
-        // What waited for an earlier connection is too late now: the library sends it again if needed.
-        do {
-            val late = outbox.tryReceive()
-        } while (late.isSuccess)
         for (packet in outbox) {
             // A packet the radio did not take is one that was lost on the way.
             runSuspendCatching { rnode.send(packet) }.onFailure { log.add("Radio: ${it.message}") }
