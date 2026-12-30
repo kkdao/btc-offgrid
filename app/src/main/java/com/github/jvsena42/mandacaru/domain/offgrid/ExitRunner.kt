@@ -146,6 +146,7 @@ class ExitRunner(
             is OffgridMessage.Ask -> "Exit: $from asks for its answer"
             is OffgridMessage.StatusAsk -> "Exit: $from asks which network this node runs"
             is OffgridMessage.ConfirmAsk -> "Exit: $from asks whether a transaction is in a block"
+            is OffgridMessage.WatchAsk -> "Exit: $from asks to hear when an address is paid"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
     }
@@ -160,6 +161,7 @@ class ExitRunner(
             TxState.UNKNOWN -> "its server doesn't know it"
             TxState.NO_SERVER -> "no server to ask"
         }
+        is OffgridMessage.WatchNews -> if (decoded.note == WatchNote.WATCHING) "watching the address" else "no server to watch with"
         is OffgridMessage.Checked -> "server test: ${decoded.note.phrase.ifEmpty { "checked" }}"
         is OffgridMessage.FeeRates -> "fee rates, half hour ${decoded.halfHourTenths / TENTHS}.${decoded.halfHourTenths % TENTHS} sat/vB"
         is OffgridMessage.Failed ->

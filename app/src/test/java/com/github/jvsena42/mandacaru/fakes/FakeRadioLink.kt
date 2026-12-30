@@ -10,6 +10,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioNameResult
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioNode
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
 import com.github.jvsena42.mandacaru.domain.offgrid.SendResult
+import com.github.jvsena42.mandacaru.domain.offgrid.Stamper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,9 @@ import kotlinx.coroutines.flow.filter
  * (delivered by default) and lets a test push messages in with [receive].
  */
 class FakeRadioLink(val ownId: RadioId = mesh(0x0000_0001L)) : RadioLink {
+
+    /** Makes the stamps for what a sender here asks; null as a link from before them. */
+    override var stamper: Stamper? = null
 
     override val state = MutableStateFlow<RadioState>(RadioState.Connected)
     override val ownRadio = MutableStateFlow<OwnRadio?>(OwnRadio(ownId, "Fake radio", "JP"))

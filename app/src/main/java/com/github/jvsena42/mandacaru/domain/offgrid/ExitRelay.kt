@@ -50,6 +50,8 @@ class ExitRelay(
      * answered, as an exit from before stamps did: the app always sets one.
      */
     private val stamps: StampGate? = null,
+    /** The addresses this exit watches for receivers, or null to watch none. */
+    private val watches: PaymentWatches? = null,
     private val nowMs: () -> Long,
 ) {
     /** Whether this exit ignores an ask with no stamp. */
@@ -236,6 +238,7 @@ class ExitRelay(
         return when (message) {
             is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
             is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
+            is OffgridMessage.WatchAsk -> watchAnswer(sender, message)
             is OffgridMessage.Ask, is OffgridMessage.TxPart, is OffgridMessage.Open -> txAnswer(sender, message)
             else -> null
         }
@@ -366,6 +369,20 @@ class ExitRelay(
         }
         val answer = OffgridMessage.Confirmation(ask.attempt, ask.txid, txState, height)
         return Answer(OffgridCodec.encode(answer), false)
+    }
+
+    /**
+     * Watches the asked address from now on, or says that this exit can't. Costs what a status
+     * does. What becomes of the address is told later, by [PaymentWatcher].
+     */
+    private fun watchAnswer(sender: RadioId, ask: OffgridMessage.WatchAsk): Answer? {
+        val kept = watches ?: return null
+        if (!withinRepeats(stateFor(sender))) return null
+        val network = OffgridNetwork.fromCode(ask.network)?.takeIf { web?.isSwitchedOn == true }
+        if (network != null) kept.add(sender, network, ask)
+        val note = if (network == null) WatchNote.NO_SERVER else WatchNote.WATCHING
+        val address = java.nio.ByteBuffer.wrap(ask.scriptHash).int
+        return Answer(OffgridCodec.encode(OffgridMessage.WatchNews(address, note, attempt = ask.attempt)), false)
     }
 
     /** The rates fetched for [network] in the last [MAX_RATES_AGE_MS], as a message, or null. */

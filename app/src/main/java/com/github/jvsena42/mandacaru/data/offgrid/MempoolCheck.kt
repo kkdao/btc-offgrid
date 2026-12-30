@@ -6,11 +6,15 @@ import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.data.PreferencesDataSource
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitWeb
 import com.github.jvsena42.mandacaru.domain.offgrid.FetchedFeeRates
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundPayment
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentsLookup
+import com.github.jvsena42.mandacaru.domain.offgrid.ProofLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
 import com.github.jvsena42.mandacaru.domain.offgrid.TxLookup
+import com.github.jvsena42.mandacaru.domain.offgrid.blocksNeeded
 import com.github.jvsena42.mandacaru.domain.settings.TorProxyAddress
 import com.github.jvsena42.mandacaru.domain.settings.torRoute
 import com.google.gson.JsonArray
@@ -236,6 +240,43 @@ class MempoolCheck(
         return parseTxState(body)
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
+    override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? {
+        val switch = readSwitch()
+        val prefix = switch.prefix(network)
+        if (!switch.on || prefix == null) return PaymentsLookup.NoServer
+        val body = call(large("$prefix/scripthash/${scriptHash.toHexString()}/txs"), switch.proxy) ?: return null
+        val found = PaymentLookups.parse(body, scriptHash) ?: return null
+        if (found.payments.none { it.height > 0 }) return found
+        val tip = call(plain("$prefix/blocks/tip/height"), switch.proxy)?.trim()?.toIntOrNull() ?: return null
+        // A tip read from a server that is behind the block it named itself still counts that block.
+        return found.copy(payments = found.payments.map { if (it.height > 0) it.copy(blocks = maxOf(tip - it.height + 1, 1)) else it })
+    }
+
+    override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? {
+        if (!TXID_HEX.matches(payment.txid)) return null
+        val switch = readSwitch()
+        val prefix = switch.prefix(network)
+        if (!switch.on || prefix == null) return null
+        val raw = call(large("$prefix/tx/${payment.txid}/hex"), switch.proxy)?.trim() ?: return null
+        if (raw.length >= LARGE_BODY_BYTES) return ProofLookup.TooLarge
+        val place = call(plain("$prefix/tx/${payment.txid}/merkle-proof"), switch.proxy)?.let(PaymentLookups::parsePlace) ?: return null
+        val headers = List(blocksNeeded(payment.sats)) { after ->
+            val hash = call(plain("$prefix/block-height/${place.height + after}"), switch.proxy)?.trim().orEmpty()
+            if (!TXID_HEX.matches(hash)) return null
+            call(plain("$prefix/block/$hash/header"), switch.proxy)?.trim() ?: return null
+        }
+        return PaymentLookups.proof(raw, place, headers)?.let { ProofLookup.Ready(it) }
+    }
+
+    private fun plain(url: String): Request = Request.Builder().url(url).build()
+
+    /** A call whose answer may be up to [LARGE_BODY_BYTES]. */
+    private fun large(url: String): Request = Request.Builder().url(url).tag(BodyLimit::class.java, BodyLimit(LARGE_BODY_BYTES)).build()
+
+    /** How much of an answer is read, when it is not [MAX_BODY_BYTES]. */
+    private class BodyLimit(val bytes: Long)
+
     /**
      * Fetches the rates for [network] and keeps them in [lastRates]. A failed fetch keeps the
      * last good set, which ages out on its own; no network, regtest or the switch off (or
@@ -263,6 +304,9 @@ class MempoolCheck(
         private val JSON = "application/json".toMediaType()
         private const val CALL_TIMEOUT_SECONDS = 20L
         private const val MAX_BODY_BYTES = 64 * 1024L
+
+        /** For the payments to an address and a whole transaction. */
+        const val LARGE_BODY_BYTES = 1024 * 1024L
         private const val MAX_RATE_CHARS = 32
         private val MIN_RATE = BigDecimal("0.1")
         private val MAX_RATE = BigDecimal(OffgridMessage.FeeRates.MAX_RATE_TENTHS).divide(BigDecimal.TEN)
@@ -404,7 +448,7 @@ class MempoolCheck(
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        val body = runCatching { response.use { it.peekBody(MAX_BODY_BYTES).string() } }
+                        val body = runCatching { response.use { it.peekBody(request.tag(BodyLimit::class.java)?.bytes ?: MAX_BODY_BYTES).string() } }
                         if (done.isActive) done.resumeWith(body)
                     }
                 },

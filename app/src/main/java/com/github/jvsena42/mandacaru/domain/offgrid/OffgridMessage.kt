@@ -132,15 +132,49 @@ sealed interface OffgridMessage {
 
     /**
      * An ask with the [stamp] its sender made for it: an [Open], [Ask], [StatusAsk] or
-     * [ConfirmAsk], and nothing else. Builds before this one drop it unread.
+     * [ConfirmAsk] or [WatchAsk], and nothing else. Builds before this one drop it unread.
      */
     class Stamped(val ask: OffgridMessage, val stamp: Stamp) : OffgridMessage {
         init {
-            require(ask is Open || ask is Ask || ask is StatusAsk || ask is ConfirmAsk) { "Only an ask carries a stamp" }
+            require(ask is Open || ask is Ask || ask is StatusAsk || ask is ConfirmAsk || ask is WatchAsk) { "Only an ask carries a stamp" }
         }
 
         override val sessionId: Int get() = ask.sessionId
         override val attempt: Int get() = ask.attempt
+    }
+
+    /**
+     * A receiver asks the exit to watch one address of [network], named by the hash of its script
+     * ([scriptHashOf]), and to say by itself when a payment to it shows up and when it is final.
+     * [known] holds the first four bytes of each payment whose proof this phone has, so an exit
+     * that forgot them does not send those again.
+     */
+    class WatchAsk(override val attempt: Int, val network: Int, val scriptHash: ByteArray, val known: List<Int> = emptyList()) :
+        OffgridMessage {
+        override val sessionId: Int get() = 0
+
+        companion object {
+            const val MAX_KNOWN = 8
+        }
+    }
+
+    /**
+     * What the exit says about a watched address, whose hash starts with [sessionId]. It is the
+     * exit's word and its server's: only a proof counts as paid. [txid] and [sats] are zero for a
+     * [note] about no payment.
+     */
+    class WatchNews(
+        override val sessionId: Int,
+        val note: WatchNote,
+        val txid: ByteArray = ByteArray(OffgridCodec.TXID_BYTES),
+        val sats: Long = 0,
+        override val attempt: Int = 0,
+    ) : OffgridMessage
+
+    /** One piece of a [PaymentProof] for a watched address, exit to receiver, cut like a [TxPart]. */
+    class ProofPart(val part: TxPart) : OffgridMessage {
+        override val sessionId: Int get() = part.sessionId
+        override val attempt: Int get() = part.attempt
     }
 
     /** The exit's answer: it handed the transaction to its node, which returned [txid]. */
@@ -202,6 +236,32 @@ enum class TxState(val code: Int) {
 
     companion object {
         fun fromCode(code: Int): TxState? = entries.firstOrNull { it.code == code }
+    }
+}
+
+/** What an exit says about an address it watches. The code is what travels over the radio. */
+enum class WatchNote(val code: Int) {
+    /** The answer to an ask: it is watched from now on. */
+    WATCHING(0),
+
+    /** A payment to it is known, and not final yet. */
+    SEEN(1),
+
+    /** A payment that was seen is not there any more: its sender may have replaced it. */
+    GONE(2),
+
+    /** The exit uses no server for this network, so it can't watch. */
+    NO_SERVER(3),
+
+    /** A payment is final, and its transaction is too large to prove by radio. */
+    TOO_LARGE(4),
+    ;
+
+    /** Whether it is about one payment. */
+    val isOfPayment: Boolean get() = this == SEEN || this == GONE || this == TOO_LARGE
+
+    companion object {
+        fun fromCode(code: Int): WatchNote? = entries.firstOrNull { it.code == code }
     }
 }
 

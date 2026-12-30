@@ -49,6 +49,9 @@ enum class PreferenceKeys(val dataStoreKey: Preferences.Key<String>) {
 
     /** How long the radio sent in the last hour, where a region limits it: "minute milliseconds" lines. */
     OFFGRID_RETICULUM_SENT(stringPreferencesKey("OFFGRID_RETICULUM_SENT")),
+
+    /** The addresses this phone waits for payments to, and whether its user wants that. */
+    OFFGRID_PAYMENT_WATCH(stringPreferencesKey("OFFGRID_PAYMENT_WATCH")),
     OFFGRID_USE_SERVER(stringPreferencesKey("OFFGRID_USE_SERVER")),
     OFFGRID_OWN_SERVER(stringPreferencesKey("OFFGRID_OWN_SERVER")),
 

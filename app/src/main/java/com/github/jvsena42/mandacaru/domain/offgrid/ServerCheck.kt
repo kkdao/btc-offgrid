@@ -21,6 +21,35 @@ interface ExitWeb {
      * answer, which includes "not found".
      */
     suspend fun txState(network: OffgridNetwork, txidHex: String): TxLookup? = null
+
+    /**
+     * The payments the server knows to the script with [scriptHash] on [network];
+     * [PaymentsLookup.NoServer] when no server is used for [network], null when it gave no
+     * readable answer.
+     */
+    suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? = null
+
+    /** The proof that [payment] is in a block, with every block it needs; null when the server gave none. */
+    suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? = null
+}
+
+/** A payment as the server tells it. [blocks] counts the one it is in and those after it, 0 while it waits. */
+data class FoundPayment(val txid: String, val sats: Long, val blocks: Int = 0, val height: Int = 0) {
+    val isFinal: Boolean get() = blocks >= blocksNeeded(sats)
+}
+
+sealed interface PaymentsLookup {
+    /** [isWhole] is false when the server may know more payments than it listed. */
+    data class Found(val payments: List<FoundPayment>, val isWhole: Boolean = true) : PaymentsLookup
+
+    data object NoServer : PaymentsLookup
+}
+
+sealed interface ProofLookup {
+    class Ready(val bytes: ByteArray) : ProofLookup
+
+    /** The transaction is larger than what this app reads or sends by radio. */
+    data object TooLarge : ProofLookup
 }
 
 /** What a server said about a transaction: waiting for a block, or in block [height]. */

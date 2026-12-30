@@ -21,8 +21,12 @@ import java.nio.ByteBuffer
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  * - Open: the part count and the network code. It exists only stamped.
+ * - Watch ask: the network code, the 32 byte hash of a script, then four bytes for each payment
+ *   already known. It exists only stamped. Watch news: a [WatchNote] code, the 32 byte txid and
+ *   the amount in sats (eight bytes). Proof part: laid out as a transaction part. Builds before
+ *   these drop them unread.
  *
- * A stamped ask is an open, ask, status ask or confirm ask with format version 3 in its first
+ * A stamped ask is an open, ask, status ask, confirm ask or watch ask with format version 3 in its first
  * byte and eight more bytes at its end: the sender's clock in seconds since 1970 (four bytes)
  * and the stamp's number (four bytes). See [Stamps]. A build that reads version 2 only drops it.
  *
@@ -78,6 +82,16 @@ object OffgridCodec {
     private const val CONFIRMATION_HEIGHT_OFFSET = 8
     private const val CONFIRMATION_TXID_OFFSET = 12
 
+    private const val TYPE_WATCH_ASK = 11
+    private const val WATCH_ASK_HASH_OFFSET = 8
+    private const val WATCH_ASK_KNOWN_OFFSET = 40
+    private const val TYPE_WATCH_NEWS = 12
+    private const val WATCH_NEWS_BYTES = 48
+    private const val WATCH_NEWS_TXID_OFFSET = 8
+    private const val WATCH_NEWS_SATS_OFFSET = 40
+    private const val TYPE_PROOF_PART = 13
+    private const val MAX_SATS = 21_000_000L * 100_000_000L
+
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
     private const val BYTE_MASK = 0xFF
@@ -95,10 +109,15 @@ object OffgridCodec {
     private const val STATUS_SENT = 0
 
     /** The asks a stamp can be on. */
-    private val STAMPED_TYPES = setOf(TYPE_OPEN, TYPE_ASK, TYPE_STATUS_ASK, TYPE_CONFIRM_ASK)
+    private val STAMPED_TYPES = setOf(TYPE_OPEN, TYPE_ASK, TYPE_STATUS_ASK, TYPE_CONFIRM_ASK, TYPE_WATCH_ASK)
+
+    /** Those that say nothing without one. */
+    private val ONLY_STAMPED = setOf(TYPE_OPEN, TYPE_WATCH_ASK)
 
     fun encode(message: OffgridMessage): ByteArray = when (message) {
-        is OffgridMessage.TxPart -> encodeTxPart(message)
+        is OffgridMessage.TxPart -> encodePart(TYPE_TX_PART, message)
+        is OffgridMessage.ProofPart -> encodePart(TYPE_PROOF_PART, message.part)
+        is OffgridMessage.WatchNews -> encodeWatchNews(message)
         is OffgridMessage.Sent -> encodeSent(message)
         is OffgridMessage.Failed -> encodeFailed(message)
         is OffgridMessage.Ask -> encodeAsk(message)
@@ -116,7 +135,7 @@ object OffgridCodec {
             header(TYPE_CONFIRM_ASK, 0, message.attempt, CONFIRM_ASK_BYTES).put(message.network.toByte()).put(message.txid).array()
         }
         is OffgridMessage.Confirmation -> encodeConfirmation(message)
-        is OffgridMessage.Open -> throw IllegalArgumentException("An opening is only sent stamped")
+        is OffgridMessage.Open, is OffgridMessage.WatchAsk -> throw IllegalArgumentException("It is only sent stamped")
         is OffgridMessage.Stamped ->
             stampedBody(message.ask, message.stamp.time) + ByteBuffer.allocate(Int.SIZE_BYTES).putInt(message.stamp.nonce).array()
     }
@@ -129,6 +148,7 @@ object OffgridCodec {
         require(time in 0..OffgridMessage.Stamp.MAX_TIME) { "Invalid time" }
         val plain = when (ask) {
             is OffgridMessage.Open -> encodeOpen(ask)
+            is OffgridMessage.WatchAsk -> encodeWatchAsk(ask)
             is OffgridMessage.Ask, is OffgridMessage.StatusAsk, is OffgridMessage.ConfirmAsk -> encode(ask)
             else -> throw IllegalArgumentException("Only an ask carries a stamp")
         }
@@ -155,6 +175,50 @@ object OffgridCodec {
         val ask = decodePlain(type, bytes.copyOf(bytes.size - STAMP_BYTES)) ?: return null
         val stamp = ByteBuffer.wrap(bytes, bytes.size - STAMP_BYTES, STAMP_BYTES)
         return OffgridMessage.Stamped(ask, OffgridMessage.Stamp(stamp.int.toLong() and UNSIGNED_INT_MASK, stamp.int))
+    }
+
+    private fun encodeWatchAsk(ask: OffgridMessage.WatchAsk): ByteArray {
+        require(ask.network in 0..BYTE_MASK) { "Invalid network" }
+        require(ask.scriptHash.size == TXID_BYTES) { "A script hash is $TXID_BYTES bytes" }
+        require(ask.known.size <= OffgridMessage.WatchAsk.MAX_KNOWN) { "Too many known payments" }
+        val out = header(TYPE_WATCH_ASK, 0, ask.attempt, WATCH_ASK_KNOWN_OFFSET + ask.known.size * Int.SIZE_BYTES)
+            .put(ask.network.toByte())
+            .put(ask.scriptHash)
+        ask.known.forEach { out.putInt(it) }
+        return out.array()
+    }
+
+    private fun decodeWatchAsk(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchAsk? {
+        val knownBytes = bytes.size - WATCH_ASK_KNOWN_OFFSET
+        val fits = knownBytes in 0..OffgridMessage.WatchAsk.MAX_KNOWN * Int.SIZE_BYTES && knownBytes % Int.SIZE_BYTES == 0
+        if (!fits || sessionId != 0) return null
+        val read = ByteBuffer.wrap(bytes, WATCH_ASK_KNOWN_OFFSET, knownBytes)
+        return OffgridMessage.WatchAsk(
+            attempt = attempt,
+            network = bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK,
+            scriptHash = bytes.copyOfRange(WATCH_ASK_HASH_OFFSET, WATCH_ASK_KNOWN_OFFSET),
+            known = List(knownBytes / Int.SIZE_BYTES) { read.int },
+        )
+    }
+
+    private fun encodeWatchNews(news: OffgridMessage.WatchNews): ByteArray {
+        require(news.txid.size == TXID_BYTES) { "A txid is $TXID_BYTES bytes" }
+        require(validNews(news.note, news.sats)) { "Invalid amount" }
+        return header(TYPE_WATCH_NEWS, news.sessionId, news.attempt, WATCH_NEWS_BYTES)
+            .put(news.note.code.toByte())
+            .put(news.txid)
+            .putLong(news.sats)
+            .array()
+    }
+
+    private fun validNews(note: WatchNote, sats: Long): Boolean = if (note.isOfPayment) sats in 1..MAX_SATS else sats == 0L
+
+    private fun decodeWatchNews(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchNews? {
+        if (bytes.size != WATCH_NEWS_BYTES) return null
+        val note = WatchNote.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK) ?: return null
+        val sats = ByteBuffer.wrap(bytes).getLong(WATCH_NEWS_SATS_OFFSET)
+        if (!validNews(note, sats)) return null
+        return OffgridMessage.WatchNews(sessionId, note, bytes.copyOfRange(WATCH_NEWS_TXID_OFFSET, WATCH_NEWS_SATS_OFFSET), sats, attempt)
     }
 
     private fun encodeConfirmation(message: OffgridMessage.Confirmation): ByteArray {
@@ -194,8 +258,8 @@ object OffgridCodec {
         val head = bytes[0].toInt() and BYTE_MASK
         val type = head and TYPE_MASK
         return when (head ushr VERSION_SHIFT) {
-            // An opening without a stamp says nothing: it is read only inside one.
-            VERSION -> if (type == TYPE_OPEN) null else decodePlain(type, bytes)
+            // These say nothing without a stamp: they are read only inside one.
+            VERSION -> if (type in ONLY_STAMPED) null else decodePlain(type, bytes)
             STAMPED_VERSION -> decodeStamped(type, bytes)
             else -> null
         }
@@ -224,17 +288,20 @@ object OffgridCodec {
             TYPE_CONFIRMATION -> decodeConfirmation(sessionId, attempt, bytes)
             TYPE_CHECKED -> decodeChecked(sessionId, attempt, bytes)
             TYPE_OPEN -> decodeOpen(sessionId, attempt, bytes)
+            TYPE_WATCH_ASK -> decodeWatchAsk(sessionId, attempt, bytes)
+            TYPE_WATCH_NEWS -> decodeWatchNews(sessionId, attempt, bytes)
+            TYPE_PROOF_PART -> decodeTxPart(sessionId, attempt, bytes)?.let { OffgridMessage.ProofPart(it) }
             else -> null
         }
     }
 
-    private fun encodeTxPart(part: OffgridMessage.TxPart): ByteArray {
+    private fun encodePart(type: Int, part: OffgridMessage.TxPart): ByteArray {
         require(part.count in 1..MAX_PARTS) { "Invalid part count" }
         require(part.index in 0 until part.count) { "Invalid part index" }
         require(part.data.isNotEmpty()) { "Empty part" }
         require(part.network in 0..BYTE_MASK) { "Invalid network" }
         require(part.data.size <= MAX_MESSAGE_BYTES - TX_PART_HEADER_BYTES) { "Part too large" }
-        return header(TYPE_TX_PART, part.sessionId, part.attempt, TX_PART_HEADER_BYTES + part.data.size)
+        return header(type, part.sessionId, part.attempt, TX_PART_HEADER_BYTES + part.data.size)
             .put(part.index.toByte())
             .put(part.count.toByte())
             .put(part.network.toByte())

@@ -351,6 +351,47 @@ class OffgridSender(
         }
     }
 
+    /** What came of asking with [askWatch]. */
+    sealed interface WatchStatus {
+        /** [note] is [WatchNote.WATCHING] or [WatchNote.NO_SERVER]. */
+        data class Answered(val note: WatchNote) : WatchStatus
+
+        data class NotDelivered(val failure: SendResult.Failed) : WatchStatus
+
+        /** Nothing came back: also from an exit that is too old to know the question. */
+        data object NoAnswer : WatchStatus
+    }
+
+    /**
+     * Asks [exit] to watch the address with [scriptHash] and to tell this radio of its payments,
+     * but for those that start with [known]. It exists only stamped, so no plain ask follows.
+     */
+    suspend fun askWatch(exit: RadioId, scriptHash: ByteArray, known: List<Int>): WatchStatus {
+        val attempt = newAttempt()
+        val address = java.nio.ByteBuffer.wrap(scriptHash).int
+        return coroutineScope {
+            val reply = CompletableDeferred<WatchNote>()
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                link.incomingFromExit.collect { message ->
+                    if (message.from != exit || !message.encrypted) return@collect
+                    val heard = OffgridCodec.decode(message.bytes) as? OffgridMessage.WatchNews ?: return@collect
+                    val isAnswer = heard.attempt == attempt && heard.sessionId == address && !heard.note.isOfPayment
+                    if (isAnswer) reply.complete(heard.note)
+                }
+            }
+            val ask = stamped(exit, OffgridMessage.WatchAsk(attempt, network.code, scriptHash, known))
+            val (sent, early) = if (ask == null) NO_RADIO to null else sendOrHear(exit, ask.bytes, reply)
+            if (sent is SendResult.Failed) yield()
+            val note = early ?: if (sent is SendResult.Failed && !reply.isCompleted) null else withTimeoutOrNull(resultTimeoutMs) { reply.await() }
+            coroutineContext.cancelChildren()
+            when {
+                note != null -> WatchStatus.Answered(note)
+                sent is SendResult.Failed -> WatchStatus.NotDelivered(sent)
+                else -> WatchStatus.NoAnswer
+            }
+        }
+    }
+
     /** A status or fee rates from [exit], encrypted to this radio, for this ask; null for anything else. */
     private fun infoIn(message: RadioMessage, exit: RadioId, attempt: Int): OffgridMessage? {
         if (message.from != exit || !message.encrypted) return null
