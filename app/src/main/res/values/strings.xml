@@ -499,7 +499,7 @@
     <string name="watch_too_large_note">The exit says it is in a block. It is too big to check by radio, so check it once you have internet.</string>
     <string name="watch_received">Received %1$s sats</string>
     <string name="watch_received_note">In a block from %1$s with more on top. This phone checked it. Very rarely the network drops such blocks, so read your coins again once you have internet.</string>
-    <string name="watch_received_short">In a block from %1$s, checked by this phone.</string>
+    <string name="watch_received_short">In a block from %1$s, checked by this phone. Read your coins again once you have internet.</string>
     <string name="watch_channel">Payments you receive</string>
     <string name="watch_channel_description">Tells you when a payment to an address you gave out is in the blocks</string>
     <string name="watch_notification_title">You received %1$s sats</string>

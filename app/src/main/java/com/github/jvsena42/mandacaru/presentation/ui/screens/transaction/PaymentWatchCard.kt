@@ -127,14 +127,15 @@ internal fun WatchedPayments(uiState: SendUiState) {
 
 /**
  * Whether the wallet itself read [payment] in a block, so that it shows under the recent
- * transactions. One that is on the way counts only with all the blocks its amount needs: that it
- * is not final yet is said nowhere else.
+ * transactions. One this phone has no proof of counts only with all the blocks its amount needs,
+ * as the wallet read it: that it is not final yet is said nowhere else.
  */
 private fun SendUiState.hasRead(payment: WatchedPayment): Boolean {
-    val height = history.firstOrNull { it.txid == payment.txid }?.height ?: return false
-    if (payment.stage != PaymentStage.SEEN) return true
+    val line = history.firstOrNull { it.txid == payment.txid } ?: return false
+    val height = line.height ?: return false
+    if (payment.stage == PaymentStage.PROVED) return true
     val tip = (wallet as? SendWallet.Ready)?.summary?.tipHeight ?: return false
-    return tip - height + 1 >= blocksNeeded(payment.sats)
+    return tip - height + 1 >= blocksNeeded(maxOf(payment.sats, line.receivedSats))
 }
 
 /**

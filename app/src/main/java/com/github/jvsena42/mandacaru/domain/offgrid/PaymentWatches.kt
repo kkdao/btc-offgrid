@@ -87,10 +87,11 @@ class PaymentWatches(private val nowMs: () -> Long) {
         return OffgridMessage.WatchNews(ByteBuffer.wrap(ask.scriptHash).int, note, attempt = ask.attempt, network = ask.network)
     }
 
-    /** The sending of the answer to [ask] ended, whether it arrived or not: its address is looked up now. */
+    /** The sending of the answer to [ask] ended, whether it arrived or not. Its address is looked up now, if no newer ask came. */
     fun answered(sender: RadioId, ask: OffgridMessage.WatchAsk) {
         synchronized(lock) {
-            watches.filter { it.sender == sender && it.scriptHash.contentEquals(ask.scriptHash) }.forEach { it.isAnswering = false }
+            watches.filter { it.sender == sender && it.attempt == ask.attempt && it.scriptHash.contentEquals(ask.scriptHash) }
+                .forEach { it.isAnswering = false }
         }
         asked.trySend(Unit)
     }
@@ -116,8 +117,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
             val named = ask.waiting.map { it.toHexString() }.toSet()
             watch.seen.retainAll { markOf(it) in named }
             watch.seen.addAll(named - watch.seen.map(::markOf).toSet())
-            watch.isAnswering = isAnswering
             watch.attempt = ask.attempt
+            watch.isAnswering = isAnswering
             watch.askedMs = nowMs()
             synchronized(watch) { watch.dueMs = 0 }
             // The answer to this ask says it.
@@ -172,7 +173,10 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** The longest an answer is waited for before the address is looked up all the same. */
         private const val ANSWER_MS = 3 * 60 * 1000L
 
-        /** The first eight bytes of a txid in its usual hex form: enough that nobody makes another one like it. */
+        /**
+         * The first eight bytes of a txid in its usual hex form. Only who makes both of two
+         * transactions can make them alike here, and then hides the second of its own two.
+         */
         fun startOf(txid: String): Long = txid.take(Long.SIZE_BYTES * 2).hexToLong()
 
         /** The first four bytes of a txid, in hex: how the receiver names one that is not final yet. */

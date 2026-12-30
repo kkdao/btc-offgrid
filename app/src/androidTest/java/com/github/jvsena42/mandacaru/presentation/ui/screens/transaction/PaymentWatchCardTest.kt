@@ -141,6 +141,13 @@ class PaymentWatchCardTest {
         composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
         state = read(height = 100, tip = 104)
         composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
+        // The same when the exit's server lost sight of it, or the exit named too small an amount.
+        val gone = seen.copy(stage = PaymentStage.GONE)
+        val small = seen.copy(sats = 1_000)
+        state = read(height = 100, tip = 104).copy(watch = watching(WatchContact.WATCHING, gone).watch)
+        composeRule.onNodeWithText("may not arrive", substring = true).assertExists()
+        state = read(height = 100, tip = 104).copy(watch = watching(WatchContact.WATCHING, small).watch)
+        composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
         state = read(height = 100, tip = 105)
         composeRule.onNodeWithText("Not final yet", substring = true).assertDoesNotExist()
     }

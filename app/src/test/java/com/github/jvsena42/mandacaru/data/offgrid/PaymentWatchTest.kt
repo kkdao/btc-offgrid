@@ -1066,7 +1066,7 @@ class PaymentWatchTest {
         val large = Server.Payment(TestChain.pay(SCRIPT, *LongArray(120) { 1_000 }), blocks = 2).also { server.payments += it }
         advanceTimeBy(MINUTES_5)
         val parts = TxChunker.split(server.proof(large), TxChunker.MESH_MESSAGE_BYTES).size
-        assertTrue("$parts", parts > PaymentWatcher.MAX_PER_SENDER_AN_HOUR - words)
+        assertTrue("$parts", parts + words > PaymentWatcher.MAX_PER_SENDER_AN_HOUR)
         assertEquals(parts, sent.count { it is OffgridMessage.ProofPart })
     }
 
@@ -1118,7 +1118,7 @@ class PaymentWatchTest {
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertEquals(listOf(first.txid), watch.payments().map { it.txid })
-        // Also when the exit only knows what the phone named in between.
+        // An ask that names it by its first bytes takes nothing from what the exit knows.
         watch.wake()
         advanceTimeBy(MINUTES_5)
         server.payments.clear()
@@ -1128,23 +1128,81 @@ class PaymentWatchTest {
             listOf(first.txid to PaymentStage.GONE, second.txid to PaymentStage.SEEN),
             watch.payments().map { it.txid to it.stage },
         )
+        // The word for the first says nothing about the second, also when it comes last.
+        val address = PaymentWatches.markOf(scriptHashOf(SCRIPT).toHexString()).hexToInt()
+        fromExit(OffgridMessage.WatchNews(address, WatchNote.GONE, first.txid.hexToByteArray(), 0, 0, network.code))
+        runCurrent()
+        assertEquals(PaymentStage.SEEN, watch.payments().single { it.txid == second.txid }.stage)
     }
 
     @Test
-    fun `many small payments that wait never hold back one that is final`() = runTest {
+    fun `many small payments that are final never hold back a larger one`() = runTest {
         join()
         startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        repeat(40) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 546, seed = it), blocks = 0) }
+        repeat(60) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 546, seed = it), blocks = 3) }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertTrue(10_000L in watch.buzzes().map { it.sats })
+    }
+
+    @Test
+    fun `fees raised twice on three addresses hold back no proof`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.setWanted(true)
+        val scripts = listOf(SCRIPT, OTHER_SCRIPT, THIRD_SCRIPT)
+        scripts.forEachIndexed { at, script -> watch.watch("wallet", network, "address $at", script) }
+        for (raised in 0..2) {
+            server.payments.clear()
+            scripts.forEach { server.payments += Server.Payment(TestChain.pay(it, 10_000L - raised, *LongArray(20) { 1_000 }), 0, it) }
+            advanceTimeBy(MINUTES_5)
+        }
+        val words = exitRadio.sent.mapNotNull { (OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews)?.note }
+        assertEquals(9 to 6, words.count { it == WatchNote.SEEN } to words.count { it == WatchNote.GONE })
+        server.payments.forEach { it.blocks = 2 }
+        advanceTimeBy(MINUTES_5)
+        assertEquals(List(3) { 29_998L }, watch.buzzes().map { it.sats })
+        val parts = exitRadio.sent.count { OffgridCodec.decode(it.second) is OffgridMessage.ProofPart }
+        assertTrue("$parts", parts + words.size > PaymentWatcher.MAX_PER_SENDER_AN_HOUR)
+    }
+
+    @Test
+    fun `the end of an older answer does not let the exit look early`() = runTest {
+        val watches = PaymentWatches { testScheduler.currentTime }
+        val older = OffgridMessage.WatchAsk(1, REGTEST.code, ByteArray(32))
+        val newer = OffgridMessage.WatchAsk(2, REGTEST.code, ByteArray(32))
+        watches.answer(RECEIVER, older, hasServer = true)
+        watches.answer(RECEIVER, newer, hasServer = true)
+        watches.answered(RECEIVER, older)
+        assertTrue(watches.due().isEmpty())
+        watches.answered(RECEIVER, newer)
+        assertEquals(1, watches.due().size)
+    }
+
+    @Test
+    fun `many payments that wait never hold back one that is final`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        // Larger ones, so that it is not its amount that puts it first.
+        repeat(40) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 20_000, seed = it), blocks = 0) }
         watch.want()
         advanceTimeBy(HOURS_3 / 2)
         server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         advanceTimeBy(MINUTES_5)
         assertEquals(listOf(10_000L), watch.buzzes().map { it.sats })
         advanceTimeBy(HOURS_3)
-        val seen = exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews)?.note == WatchNote.SEEN }
-        assertEquals("each is told once", OffgridMessage.WatchAsk.MAX_WAITING, seen)
+        val seen = exitRadio.sent.mapNotNull { OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews }
+            .filter { it.note == WatchNote.SEEN }.map { it.txid.toHexString() }
+        assertEquals(OffgridMessage.WatchAsk.MAX_WAITING, seen.toSet().size)
+        // One can cross with an ask that does not name it yet, and is then told once more.
+        assertTrue("${seen.size}", seen.size <= OffgridMessage.WatchAsk.MAX_WAITING + 1)
     }
 
     @Test

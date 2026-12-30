@@ -14,14 +14,15 @@ import java.util.concurrent.ConcurrentHashMap
  * proof, when it is final. A message no radio confirmed is sent again on a later look.
  *
  * It runs beside the exit's sends and never holds them up. Anyone can have a busy address
- * watched, so what it sends is counted: [MAX_PER_SENDER_AN_HOUR] messages to one radio and
- * [MAX_AN_HOUR] in all, with a whole proof counted before its first part goes out. A radio still
- * hears its first [KEPT_FOR_EACH] after that, and one that had few a whole proof, up to
- * [MOST_AN_HOUR] in all. Words about the watching itself are counted apart: [WORDS_FOR_EACH] to one
- * radio and [MAX_WORDS_AN_HOUR] in all. Only a message that is sent again for want of a
- * confirmation can go over that. A few receivers are looked after
- * side by side, the addresses of one after the other, so that its proofs never mix. One whose
- * receiver confirms nothing, or whose list is long or can't be read, waits longer.
+ * watched, so what it sends is counted. Proofs have a count of their own, so that nothing else
+ * takes their room: [MAX_PER_SENDER_AN_HOUR] messages to one radio and [MAX_AN_HOUR] in all, with a
+ * whole proof counted before its first part goes out. A radio still hears its first
+ * [KEPT_FOR_EACH] after that, and one that had few a whole proof, up to [MOST_AN_HOUR] in all. Words,
+ * that a payment is on its way or gone, or how the watching stands, are counted beside that:
+ * [WORDS_FOR_EACH] to one radio and [MAX_WORDS_AN_HOUR] in all. Only a message that is sent again
+ * for want of a confirmation can go over that. A few receivers are looked after side by side, the
+ * addresses of one after the other, so that its proofs never mix. One whose receiver confirms
+ * nothing, or whose list is long or can't be read, waits longer.
  */
 class PaymentWatcher(
     private val link: RadioLink,
@@ -101,8 +102,7 @@ class PaymentWatcher(
 
     /**
      * Tells the receiver once why this exit can't watch its address, null for that it can, and once
-     * when that ends. These words have a small count of their own, so that they never take the room
-     * of a payment: what is not told, the answer to the next ask says.
+     * when that ends. What is not told for want of room, the answer to the next ask says.
      */
     private suspend fun sayTrouble(watch: PaymentWatches.Watch, trouble: WatchNote?) {
         watch.trouble = trouble
@@ -128,8 +128,8 @@ class PaymentWatcher(
             }
         }
         val open = found.payments.filter { PaymentWatches.startOf(it.txid) !in watch.proved }
-        // The final ones first, the oldest of them before newer ones: a stranger can always send more.
-        val order = compareBy<FoundPayment>({ !it.isFinal }, { watch.withoutProof[it.txid] ?: 0 }, { -it.blocks })
+        // The final ones first, and the largest of them: a stranger can always send many small ones.
+        val order = compareBy<FoundPayment>({ !it.isFinal }, { watch.withoutProof[it.txid] ?: 0 }, { -it.sats })
         for (payment in open.sortedWith(order)) {
             if (watch !in watches) return
             if (payment.isFinal) {
@@ -208,10 +208,12 @@ class PaymentWatcher(
     /** [txid] can be only its mark, for a payment that is gone. */
     @OptIn(ExperimentalStdlibApi::class)
     private suspend fun tell(watch: PaymentWatches.Watch, note: WatchNote, txid: String = "", sats: Long = 0): Boolean {
-        if (!(if (note.isOfPayment) takeRoom(watch, 1) else takeWord(watch))) return false
+        // That a payment is final and too large stands for its proof.
+        val isWord = note != WatchNote.TOO_LARGE
+        if (!(if (isWord) takeWord(watch) else takeRoom(watch, 1))) return false
         val id = txid.hexToByteArray().copyOf(OffgridCodec.TXID_BYTES)
         val news = OffgridMessage.WatchNews(watch.sessionId, note, id, sats, watch.attempt, watch.network.code)
-        val isTold = send(watch, news, isWord = !note.isOfPayment)
+        val isTold = send(watch, news, isWord)
         log.add("Exit: watched address of ${radioIdText(watch.sender)}, ${note.name.lowercase()}${if (isTold) "" else ", it did not arrive"}")
         return isTold
     }
@@ -245,11 +247,12 @@ class PaymentWatcher(
         repeat(count) { sent.indexOfLast { it.to == watch.sender && it.isWord == isWord }.takeIf { it >= 0 }?.let(sent::removeAt) }
     }
 
-    /** Counts one word about the watching itself. Nothing is logged when it has to wait: no payment does. */
+    /** Counts one word. Nothing is logged when it has to wait: no final payment does. */
     private fun takeWord(watch: PaymentWatches.Watch): Boolean = synchronized(sent) {
         dropOld()
         val words = sent.filter { it.isWord }
-        val fits = words.size < MAX_WORDS_AN_HOUR && words.count { it.to == watch.sender } < WORDS_FOR_EACH
+        val before = words.count { it.to == watch.sender }
+        val fits = before < WORDS_KEPT_FOR_EACH || (before < WORDS_FOR_EACH && words.size < MAX_WORDS_AN_HOUR)
         if (fits) sent.addLast(Sent(nowMs(), watch.sender, isWord = true))
         fits
     }
@@ -263,16 +266,16 @@ class PaymentWatcher(
         val now = nowMs()
         val hasRoom = synchronized(sent) {
             dropOld()
-            val news = sent.filter { !it.isWord }
-            val before = news.count { it.to == watch.sender }
+            val proofs = sent.filter { !it.isWord }
+            val before = proofs.count { it.to == watch.sender }
             val most = if (before <= FEW) MOST_AN_HOUR else MAX_AN_HOUR
-            val fits = before + count <= KEPT_FOR_EACH || (before + count <= MAX_PER_SENDER_AN_HOUR && news.size + count <= most)
+            val fits = before + count <= KEPT_FOR_EACH || (before + count <= MAX_PER_SENDER_AN_HOUR && proofs.size + count <= most)
             if (fits && isTaken) repeat(count) { sent.addLast(Sent(now, watch.sender, isWord = false)) }
             fits
         }
         if (!hasRoom && heldLoggedMs.let { it == null || now - it >= HOUR_MS / 2 }) {
             heldLoggedMs = now
-            log.add("Exit: news for ${radioIdText(watch.sender)} waits, this hour's messages are used up")
+            log.add("Exit: a proof for ${radioIdText(watch.sender)} waits, this hour's messages are used up")
         }
         return hasRoom
     }
@@ -292,12 +295,13 @@ class PaymentWatcher(
         const val MOST_AN_HOUR = 128
         private const val FEW = 5
 
-        /** A word that a payment is on its way and a usual proof. */
+        /** A usual proof, with one of its parts sent twice. */
         const val KEPT_FOR_EACH = 6
 
-        /** For words about the watching itself, beside all of that: away and back again for three addresses. */
-        const val WORDS_FOR_EACH = 6
-        const val MAX_WORDS_AN_HOUR = 32
+        /** Three addresses paid at once, with the fee raised twice on each: on its way three times, gone twice. */
+        const val WORDS_FOR_EACH = 15
+        const val WORDS_KEPT_FOR_EACH = 2
+        const val MAX_WORDS_AN_HOUR = 48
         private const val TRIES_FOR_PROOF = 3
         private const val TRIES_FOR_ANSWER = 3
         const val BYTES_AN_HOUR = 1024 * 1024L
