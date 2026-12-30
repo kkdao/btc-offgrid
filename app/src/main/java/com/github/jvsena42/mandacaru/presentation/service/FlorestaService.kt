@@ -554,6 +554,8 @@ class FlorestaService : Service() {
 
             // Stop foreground service and remove notification; onDestroy ends the process.
             exitProcessOnDestroy.set(true)
+            // Once more: the app may have been opened while the node stopped, which starts it again.
+            PaymentWatchService.stop(this@FlorestaService)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }

@@ -44,10 +44,12 @@ class PaymentWatchServiceTest {
     private fun isStartedWithThePhone() = context.packageManager
         .getComponentEnabledSetting(ComponentName(context, PaymentWatchBoot::class.java)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 
-    private fun eventually(what: String, check: () -> Boolean) {
+    private fun eventually(what: String, check: () -> Boolean) = eventually({ what }, check)
+
+    private fun eventually(what: () -> String, check: () -> Boolean) {
         val end = System.currentTimeMillis() + WAIT_MS
         while (!check()) {
-            assertTrue(what, System.currentTimeMillis() < end)
+            assertTrue(what(), System.currentTimeMillis() < end)
             Thread.sleep(300)
         }
     }
@@ -62,6 +64,9 @@ class PaymentWatchServiceTest {
     fun nothingToWaitFor() {
         shell("dumpsys deviceidle unforce")
         shell("dumpsys battery reset")
+        // A phone left asleep has no screen for the tests after this one.
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
         runBlocking { watch.setWanted(false) }
         PaymentWatchService.stop(context)
         eventually("the service ends") { !isWaiting() }
@@ -78,8 +83,13 @@ class PaymentWatchServiceTest {
 
         shell("input keyevent KEYCODE_SLEEP")
         shell("dumpsys battery unplug")
-        shell("dumpsys deviceidle force-idle")
-        assertTrue("the phone sleeps", "IDLE" in shell("dumpsys deviceidle get deep"))
+        // Some emulator images come with deep sleep switched off.
+        shell("dumpsys deviceidle enable deep")
+        var reply = ""
+        eventually({ "the phone sleeps: $reply" }) {
+            reply = shell("dumpsys deviceidle force-idle deep")
+            shell("dumpsys deviceidle get deep").trim() == "IDLE"
+        }
         Thread.sleep(5_000)
         assertTrue("it still waits while the phone sleeps", isWaiting())
         assertTrue(isAlarmSet())

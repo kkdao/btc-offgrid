@@ -482,7 +482,7 @@
     <string name="watch_seen">%1$s sats on the way</string>
     <string name="watch_seen_note">Not final yet. The sender can still take it back.</string>
     <string name="watch_gone">%1$s sats did not arrive</string>
-    <string name="watch_gone_note">This payment was on the way and is gone. The sender may have sent it somewhere else.</string>
+    <string name="watch_gone_note">This payment was on the way and is gone. If the sender only raised its fee, it shows on a line of its own. If not, it went somewhere else.</string>
     <string name="watch_too_large">%1$s sats, not checked</string>
     <string name="watch_too_large_note">The exit says it is in a block. It is too big to check by radio, so check it once you have internet.</string>
     <string name="watch_received">Received %1$s sats</string>
@@ -490,7 +490,6 @@
     <string name="watch_channel">Payments you receive</string>
     <string name="watch_channel_description">Tells you when a payment to an address you gave out is final</string>
     <string name="watch_notification_title">You received %1$s sats</string>
-    <string name="watch_notification_text">It is in a block, and this phone checked that itself.</string>
     <string name="watch_service_channel">Waiting for a payment</string>
     <string name="watch_service_channel_description">Shown while this phone waits for news of a payment by radio</string>
     <string name="watch_service_title">Waiting for a payment</string>

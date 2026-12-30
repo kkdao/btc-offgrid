@@ -17,8 +17,8 @@ object PaymentLookups {
     /** Where a transaction is: its block's [height], its [position] there and the hashes to the root. */
     class Place(val height: Int, val position: Int, val path: List<ByteArray>)
 
-    /** Servers list this many payments in a block at a time. More of them are not looked at. */
-    private const val PAGE = 25
+    /** The fewest payments in a block that a server lists at a time: some list 25, some 10. Fewer than that is all of them. */
+    private const val PAGE = 10
     private val HASH_HEX = Regex("[0-9a-f]{64}")
 
     /**
@@ -38,7 +38,7 @@ object PaymentLookups {
             require(height in 0..OffgridMessage.Confirmation.MAX_HEIGHT)
             FoundPayment(txid, sats, height = height).takeIf { sats > 0 }
         }
-        PaymentsLookup.Found(payments, isWhole)
+        PaymentsLookup.Found(payments, isWhole, body.length)
     }.getOrNull()
 
     private fun isInBlock(tx: JsonObject): Boolean = (tx.get("status") as JsonObject).get("confirmed").asBoolean
@@ -52,9 +52,11 @@ object PaymentLookups {
         Place(height, json.get("pos").asInt, path)
     }.getOrNull()
 
-    /** The proof made of a transaction's hex, its [place] and the [headers] in hex, first its own block's. */
-    fun proof(rawHex: String, place: Place, headers: List<String>): ByteArray? = runCatching {
-        val stripped = StrippedTx.strip(rawHex.hexToByteArray()) ?: return@runCatching null
+    /** A transaction's hex as bytes, without its witness. */
+    fun strip(rawHex: String): ByteArray? = runCatching { StrippedTx.strip(rawHex.hexToByteArray()) }.getOrNull()
+
+    /** The proof made of a [stripped] transaction, its [place] and the [headers] in hex, first its own block's. */
+    fun proof(stripped: ByteArray, place: Place, headers: List<String>): ByteArray? = runCatching {
         PaymentProof.encode(PaymentProof.Parts(stripped, place.position, place.path, headers.map { it.hexToByteArray() }))
     }.getOrNull()
 }

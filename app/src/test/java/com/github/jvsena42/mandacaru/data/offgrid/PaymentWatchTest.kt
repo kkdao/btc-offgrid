@@ -79,6 +79,9 @@ class PaymentWatchTest {
 
         val payments = mutableListOf<Payment>()
         var isDown = false
+        var isTooLong = false
+        var bytes = 0
+        var isTooLarge = false
         var asked = 0
         var proof: (Payment) -> ByteArray = { encode(it.tx, it.chain.take(maxOf(it.blocks, 1).coerceAtMost(PaymentProof.MAX_HEADERS))) }
 
@@ -87,13 +90,15 @@ class PaymentWatchTest {
         override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? {
             asked++
             if (isDown) return null
+            if (isTooLong) return PaymentsLookup.TooLong
             return PaymentsLookup.Found(
                 payments.filter { scriptHashOf(it.script).contentEquals(scriptHash) }.map { FoundPayment(it.txid, satsOf(it.tx), it.blocks) },
+                bytes = bytes,
             )
         }
 
         override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup =
-            ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
+            if (isTooLarge) ProofLookup.TooLarge else ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
     }
 
     private fun TestScope.receiver() =
@@ -325,7 +330,8 @@ class PaymentWatchTest {
         losesAnswer = { proofParts++ in 1..3 }
         advanceTimeBy(PaymentWatcher.EVERY_MS)
         assertTrue(watch.buzzes().isEmpty())
-        advanceTimeBy(MINUTES_5)
+        // Each message nobody confirms makes the exit wait longer.
+        advanceTimeBy(4 * MINUTES_5)
         assertEquals(1, watch.buzzes().size)
     }
 
@@ -524,12 +530,164 @@ class PaymentWatchTest {
             watches.add(EXIT + sender, REGTEST, OffgridMessage.WatchAsk(0, REGTEST.code, ByteArray(32) { script.toByte() }))
         repeat(5) { ask(sender = 1, script = it) }
         assertEquals(listOf(2, 3, 4), watches.due().map { it.scriptHash[0].toInt() })
+        now = PaymentWatches.QUIET_MS
         repeat(40) { ask(sender = 10 + it) }
         assertEquals(PaymentWatches.MAX_WATCHES, watches.due().size)
-        ask(sender = 1)
+        assertTrue("the quiet ones made room", watches.due().none { it.sender == EXIT + 1 })
+        now += PaymentWatches.QUIET_MS
+        assertTrue(ask(sender = 1))
         assertEquals(EXIT + 1, watches.due().last().sender)
-        now = PaymentWatches.KEEP_MS
+        now += PaymentWatches.KEEP_MS
         assertTrue(watches.due().isEmpty())
+    }
+
+    @Test
+    fun `a full list keeps those who still ask and refuses a new one`() = runTest {
+        var now = 0L
+        val watches = PaymentWatches { now }
+        fun ask(sender: Int) =
+            watches.answer(EXIT + sender, OffgridMessage.WatchAsk(0, REGTEST.code, ByteArray(32)), hasServer = true)?.note
+        repeat(PaymentWatches.MAX_WATCHES) { assertEquals(WatchNote.WATCHING, ask(it)) }
+        now = PaymentWatches.QUIET_MS - 1
+        assertNull("no answer, so the receiver knows it is not watched", ask(100))
+        repeat(PaymentWatches.MAX_WATCHES) { assertEquals(WatchNote.WATCHING, ask(it)) }
+        now += PaymentWatches.QUIET_MS - 1
+        assertNull(ask(100))
+        assertEquals((0 until PaymentWatches.MAX_WATCHES).map { EXIT + it }, watches.due().map { it.sender })
+    }
+
+    /** The exit's watcher alone, on [watches]; what it sends goes where [exitRadio] says. */
+    private fun TestScope.startWatcher(watches: PaymentWatches) =
+        backgroundScope.launch { PaymentWatcher(exitRadio, server, watches, RadioLog({ 0 })) { testScheduler.currentTime }.run() }
+
+    private fun askOf(script: ByteArray) = OffgridMessage.WatchAsk(0, REGTEST.code, scriptHashOf(script))
+
+    @Test
+    fun `a radio that never confirms does not hold up the news for others`() = runTest {
+        val told = mutableListOf<RadioId>()
+        exitRadio.onSend = { to, _ ->
+            if (to == RECEIVER) {
+                told += to
+                SendResult.Delivered
+            } else {
+                kotlinx.coroutines.delay(70_000)
+                SendResult.Failed(SendFailureReason.NO_ACK)
+            }
+        }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 0)
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        repeat(PaymentWatches.MAX_WATCHES - 1) { watches.add(EXIT + 1 + it, REGTEST, askOf(SCRIPT)) }
+        advanceTimeBy(HOURS_3 / 6)
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(MINUTES_5)
+        assertEquals(listOf(RECEIVER), told)
+    }
+
+    @Test
+    fun `however many use up the hour, each radio still hears its own news`() = runTest {
+        val told = mutableListOf<RadioId>()
+        exitRadio.onSend = { to, _ -> SendResult.Delivered.also { told += to } }
+        repeat(30) { server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 1_000L, seed = it), 1, OTHER_SCRIPT) }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        repeat(5) { watches.add(EXIT + 1 + it, REGTEST, askOf(OTHER_SCRIPT)) }
+        advanceTimeBy(MINUTES_5)
+        assertTrue("${told.size}", told.size in PaymentWatcher.MAX_AN_HOUR..PaymentWatcher.MAX_AN_HOUR + 5 * PaymentWatcher.KEPT_FOR_EACH)
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(MINUTES_5)
+        assertTrue(RECEIVER in told)
+    }
+
+    @Test
+    fun `news that never left the exit is not counted against the hour`() = runTest {
+        var isOff = true
+        val told = mutableListOf<RadioId>()
+        exitRadio.onSend = { to, _ -> if (isOff) SendResult.Failed(SendFailureReason.NOT_CONNECTED) else SendResult.Delivered.also { told += to } }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(HOURS_3 / 3)
+        isOff = false
+        advanceTimeBy(MINUTES_5)
+        assertTrue(told.isNotEmpty())
+    }
+
+    @Test
+    fun `the longer a server's answer, the longer until the next look`() = runTest {
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(HOURS_3 / 3)
+        assertTrue("${server.asked}", server.asked in 25..31)
+        server.bytes = 1024 * 1024
+        advanceTimeBy(MINUTES_5)
+        server.asked = 0
+        advanceTimeBy(HOURS_3 / 3)
+        assertTrue("${server.asked}", server.asked in 1..2)
+        server.isTooLong = true
+        server.asked = 0
+        advanceTimeBy(HOURS_3)
+        assertTrue("${server.asked}", server.asked in 1..6)
+    }
+
+    @Test
+    fun `a payment in a transaction too large for the radio is said to be`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.isTooLarge = true
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(PaymentStage.TOO_LARGE, watch.payments().single().stage)
+        assertTrue("the exit's word is no reason to give out another address", watch.state.value.told.isEmpty())
+        assertTrue(watch.buzzes().isEmpty())
+    }
+
+    @Test
+    fun `a payment told once never buzzes again, also after stop and start`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(1, watch.buzzes().size)
+
+        watch.setWanted(false)
+        watch.want()
+        advanceTimeBy(HOURS_3)
+        assertTrue(watch.buzzes().isEmpty())
+
+        // Pushed out by later addresses, then shown again after a restart.
+        repeat(PaymentWatch.MAX_ADDRESSES) { watch.watch("wallet", network, "other $it", ByteArray(22) { b -> (b + it).toByte() }) }
+        assertTrue(watch.state.value.addresses.none { it.address == "address" })
+        val restarted = receiver()
+        backgroundScope.launch { restarted.run() }
+        restarted.watch("wallet", network, "address", SCRIPT)
+        advanceTimeBy(HOURS_3)
+        assertTrue(restarted.buzzes().isEmpty())
+        assertEquals(listOf("address"), restarted.state.value.told.map { it.address })
+    }
+
+    @Test
+    fun `an unpaid address is not let go while a paid one is still listed`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.setWanted(true)
+        watch.watch("wallet", network, "unpaid", OTHER_SCRIPT)
+        watch.watch("wallet", network, "address", SCRIPT)
+        runCurrent()
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        proofFromExit(encode(tx, TestChain.over(tx, 1)))
+        runCurrent()
+        repeat(2) { watch.watch("wallet", network, "other $it", ByteArray(22) { b -> (b + it).toByte() }) }
+        assertEquals(listOf("unpaid", "other 0", "other 1"), watch.state.value.addresses.map { it.address })
     }
 
     @Test
@@ -548,7 +706,7 @@ class PaymentWatchTest {
         advanceTimeBy(HOURS_3 / 3 - 1)
         // One proof that was started is finished, and the few answers to asks are counted apart.
         val pushed = exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews)?.note != WatchNote.WATCHING }
-        assertTrue("$pushed", pushed in 10..PaymentWatcher.MAX_PER_WATCH_AN_HOUR + 5)
+        assertTrue("$pushed", pushed in 10..PaymentWatcher.MAX_PER_SENDER_AN_HOUR + 5)
     }
 
     private companion object {

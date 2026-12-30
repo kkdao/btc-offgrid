@@ -128,12 +128,18 @@ object PaymentProof {
         return Proved(txid.reversedArray().toHexString(), sats, parts.headers.size, time)
     }
 
-    /** The merkle root [path] leads to from [txid], or null when [position] is not inside that tree. */
+    /**
+     * The merkle root [path] leads to from [txid], or null when [position] is not inside that tree.
+     * Null too when two hashes side by side read as a transaction: a real one of 64 bytes, made for
+     * it, could otherwise carry a payment that is in no block. By chance that never happens.
+     */
     private fun rootOf(txid: ByteArray, position: Int, path: List<ByteArray>): ByteArray? {
         var hash = txid
         var place = position
         for (other in path) {
-            hash = if (place and 1 == 1) doubleSha(other + hash) else doubleSha(hash + other)
+            val pair = if (place and 1 == 1) other + hash else hash + other
+            if (!StrippedTx.outputs(pair).isNullOrEmpty()) return null
+            hash = doubleSha(pair)
             place = place ushr 1
         }
         return hash.takeIf { place == 0 }

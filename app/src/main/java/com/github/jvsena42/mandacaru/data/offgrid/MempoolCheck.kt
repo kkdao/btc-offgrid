@@ -13,6 +13,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.PaymentsLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.ProofLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
+import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
 import com.github.jvsena42.mandacaru.domain.offgrid.TxLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.blocksNeeded
 import com.github.jvsena42.mandacaru.domain.settings.TorProxyAddress
@@ -246,7 +247,8 @@ class MempoolCheck(
         val prefix = switch.prefix(network)
         if (!switch.on || prefix == null) return PaymentsLookup.NoServer
         val body = call(large("$prefix/scripthash/${scriptHash.toHexString()}/txs"), switch.proxy) ?: return null
-        val found = PaymentLookups.parse(body, scriptHash) ?: return null
+        val found = PaymentLookups.parse(body, scriptHash)
+            ?: return if (body.length >= LARGE_BODY_BYTES) PaymentsLookup.TooLong else null
         if (found.payments.none { it.height > 0 }) return found
         val tip = call(plain("$prefix/blocks/tip/height"), switch.proxy)?.trim()?.toIntOrNull() ?: return null
         // A tip read from a server that is behind the block it named itself still counts that block.
@@ -254,16 +256,16 @@ class MempoolCheck(
     }
 
     override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? {
-        if (!TXID_HEX.matches(payment.txid)) return null
         val switch = readSwitch()
-        val prefix = switch.prefix(network)
-        if (!switch.on || prefix == null) return null
+        val prefix = switch.prefix(network)?.takeIf { switch.on && TXID_HEX.matches(payment.txid) } ?: return null
         val raw = call(large("$prefix/tx/${payment.txid}/hex"), switch.proxy)?.trim() ?: return null
         if (raw.length >= LARGE_BODY_BYTES) return ProofLookup.TooLarge
+        val stripped = PaymentLookups.strip(raw) ?: return null
+        if (stripped.size > TxChunker.MAX_TX_BYTES) return ProofLookup.TooLarge
         val place = call(plain("$prefix/tx/${payment.txid}/merkle-proof"), switch.proxy)?.let(PaymentLookups::parsePlace) ?: return null
         val headers = List(blocksNeeded(payment.sats)) { after -> header(prefix, place.height + after, switch.proxy) }
         // One that is missing makes no proof.
-        return PaymentLookups.proof(raw, place, headers.filterNotNull())?.let { ProofLookup.Ready(it) }
+        return PaymentLookups.proof(stripped, place, headers.filterNotNull())?.let { ProofLookup.Ready(it) }
     }
 
     /** The header in hex of the block at [height]. */

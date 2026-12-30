@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.github.jvsena42.mandacaru.R
@@ -22,6 +23,7 @@ object PaymentNotifier {
 
     /** One id for all of them: each notification is told apart by its txid, used as its tag. */
     private const val NOTIFICATION_ID = 3000
+    private const val MILLIS = 1000L
 
     fun createChannel(context: Context) {
         val channel = NotificationChannel(CHANNEL_ID, context.getString(R.string.watch_channel), NotificationManager.IMPORTANCE_HIGH)
@@ -35,10 +37,18 @@ object PaymentNotifier {
     @SuppressLint("MissingPermission") // Checked by NotificationUtils just before.
     fun notify(context: Context, payment: WatchedPayment) {
         if (!NotificationUtils.areNotificationsEnabled(context)) return
+        // With its date: one from before must not pass for the one that is waited for now.
+        val date = DateUtils.formatDateTime(
+            context,
+            payment.blockSeconds * MILLIS,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME,
+        )
+        val text = context.getString(R.string.watch_received_note, date)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.watch_notification_title, groupSats(payment.sats)))
-            .setContentText(context.getString(R.string.watch_notification_text))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)

@@ -39,8 +39,11 @@ data class FoundPayment(val txid: String, val sats: Long, val blocks: Int = 0, v
 }
 
 sealed interface PaymentsLookup {
-    /** [isWhole] is false when the server may know more payments than it listed. */
-    data class Found(val payments: List<FoundPayment>, val isWhole: Boolean = true) : PaymentsLookup
+    /** [isWhole] is false when the server may know more payments than it listed. [bytes] is how long its answer was. */
+    data class Found(val payments: List<FoundPayment>, val isWhole: Boolean = true, val bytes: Int = 0) : PaymentsLookup
+
+    /** The answer was longer than what is read of one. */
+    data object TooLong : PaymentsLookup
 
     data object NoServer : PaymentsLookup
 }

@@ -34,7 +34,8 @@ private const val MILLIS = 1000L
 internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) {
     val watch = uiState.watch
     val usesRadio = uiState.isRadioConnected || uiState.isExitPicked
-    if (uiState.isExit || !(usesRadio || watch.isWanted == true)) return
+    // One that is on can always be turned off here.
+    if (watch.isWanted != true && (uiState.isExit || !usesRadio)) return
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (watch.isWanted) {
             null -> Question(onAction)

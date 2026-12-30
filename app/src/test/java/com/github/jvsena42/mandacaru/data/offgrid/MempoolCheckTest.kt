@@ -150,7 +150,21 @@ class MempoolCheckTest {
             assertNull(bad, check.payments(OffgridNetwork.BITCOIN, realHash))
         }
         body = "[]"
-        assertEquals(PaymentsLookup.Found(emptyList()), check.payments(OffgridNetwork.BITCOIN, realHash))
+        assertEquals(PaymentsLookup.Found(emptyList(), bytes = 2), check.payments(OffgridNetwork.BITCOIN, realHash))
+        body = "[" + " ".repeat(MempoolCheck.LARGE_BODY_BYTES.toInt())
+        assertEquals(PaymentsLookup.TooLong, check.payments(OffgridNetwork.BITCOIN, realHash))
+    }
+
+    @Test
+    fun `a transaction too large for the radio is told apart from a server that says nothing`() = runTest {
+        val payment = FoundPayment(RealPayment.TXID, RealPayment.SATS, blocks = 1, height = RealPayment.HEIGHT)
+        // One input, then 3,000 outputs: far over what is sent by radio, and over what a proof can name.
+        val large = "02000000" + "01" + "00".repeat(36) + "00" + "ffffffff" + "fdb80b" + ("e803000000000000" + "16" + RealPayment.SCRIPT).repeat(3_000) + "00000000"
+        body = large
+        assertEquals(ProofLookup.TooLarge, check.proof(OffgridNetwork.BITCOIN, payment))
+        assertEquals("nothing more is fetched for it", 1, calls.size)
+        body = null
+        assertNull(check.proof(OffgridNetwork.BITCOIN, payment))
     }
 
     @Test

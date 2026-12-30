@@ -10,6 +10,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @OptIn(ExperimentalStdlibApi::class)
 class PaymentProofTest {
@@ -123,6 +125,20 @@ class PaymentProofTest {
         assertNull(check(alone(short, TestChain.over(short, 1)), scriptHashOf(to), OffgridNetwork.REGTEST))
         val longer = pay(to, 1_000, inputScript = ByteArray(2))
         assertNotNull(check(alone(longer, TestChain.over(longer, 1)), scriptHashOf(to), OffgridNetwork.REGTEST))
+    }
+
+    @Test
+    fun `a transaction is not taken for a place inside the tree`() {
+        // The payment's id is the first half of a transaction of 64 bytes, and only that one is in the block.
+        val payment = (1L..100_000L).map { pay(script, it) }.first { doubleSha(it)[4] == 1.toByte() }
+        val rest = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+            .put(ByteArray(9)).put(0).putInt(-1).put(1).putLong(1_000).put(4).put(ByteArray(4)).putInt(0).array()
+        val carrier = doubleSha(payment) + rest
+        assertEquals(1, StrippedTx.outputs(carrier)?.size)
+        fun beside(other: ByteArray) = proof(payment, 0, listOf(other), TestChain.over(doubleSha(payment) + other, 1))
+        assertNull(check(beside(rest), network = OffgridNetwork.REGTEST))
+        // The same with a neighbour that is only a hash.
+        assertNotNull(check(beside(ByteArray(32) { 7 }), network = OffgridNetwork.REGTEST))
     }
 
     // --- enough blocks for the amount ---

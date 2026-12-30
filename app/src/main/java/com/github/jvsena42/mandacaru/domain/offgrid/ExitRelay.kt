@@ -239,9 +239,9 @@ class ExitRelay(
             is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
             is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
             // Costs what a status does. What becomes of the address is told later, by PaymentWatcher.
-            is OffgridMessage.WatchAsk -> watches?.takeIf { withinRepeats(stateFor(sender)) }?.let {
-                Answer(OffgridCodec.encode(it.answer(sender, message, hasServer = web?.isSwitchedOn == true)), false)
-            }
+            is OffgridMessage.WatchAsk -> watches?.takeIf { withinRepeats(stateFor(sender)) }
+                ?.answer(sender, message, hasServer = web?.isSwitchedOn == true)
+                ?.let { Answer(OffgridCodec.encode(it), false) }
             is OffgridMessage.Ask, is OffgridMessage.TxPart, is OffgridMessage.Open -> txAnswer(sender, message)
             else -> null
         }

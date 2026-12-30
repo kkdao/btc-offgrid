@@ -22,8 +22,8 @@ internal class WalletWatch(private val watch: PaymentWatch?) {
         return state.copy(addresses = state.addresses.filter { it.wallet == key })
     }
 
-    /** The addresses paid by what the radio brought. */
-    fun paid(): Set<String> = watch?.state?.value?.addresses.orEmpty().filter { it.isPaid }.map { it.address }.toSet()
+    /** The addresses paid by what the radio brought, checked by this phone. */
+    fun paid(): Set<String> = watch?.state?.value?.told.orEmpty().map { it.address }.toSet()
 
     /** Has the exit watch [address] of [wallet], once the user said they want that. */
     @OptIn(ExperimentalStdlibApi::class)

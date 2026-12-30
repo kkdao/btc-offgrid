@@ -32,9 +32,15 @@ data class WatchedAddress(
     val sinceMs: Long,
     val payments: List<WatchedPayment> = emptyList(),
 ) {
-    /** Paid, so another one is given out next. */
-    val isPaid: Boolean get() = payments.any { it.stage == PaymentStage.PROVED || it.stage == PaymentStage.TOO_LARGE }
+    /** Paid, as this phone checked itself. */
+    val isPaid: Boolean get() = payments.any { it.stage == PaymentStage.PROVED }
 }
+
+/**
+ * A payment that was told. Kept apart from the addresses watched now, which come and go: it is
+ * never told twice, and its [address] is not given out again.
+ */
+data class ToldPayment(val wallet: String, val address: String, val scriptHash: String, val txid: String)
 
 /** Where the asking stands. */
 enum class WatchContact {
@@ -58,6 +64,7 @@ data class PaymentWatchState(
     val isWanted: Boolean? = null,
     val addresses: List<WatchedAddress> = emptyList(),
     val contact: WatchContact = WatchContact.ASKING,
+    val told: List<ToldPayment> = emptyList(),
 ) {
     /** Whether there is anything to wait for. */
     val isBusy: Boolean get() = isWanted == true && addresses.isNotEmpty()
@@ -66,11 +73,25 @@ data class PaymentWatchState(
     fun stored(): String = JsonObject().apply {
         isWanted?.let { addProperty(WANTED, it) }
         add(ADDRESSES, JsonArray().apply { addresses.forEach { add(json(it)) } })
+        add(TOLD, JsonArray().apply { told.forEach { add(json(it)) } })
     }.toString()
 
     companion object {
         private const val WANTED = "wanted"
         private const val ADDRESSES = "addresses"
+        private const val TOLD = "told"
+
+        private fun json(told: ToldPayment) = JsonObject().apply {
+            addProperty("wallet", told.wallet)
+            addProperty("address", told.address)
+            addProperty("hash", told.scriptHash)
+            addProperty("txid", told.txid)
+        }
+
+        private fun told(json: JsonObject) = ToldPayment(
+            json.get("wallet").asString, json.get("address").asString, json.get("hash").asString,
+            json.get("txid").asString.also { require(HASH_HEX.matches(it)) },
+        )
 
         private fun json(address: WatchedAddress) = JsonObject().apply {
             addProperty("wallet", address.wallet)
@@ -94,6 +115,7 @@ data class PaymentWatchState(
             PaymentWatchState(
                 isWanted = json.get(WANTED)?.asBoolean,
                 addresses = (json.get(ADDRESSES) as? JsonArray).orEmpty().mapNotNull { runCatching { address(it as JsonObject) }.getOrNull() },
+                told = (json.get(TOLD) as? JsonArray).orEmpty().mapNotNull { runCatching { told(it as JsonObject) }.getOrNull() },
             )
         }.getOrDefault(PaymentWatchState())
 

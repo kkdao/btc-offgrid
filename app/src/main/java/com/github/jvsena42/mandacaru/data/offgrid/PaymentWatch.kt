@@ -82,11 +82,21 @@ class PaymentWatch(
     suspend fun watch(wallet: String, network: OffgridNetwork, address: String, script: ByteArray) = change { state ->
         val hash = scriptHashOf(script).toHexString()
         if (state.isWanted != true || state.addresses.any { it.network == network && it.scriptHash == hash }) return@change state
-        state.copy(addresses = (state.addresses + WatchedAddress(wallet, network, address, hash, nowMs())).takeLast(MAX_ADDRESSES))
+        // Full: one that is paid goes first, then the oldest.
+        val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.first() }
+        state.copy(
+            addresses = state.addresses.filter { it != leaves } + WatchedAddress(wallet, network, address, hash, nowMs()),
+            contact = WatchContact.ASKING,
+        )
     }
 
     /** Lets go of the addresses of a wallet removed from this phone. */
-    suspend fun forget(wallet: String) = change { state -> state.copy(addresses = state.addresses.filter { it.wallet != wallet }) }
+    suspend fun forget(wallet: String) = change { state ->
+        state.copy(addresses = state.addresses.filter { it.wallet != wallet }, told = state.told.filter { it.wallet != wallet })
+    }
+
+    /** Lets go of the addresses that were waited for long enough. */
+    suspend fun tidy() = change { it.copy(addresses = current(it.addresses)) }
 
     /** Asks again now: the phone slept, and its timers with it. */
     fun wake() {
@@ -117,7 +127,7 @@ class PaymentWatch(
 
     private suspend fun keepAsking(exit: RadioId) {
         while (true) {
-            change { it.copy(addresses = current(it.addresses)) }
+            tidy()
             val contact = askAll(exit)
             setContact(contact)
             val wait = if (contact == WatchContact.NO_ANSWER) AFTER_NO_ANSWER_MS else AGAIN_MS
@@ -129,7 +139,7 @@ class PaymentWatch(
     private suspend fun askAll(exit: RadioId): WatchContact {
         val now = runSuspendCatching { network() }.getOrNull() ?: return WatchContact.NO_ANSWER
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
-            val known = address.payments.filter { it.stage == PaymentStage.PROVED }.takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
+            val known = state.value.told.filter { it.scriptHash == address.scriptHash }.takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
             OffgridSender(link, now).askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
         }
         val notes = answers.map { (it as? OffgridSender.WatchStatus.Answered)?.note }
@@ -171,15 +181,17 @@ class PaymentWatch(
     private suspend fun hearProof(bytes: ByteArray) {
         var received: WatchedPayment? = null
         change { state ->
-            state.copy(
-                addresses = state.addresses.map { address ->
-                    val proved = PaymentProof.check(bytes, address.scriptHash.hexToByteArray(), address.network) ?: return@map address
-                    val payment = WatchedPayment(proved.txid, proved.sats, PaymentStage.PROVED, proved.timeSeconds)
-                    val isNew = address.payments.none { it.txid == payment.txid && it.stage == PaymentStage.PROVED }
-                    if (isNew) received = payment
-                    address.with(payment)
-                },
-            )
+            var told = state.told
+            val addresses = state.addresses.map { address ->
+                val proved = PaymentProof.check(bytes, address.scriptHash.hexToByteArray(), address.network) ?: return@map address
+                val payment = WatchedPayment(proved.txid, proved.sats, PaymentStage.PROVED, proved.timeSeconds)
+                if (told.none { it.txid == payment.txid && it.scriptHash == address.scriptHash }) {
+                    received = payment
+                    told = told + ToldPayment(address.wallet, address.address, address.scriptHash, payment.txid)
+                }
+                address.with(payment)
+            }
+            state.copy(addresses = addresses, told = told.takeLast(MAX_TOLD))
         }
         log.add(if (received == null) "Receiver: a proof that shows no new payment, ignored" else "Receiver: a payment is in a block, checked here")
         received?.let { _received.trySend(it) }
@@ -222,6 +234,9 @@ class PaymentWatch(
         /** As many as one radio gets on an exit. */
         const val MAX_ADDRESSES = PaymentWatches.MAX_PER_SENDER
         const val MAX_PAYMENTS = 16
+
+        /** How many payments are remembered as told. */
+        const val MAX_TOLD = 500
 
         /** How long an address is waited for. */
         const val KEEP_MS = 7 * 24 * 60 * 60 * 1000L

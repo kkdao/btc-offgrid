@@ -32,6 +32,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.android.ext.android.inject
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -122,11 +123,12 @@ open class PaymentWatchAlarm : BroadcastReceiver(), KoinComponent {
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                watch.load()
+                watch.tidy()
                 if (watch.state.value.isBusy) {
                     set(context)
                     PaymentWatchService.start(context)
-                    runSuspendCatching { reconnectLastRadio(link, settings.radioAddress()) }
+                    // With the radio off this takes long, and Android ends an app that takes a minute here.
+                    withTimeoutOrNull(CONNECT_MS) { runSuspendCatching { reconnectLastRadio(link, settings.radioAddress()) } }
                     watch.wake()
                     delay(AWAKE_MS)
                 }
@@ -139,7 +141,9 @@ open class PaymentWatchAlarm : BroadcastReceiver(), KoinComponent {
     companion object {
         private const val EVERY_MS = 30 * 60 * 1000L
 
-        /** Long enough to ask and hear the answer, and well within what Android allows. */
+        private const val CONNECT_MS = 20_000L
+
+        /** Long enough to ask and hear the answer. */
         private const val AWAKE_MS = 25_000L
 
         private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(

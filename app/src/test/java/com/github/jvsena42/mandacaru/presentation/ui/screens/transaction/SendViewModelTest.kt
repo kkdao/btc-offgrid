@@ -643,10 +643,9 @@ class SendViewModelTest {
         advanceUntilIdle()
         val first = vm.uiState.value.receive!!
         // The coins were not read since: only the watching knows of the payment.
-        val paid = com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment(
-            "ab".repeat(32), 10_000, com.github.jvsena42.mandacaru.data.offgrid.PaymentStage.PROVED,
-        )
-        val kept = watch.state.value.let { s -> s.copy(addresses = s.addresses.map { it.copy(payments = listOf(paid)) }) }
+        val told = com.github.jvsena42.mandacaru.data.offgrid.ToldPayment("w", first.address, "ab".repeat(32), "cd".repeat(32))
+        // Also when that address itself is not watched any more.
+        val kept = watch.state.value.copy(addresses = emptyList(), told = listOf(told))
         preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = kept.stored()
         val restarted = com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch(
             watchLink, MutableStateFlow(EXIT_ID), { null }, preferences, com.github.jvsena42.mandacaru.domain.offgrid.RadioLog({ 0 }),
