@@ -126,5 +126,8 @@ class PaymentWatchCardTest {
         state = watching(WatchContact.WATCHING).let { it.copy(watch = it.watch.copy(isFull = true)) }
         composeRule.onNodeWithText("3 unpaid addresses", substring = true).assertIsDisplayed()
         keep("full")
+        state = watching(WatchContact.SERVER_AWAY)
+        composeRule.onNodeWithText("no answer from its bitcoin server", substring = true).assertIsDisplayed()
+        keep("server-away")
     }
 }

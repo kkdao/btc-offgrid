@@ -473,13 +473,20 @@
     <string name="watch_asking">Asking the exit to watch this address…</string>
     <string name="watch_no_radio">Your radio is not connected, so no news can come in. Connect it on the Radio tab.</string>
     <string name="watch_no_exit">Not watched yet. Pick an exit on the Radio tab.</string>
-    <string name="watch_on">The exit is watching this address. This phone tells you once a payment has at least 2 blocks. One in a very large transaction, as some exchanges send, only shows here.</string>
+    <string name="watch_on">The exit is watching this address. This phone tells you once a payment has at least 2 blocks, and waits a week. One in a very large transaction, as some exchanges send, only shows here.</string>
     <string name="watch_no_answer">The exit did not answer. This phone asks again by itself every few minutes. If it never answers, it may be watching too many already, or its app may need an update.</string>
     <string name="watch_no_server">This exit can\'t watch addresses. On its Radio tab, \"Use a bitcoin server\" has to be on.</string>
-    <string name="watch_unable">This exit can\'t check this address by radio. Its bitcoin server lists too many payments or gives no proof. Read your coins once you have internet.</string>
+    <string name="watch_unable">This exit can\'t check this address by radio. Its bitcoin server lists too many payments, or gave no proof so far. Read your coins once you have internet.</string>
     <string name="watch_new_exit">You picked another exit, and it doesn\'t know your address yet. Tell it to watch? It and its bitcoin server will then know this address and what it gets.</string>
     <string name="watch_new_exit_wallet">Nobody is watching for your payment. You picked another exit, so tap Receive and answer again.</string>
     <string name="watch_other_network">Not watched. This wallet is on another network than the one picked in Settings.</string>
+    <string name="watch_server_away">The exit gets no answer from its bitcoin server now, so it can\'t see a payment. It goes on trying by itself.</string>
+    <string name="watch_no_key">This phone could not ask the exit, because it does not have the right key of its radio. The Radio tab says what to do.</string>
+    <string name="watch_not_watched">This phone is not waiting for a payment to this address. Close this and tap Receive again.</string>
+    <plurals name="watch_earlier">
+        <item quantity="one">And %1$d more received earlier. It shows under recent transactions once you read your coins.</item>
+        <item quantity="other">And %1$d more received earlier. They show under recent transactions once you read your coins.</item>
+    </plurals>
     <string name="watch_full">This phone waits for payments to 3 unpaid addresses. One more takes the place of the oldest.</string>
     <string name="watch_notifications_off">Notifications for payments are off, so the news only shows here and on the Wallet tab.</string>
     <string name="watch_keep_running_hint">The news can come hours later. Android stops apps in the background to save battery, so let this one run.</string>

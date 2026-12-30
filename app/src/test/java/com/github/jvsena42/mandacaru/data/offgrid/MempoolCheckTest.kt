@@ -12,6 +12,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.github.jvsena42.mandacaru.fakes.RealPayment
+import com.github.jvsena42.mandacaru.fakes.mesh
+import com.github.jvsena42.mandacaru.fakes.plus
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -42,6 +44,7 @@ class MempoolCheckTest {
     private var body: String? = """[{"txid":"aa","allowed":true,"vsize":110}]"""
     private var onCall: () -> Unit = {}
     private var nowMs = 1_000L
+    private val receiver = mesh(1)
     private val check = MempoolCheck(preferences, { nowMs }) { request, proxy ->
         calls += request to proxy
         onCall()
@@ -138,7 +141,7 @@ class MempoolCheckTest {
     @Test
     fun `a real payment is found, and the proof made of the server's answers holds`() = runTest {
         knowsRealPayment(tip = RealPayment.HEIGHT + 2)
-        val found = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        val found = check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found
         assertEquals(
             listOf("https://mempool.space/api/blocks/tip/height", "https://mempool.space/api/scripthash/${realHash.toHexString()}/txs"),
             calls.map { it.first.url.toString() },
@@ -146,7 +149,7 @@ class MempoolCheckTest {
         val payment = found.payments.single()
         assertEquals(FoundPayment(RealPayment.TXID, RealPayment.SATS, blocks = 3, height = RealPayment.HEIGHT), payment)
 
-        val proof = check.proof(OffgridNetwork.BITCOIN, payment) as ProofLookup.Ready
+        val proof = check.proof(OffgridNetwork.BITCOIN, payment, receiver) as ProofLookup.Ready
         val proved = PaymentProof.check(proof.bytes, realHash, OffgridNetwork.BITCOIN)!!
         assertEquals(listOf<Any>(RealPayment.TXID, RealPayment.SATS), listOf(proved.txid, proved.sats))
     }
@@ -154,7 +157,7 @@ class MempoolCheckTest {
     @Test
     fun `a waiting payment has no blocks, and a list that can't be read is no answer`() = runTest {
         knowsRealPayment(tip = 0, status = """{"confirmed":false}""")
-        val waiting = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        val waiting = check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found
         assertEquals(0, waiting.payments.single().blocks)
         assertFalse(waiting.payments.single().isFinal)
 
@@ -163,12 +166,12 @@ class MempoolCheckTest {
         for (bad in listOf(null, "", "Too many history entries", "{}", "[1]", """[{"txid":"xx"}]""", """[{"txid":"${"ab".repeat(32)}"}]""")) {
             list = bad
             nowMs += 60 * 60 * 1000L
-            assertEquals(bad, PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash))
+            assertEquals(bad, PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash, receiver))
         }
         list = "[]"
-        assertEquals(PaymentsLookup.Found(emptyList(), bytes = 2), check.payments(OffgridNetwork.BITCOIN, realHash))
+        assertEquals(PaymentsLookup.Found(emptyList(), bytes = 2), check.payments(OffgridNetwork.BITCOIN, realHash, receiver))
         list = "[" + " ".repeat(MempoolCheck.LARGE_BODY_BYTES.toInt())
-        assertEquals(PaymentsLookup.TooLong, check.payments(OffgridNetwork.BITCOIN, realHash))
+        assertEquals(PaymentsLookup.TooLong, check.payments(OffgridNetwork.BITCOIN, realHash, receiver))
     }
 
     @Test
@@ -177,17 +180,17 @@ class MempoolCheckTest {
         // One input, then 3,000 outputs: far over what is sent by radio, and over what a proof can name.
         val large = "02000000" + "01" + "00".repeat(36) + "00" + "ffffffff" + "fdb80b" + ("e803000000000000" + "16" + RealPayment.SCRIPT).repeat(3_000) + "00000000"
         body = large
-        assertEquals(ProofLookup.TooLarge, check.proof(OffgridNetwork.BITCOIN, payment))
+        assertEquals(ProofLookup.TooLarge, check.proof(OffgridNetwork.BITCOIN, payment, receiver))
         assertEquals("nothing more is fetched for it", 1, calls.size)
         body = null
-        assertNull(check.proof(OffgridNetwork.BITCOIN, payment))
+        assertNull(check.proof(OffgridNetwork.BITCOIN, payment, receiver))
     }
 
     @Test
     fun `switched off, no address is told to a server`() = runTest {
         check.setUseServer(false)
-        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.BITCOIN, realHash))
-        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.REGTEST, realHash))
+        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.BITCOIN, realHash, receiver))
+        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.REGTEST, realHash, receiver))
         assertTrue(calls.isEmpty())
     }
 
@@ -213,7 +216,7 @@ class MempoolCheckTest {
                 else -> listOf(51..53)
             }
         }
-        val found = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        val found = check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found
         assertEquals((1L..53L).toList(), found.payments.map { it.sats })
         assertTrue(found.isWhole)
     }
@@ -222,32 +225,46 @@ class MempoolCheckTest {
     fun `a list that goes on, or fails on the way, is not taken for all of it`() = runTest {
         var next = 1
         knowsPages { listOf(next until next + 25).also { next += 25 } }
-        assertFalse("no end", (check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+        assertFalse("no end", (check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found).isWhole)
         assertTrue("${calls.size}", calls.size <= 7)
 
         knowsPages { listOf(1..25) }
-        val same = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        val same = check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found
         assertEquals("a server without pages", listOf<Any>(25, false), listOf(same.payments.size, same.isWhole))
 
         knowsPages { after -> if (after == null) listOf(1..25) else null }
-        assertFalse("a page that fails", (check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+        assertFalse("a page that fails", (check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found).isWhole)
 
         // Ten waiting ones fill a page of some servers just as well.
         knowsPages { after -> if (after == null) listOf(1..10, isWaiting = true) else null }
-        assertFalse((check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+        assertFalse((check.payments(OffgridNetwork.BITCOIN, realHash, receiver) as PaymentsLookup.Found).isWhole)
     }
 
     @Test
     fun `long answers stop for the hour once they brought too much, also when they fail`() = runTest {
         knowsPages { null }
-        repeat(100) { check.payments(OffgridNetwork.BITCOIN, realHash) }
-        val lists = calls.count { "/scripthash/" in it.first.url.encodedPath }
-        assertTrue("$lists", lists in 1..MempoolCheck.LONG_BYTES_AN_HOUR.toInt() / MempoolCheck.LARGE_BODY_BYTES.toInt())
-        assertEquals(PaymentsLookup.UsedUp, check.payments(OffgridNetwork.BITCOIN, realHash))
+        fun lists() = calls.count { "/scripthash/" in it.first.url.encodedPath }.also { calls.clear() }
+        repeat(100) { check.payments(OffgridNetwork.BITCOIN, realHash, receiver) }
+        assertEquals("one radio can't use up the data of the others", 6, lists())
+        assertEquals(PaymentsLookup.UsedUp, check.payments(OffgridNetwork.BITCOIN, realHash, receiver))
+        assertEquals(
+            ProofLookup.UsedUp,
+            check.proof(OffgridNetwork.BITCOIN, FoundPayment(RealPayment.TXID, RealPayment.SATS, 3, RealPayment.HEIGHT), receiver),
+        )
+        // Two more that ask for all they can get, then many that ask once.
+        for (by in 1L..2L) repeat(100) { check.payments(OffgridNetwork.BITCOIN, realHash, receiver + by) }
+        assertEquals(10, lists())
+        for (by in 10L..17L) assertEquals(PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash, receiver + by))
+        assertEquals("that is all of it", PaymentsLookup.UsedUp, check.payments(OffgridNetwork.BITCOIN, realHash, receiver + 18))
 
+        // Not at a full hour, but an hour after each.
+        nowMs += 60 * 60 * 1000L - 1
+        assertEquals(PaymentsLookup.UsedUp, check.payments(OffgridNetwork.BITCOIN, realHash, receiver + 18))
+        nowMs -= 24 * 60 * 60 * 1000L
+        assertEquals("a clock set back ends it too", PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash, receiver + 18))
         nowMs += 60 * 60 * 1000L
         knowsPages { "[]" }
-        repeat(100) { assertTrue(check.payments(OffgridNetwork.BITCOIN, realHash) is PaymentsLookup.Found) }
+        repeat(100) { assertTrue(check.payments(OffgridNetwork.BITCOIN, realHash, receiver) is PaymentsLookup.Found) }
     }
 
     @Test
@@ -261,7 +278,7 @@ class MempoolCheckTest {
                 if (calls.last().first.url.encodedPath.endsWith(last)) runBlocking { check.setUseServer(false) }
             }
             calls.clear()
-            assertNull(check.proof(OffgridNetwork.BITCOIN, FoundPayment(RealPayment.TXID, RealPayment.SATS, 3, RealPayment.HEIGHT)))
+            assertNull(check.proof(OffgridNetwork.BITCOIN, FoundPayment(RealPayment.TXID, RealPayment.SATS, 3, RealPayment.HEIGHT), receiver))
             assertTrue(last, calls.last().first.url.encodedPath.endsWith(last))
         }
     }

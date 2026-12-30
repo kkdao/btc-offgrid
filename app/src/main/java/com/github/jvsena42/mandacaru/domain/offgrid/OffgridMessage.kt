@@ -259,6 +259,9 @@ enum class WatchNote(val code: Int) {
 
     /** The server lists too many payments to it to read, or gives no proof that holds. */
     UNABLE(5),
+
+    /** The server gives no answer now, or the hour's data is used up: the exit goes on trying. */
+    SERVER_AWAY(6),
     ;
 
     /** Whether it is about one payment. */

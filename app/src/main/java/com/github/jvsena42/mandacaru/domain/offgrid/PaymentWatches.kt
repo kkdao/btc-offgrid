@@ -3,7 +3,6 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 import kotlinx.coroutines.channels.Channel
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The addresses an exit watches for the receivers that asked. In memory only: a receiver asks
@@ -26,11 +25,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** No look before this, also when it is asked about again: its list is long or can't be read. */
         @Volatile var restMs = 0L
 
-        /** How often in a row its list could not be read. */
+        /** How often in a row the server gave no list for it. */
         @Volatile var failures = 0
-
-        /** It is being looked up now. */
-        val isLooking = AtomicBoolean(false)
 
         /** How many messages in a row the receiver did not confirm. */
         @Volatile var misses = 0
@@ -44,13 +40,16 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** Those of [proved] the receiver itself named, the last [MAX_CONFIRMED]. Read and changed under the list's lock. */
         internal val confirmed = LinkedHashSet<Int>()
 
+        /** The payments known to be too large for the radio: they are not fetched again to say so once more. */
+        val tooLarge: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
         /** The payments the receiver was told are not final yet, with their amounts. */
         val seen = ConcurrentHashMap<String, Long>()
 
         /** Why this exit can't watch it, null when it can. */
         @Volatile var trouble: WatchNote? = null
 
-        /** What of [trouble] the receiver was told since it last asked. */
+        /** What the receiver was last told of that. */
         @Volatile var toldTrouble: WatchNote? = null
 
         internal fun isFor(sender: RadioId, network: OffgridNetwork, scriptHash: ByteArray) =
@@ -91,8 +90,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
             watch.attempt = ask.attempt
             watch.askedMs = nowMs()
             synchronized(watch) { watch.dueMs = 0 }
-            // That one the answer to this ask says. No server is looked at again.
-            watch.toldTrouble = watch.trouble.takeIf { it == WatchNote.UNABLE }
+            // The answer to this ask says it.
+            watch.toldTrouble = watch.trouble
             watch.misses = 0
             // Last asked, last to go.
             watches.add(watch)
@@ -137,7 +136,7 @@ class PaymentWatches(private val nowMs: () -> Long) {
         private const val MAX_CONFIRMED = 500
 
         /** Far longer than a receiver leaves between two asks. */
-        const val KEEP_MS = 12 * 60 * 60 * 1000L
+        const val KEEP_MS = 6 * 60 * 60 * 1000L
 
         /** The first four bytes of a txid in its usual hex form. */
         fun startOf(txid: String): Int = txid.take(Int.SIZE_BYTES * 2).toLong(radix = 16).toInt()

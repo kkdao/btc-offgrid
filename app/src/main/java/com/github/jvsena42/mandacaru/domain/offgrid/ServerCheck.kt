@@ -25,12 +25,12 @@ interface ExitWeb {
     /**
      * The payments the server knows to the script with [scriptHash] on [network];
      * [PaymentsLookup.NoServer] when no server is used for [network], null when it gave no
-     * readable answer.
+     * readable answer. What long answers bring is counted for [receiver], who asked.
      */
-    suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? = null
+    suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray, receiver: RadioId): PaymentsLookup? = null
 
     /** The proof that [payment] is in a block, with every block it needs; null when the server gave none. */
-    suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? = null
+    suspend fun proof(network: OffgridNetwork, payment: FoundPayment, receiver: RadioId): ProofLookup? = null
 }
 
 /** A payment as the server tells it. [blocks] counts the one it is in and those after it, 0 while it waits. */
@@ -50,7 +50,7 @@ sealed interface PaymentsLookup {
     /** The server is there, but its list did not come or can't be read. */
     data object Unread : PaymentsLookup
 
-    /** Not asked: this hour's long answers are used up. */
+    /** Not asked: this hour's long answers are used up, for this receiver or for all. */
     data object UsedUp : PaymentsLookup
 }
 
@@ -59,6 +59,9 @@ sealed interface ProofLookup {
 
     /** The transaction is larger than what this app reads or sends by radio. */
     data object TooLarge : ProofLookup
+
+    /** Not asked: this hour's long answers are used up, for this receiver or for all. */
+    data object UsedUp : ProofLookup
 }
 
 /** What a server said about a transaction: waiting for a block, or in block [height]. */

@@ -14,6 +14,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioState
+import com.github.jvsena42.mandacaru.domain.offgrid.SendFailureReason
 import com.github.jvsena42.mandacaru.domain.offgrid.TxReassembler
 import com.github.jvsena42.mandacaru.domain.offgrid.WatchNote
 import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
@@ -112,7 +113,9 @@ class PaymentWatch(
         val shown = WatchedAddress(wallet, network, address, hash, nowMs())
         if (state.isWanted != true) return@change state
         if (state.addresses.any { it.isSame(shown) }) {
-            return@change state.copy(addresses = state.addresses.map { if (it.isSame(shown)) it.copy(sinceMs = shown.sinceMs) else it })
+            // Two wallets of one key have the same addresses: the one in use shows it.
+            val again = state.addresses.map { if (it.isSame(shown)) it.copy(wallet = wallet, sinceMs = shown.sinceMs) else it }
+            return@change state.copy(addresses = again)
         }
         // Full: one that is paid goes first, then the oldest.
         val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.first() }
@@ -145,7 +148,7 @@ class PaymentWatch(
     suspend fun run(): Unit = coroutineScope {
         while (!load()) delay(READ_AGAIN_MS)
         val picked = MutableStateFlow<RadioId?>(null)
-        val parts = TxReassembler(nowMs = nowMs)
+        val parts = TxReassembler(timeoutMs = PARTS_MS, nowMs = nowMs)
         launch(start = CoroutineStart.UNDISPATCHED) { exitId.collect { picked.value = it } }
         launch(start = CoroutineStart.UNDISPATCHED) {
             link.incomingFromExit.collect { if (it.encrypted && it.from == picked.value) hear(it, parts) }
@@ -170,9 +173,13 @@ class PaymentWatch(
     private suspend fun keepAsking(exit: RadioId) {
         while (true) {
             tidy()
+            // One that came before asks for nothing more than this.
+            woken.tryReceive()
             val contact = askAll(exit)
             setContact(contact)
-            val wait = if (contact == WatchContact.NO_ANSWER) AFTER_NO_ANSWER_MS else AGAIN_MS
+            // It heard the question, or it did not.
+            val isHeard = contact != WatchContact.NO_ANSWER && contact != WatchContact.NO_KEY && contact != WatchContact.NO_RADIO
+            val wait = if (isHeard) AGAIN_MS else AFTER_NO_ANSWER_MS
             withTimeoutOrNull(wait) { woken.receive() }
         }
     }
@@ -185,19 +192,38 @@ class PaymentWatch(
             // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
             val known = state.value.told.filter { it.wallet == address.wallet && it.scriptHash == address.scriptHash }
                 .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
-            OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
+            val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
                 .askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
+            // At once: what the exit says while the next one is asked about counts after it.
+            lock.withLock { _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status)) }
+            address.scriptHash
         }
-        val notes = answers.map { (it as? OffgridSender.WatchStatus.Answered)?.note }
-        val contact = when {
-            notes.isEmpty() -> WatchContact.OTHER_NETWORK
-            notes.any { it == null } -> WatchContact.NO_ANSWER
-            WatchNote.NO_SERVER in notes -> WatchContact.NO_SERVER
-            WatchNote.UNABLE in notes -> WatchContact.UNABLE
-            else -> WatchContact.WATCHING
+        val contact = if (answers.isEmpty()) {
+            WatchContact.OTHER_NETWORK
+        } else {
+            PaymentWatchState.worst(state.value.answers.filterKeys { it in answers }.values)
         }
         if (answers.isNotEmpty()) log.add("Receiver: asked the exit to watch ${answers.size}, ${contact.name.lowercase().replace('_', ' ')}")
         return contact
+    }
+
+    private fun contactOf(status: OffgridSender.WatchStatus): WatchContact = when (status) {
+        is OffgridSender.WatchStatus.Answered -> contactOf(status.note) ?: WatchContact.NO_ANSWER
+        is OffgridSender.WatchStatus.NotDelivered -> when (status.failure.reason) {
+            SendFailureReason.KEY_UNKNOWN, SendFailureReason.KEY_CHANGED, SendFailureReason.KEY_UNREADABLE -> WatchContact.NO_KEY
+            SendFailureReason.NOT_CONNECTED -> WatchContact.NO_RADIO
+            else -> WatchContact.NO_ANSWER
+        }
+        OffgridSender.WatchStatus.NoAnswer -> WatchContact.NO_ANSWER
+    }
+
+    /** What [note] says of the watching itself, null for one about a payment. */
+    private fun contactOf(note: WatchNote): WatchContact? = when (note) {
+        WatchNote.WATCHING -> WatchContact.WATCHING
+        WatchNote.NO_SERVER -> WatchContact.NO_SERVER
+        WatchNote.UNABLE -> WatchContact.UNABLE
+        WatchNote.SERVER_AWAY -> WatchContact.SERVER_AWAY
+        WatchNote.SEEN, WatchNote.GONE, WatchNote.TOO_LARGE -> null
     }
 
     private suspend fun hear(message: RadioMessage, parts: TxReassembler) {
@@ -213,15 +239,18 @@ class PaymentWatch(
 
     private suspend fun hearNews(news: OffgridMessage.WatchNews) {
         val now = networkOf(news.network) ?: return
+        val start = news.sessionId.toHexString()
+        contactOf(news.note)?.let { heard ->
+            return change { state ->
+                val meant = state.addresses.filter { it.network == now && it.scriptHash.startsWith(start) }
+                state.answered(meant.map { it.scriptHash }, heard)
+            }
+        }
         val stage = when (news.note) {
-            WatchNote.WATCHING -> return
-            WatchNote.NO_SERVER -> return setContact(WatchContact.NO_SERVER)
-            WatchNote.UNABLE -> return setContact(WatchContact.UNABLE)
-            WatchNote.SEEN -> PaymentStage.SEEN
             WatchNote.GONE -> PaymentStage.GONE
             WatchNote.TOO_LARGE -> PaymentStage.TOO_LARGE
+            else -> PaymentStage.SEEN
         }
-        val start = news.sessionId.toHexString()
         val payment = WatchedPayment(news.txid.toHexString(), news.sats, stage)
         change { state ->
             state.copy(addresses = state.addresses.map { if (it.network == now && it.scriptHash.startsWith(start)) it.with(payment) else it })
@@ -253,7 +282,9 @@ class PaymentWatch(
                 told = told.filter { it !== before } + (before ?: paid)
                 address.with(payment)
             }
-            state.copy(addresses = addresses, told = told.takeLast(MAX_TOLD))
+            // Too many: the oldest goes whose address is not watched, as that one could be told again.
+            while (told.size > MAX_TOLD) told = told - (told.firstOrNull { t -> addresses.none { it.scriptHash == t.scriptHash } } ?: told.first())
+            state.copy(addresses = addresses, told = told)
         }
         log.add(if (isNew) "Receiver: a payment is in a block, checked here" else "Receiver: a proof that shows no new payment, ignored")
     }
@@ -274,6 +305,8 @@ class PaymentWatch(
     /** Those still waited for. One from a clock that was ahead counts from now. */
     private fun current(addresses: List<WatchedAddress>): List<WatchedAddress> {
         val now = nowMs()
+        // A phone whose battery was empty can start years back: such a clock says nothing.
+        if (now < OLDEST_CLOCK_MS) return addresses
         return addresses.map { if (it.sinceMs > now) it.copy(sinceMs = now) else it }.filter { now - it.sinceMs < KEEP_MS }
     }
 
@@ -314,5 +347,11 @@ class PaymentWatch(
         /** How long an exit has to answer: three messages before it, a minute each. */
         private const val ANSWER_MS = 3 * 60 * 1000L
         const val READ_AGAIN_MS = 60 * 1000L
+
+        /** How long the parts of one proof may take: twenty, each sent twice with over a minute of waiting. */
+        private const val PARTS_MS = 60 * 60 * 1000L
+
+        /** The start of December 2026, before this was made. */
+        private const val OLDEST_CLOCK_MS = 1_796_083_200_000L
     }
 }

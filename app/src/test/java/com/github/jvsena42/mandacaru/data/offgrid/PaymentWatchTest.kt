@@ -84,11 +84,12 @@ class PaymentWatchTest {
         var bytes = 0
         var isTooLarge = false
         var asked = 0
+        var proofs = 0
         var proof: (Payment) -> ByteArray = { encode(it.tx, it.chain.take(maxOf(it.blocks, 1).coerceAtMost(PaymentProof.MAX_HEADERS))) }
 
         override suspend fun test(network: OffgridNetwork, rawHex: String): TestAnswer? = null
 
-        override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? {
+        override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray, receiver: RadioId): PaymentsLookup? {
             asked++
             if (isDown) return null
             if (isTooLong) return PaymentsLookup.TooLong
@@ -99,8 +100,8 @@ class PaymentWatchTest {
             )
         }
 
-        override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup =
-            if (isTooLarge) ProofLookup.TooLarge else ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
+        override suspend fun proof(network: OffgridNetwork, payment: FoundPayment, receiver: RadioId): ProofLookup =
+            if (isTooLarge.also { proofs++ }) ProofLookup.TooLarge else ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
     }
 
     /** What each receiver of a test told its user since it was last read. */
@@ -671,9 +672,11 @@ class PaymentWatchTest {
         repeat(5) { watches.add(EXIT + 1 + it, REGTEST, askOf(OTHER_SCRIPT)) }
         advanceTimeBy(MINUTES_5)
         assertTrue("${told.size}", told.size in PaymentWatcher.MAX_AN_HOUR..PaymentWatcher.MAX_AN_HOUR + 5 * PaymentWatcher.KEPT_FOR_EACH)
-        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        // As large as they get, so it takes nearly all a radio may have in an hour.
+        val large = Server.Payment(TestChain.pay(THIRD_SCRIPT, *LongArray(120) { 1_000 }), 2, THIRD_SCRIPT).also { server.payments += it }
+        watches.add(RECEIVER, REGTEST, askOf(THIRD_SCRIPT))
         advanceTimeBy(MINUTES_5)
-        assertTrue(RECEIVER in told)
+        assertEquals(TxChunker.split(server.proof(large), TxChunker.MESH_MESSAGE_BYTES).size, told.count { it == RECEIVER })
     }
 
     @Test
@@ -720,6 +723,8 @@ class PaymentWatchTest {
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertEquals(PaymentStage.TOO_LARGE, watch.payments().single().stage)
+        advanceTimeBy(HOURS_3)
+        assertEquals("it is fetched once", 1, server.proofs)
         assertTrue("the exit's word is no reason to give out another address", watch.state.value.told.isEmpty())
         assertTrue(watch.buzzes().isEmpty())
     }
@@ -833,6 +838,7 @@ class PaymentWatchTest {
         runCurrent()
         val address = watch.state.value.addresses.single()
         assertEquals(WatchContact.OTHER_NETWORK, watch.state.value.contactFor(address))
+        assertEquals(WatchContact.OTHER_NETWORK, watch.state.value.contact)
         assertTrue(asks().isEmpty())
         // Beside one that is watched it still is not.
         watch.watch("wallet", network, "address", OTHER_SCRIPT)
@@ -891,6 +897,119 @@ class PaymentWatchTest {
         advanceTimeBy(HOURS_3)
         val again = exitRadio.sent.drop(sent).count { OffgridCodec.decode(it.second) is OffgridMessage.ProofPart }
         assertEquals("and then it is quiet", 0, again)
+    }
+
+    @Test
+    fun `three addresses paid at once are all told`() = runTest {
+        join()
+        // Each message takes a while on the air, as it does.
+        val straight = exitRadio.onSend
+        exitRadio.onSend = { to, bytes ->
+            kotlinx.coroutines.delay(5_000)
+            straight(to, bytes)
+        }
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.setWanted(true)
+        for ((at, script) in listOf(SCRIPT, OTHER_SCRIPT, THIRD_SCRIPT).withIndex()) {
+            watch.watch("wallet", network, "address $at", script)
+            server.payments += Server.Payment(TestChain.pay(script, *LongArray(10) { 1_000L + at }), 2, script)
+        }
+        advanceTimeBy(MINUTES_5 * 2)
+        assertEquals(setOf(10_000L, 10_010L, 10_020L), watch.buzzes().map { it.sats }.toSet())
+    }
+
+    @Test
+    fun `a proof that takes long to arrive is told`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        val tx = TestChain.pay(SCRIPT, *LongArray(100) { 1_000 })
+        val parts = TxChunker.split(encode(tx, TestChain.over(tx, 2)), TxChunker.MESH_MESSAGE_BYTES, 0, network.code)
+        assertTrue("${parts.size}", parts.size > 15)
+        for (part in parts) {
+            advanceTimeBy(130_000)
+            fromExit(OffgridMessage.ProofPart(part))
+        }
+        runCurrent()
+        assertEquals(1, watch.buzzes().size)
+    }
+
+    @Test
+    fun `the receiver hears when the exit's server is away, and when it is back`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        for (breaks in listOf<(Boolean) -> Unit>({ server.isDown = it }, { server.isUnread = it })) {
+            watch.want()
+            advanceTimeBy(MINUTES_5)
+            assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+            breaks(true)
+            advanceTimeBy(HOURS_3 / 9)
+            assertEquals(WatchContact.SERVER_AWAY, watch.state.value.contact)
+            watch.wake()
+            advanceTimeBy(1_000)
+            assertEquals("also when it asks again", WatchContact.SERVER_AWAY, watch.state.value.contact)
+            breaks(false)
+            // Shorter than until the next ask: the exit says it by itself.
+            advanceTimeBy(HOURS_3 / 7)
+            assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+        }
+    }
+
+    @Test
+    fun `each address shows its own answer`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 10_000), 2, OTHER_SCRIPT)
+        server.proof = { encode(it.tx, TestChain.over(ByteArray(3), 2)) }
+        watch.want()
+        watch.watch("wallet", network, "another", OTHER_SCRIPT)
+        advanceTimeBy(HOURS_3 / 3)
+        val (address, another) = watch.state.value.addresses
+        assertEquals(WatchContact.WATCHING, watch.state.value.contactFor(address))
+        assertEquals(WatchContact.UNABLE, watch.state.value.contactFor(another))
+        assertEquals(WatchContact.NOT_WATCHED, watch.state.value.contactFor(null))
+    }
+
+    @Test
+    fun `an exit whose key changed is not said to be silent`() = runTest {
+        receiverRadio.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_CHANGED) }
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        assertEquals(WatchContact.NO_KEY, watch.state.value.contact)
+    }
+
+    @Test
+    fun `a received payment stays on the Wallet tab after its address is let go`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        proofFromExit(encode(tx, TestChain.over(tx, 2)))
+        runCurrent()
+        assertTrue("it shows with its address", watch.state.value.earlier.isEmpty())
+        watch.setWanted(false)
+        assertEquals(listOf(10_000L), watch.state.value.earlier.map { it.sats })
+        val restarted = receiver().apply { load() }
+        assertEquals(listOf(PaymentStage.PROVED), restarted.state.value.earlier.map { it.stage })
+    }
+
+    @Test
+    fun `a clock that was behind for a while ends no waiting`() = runTest {
+        receiver().want()
+        PaymentWatch(receiverRadio, picked, { network }, preferences, RadioLog({ 0 })) { 1_000L }.tidy()
+        val right = receiver().apply { load() }
+        right.tidy()
+        assertEquals(1, right.state.value.addresses.size)
     }
 
     @Test
@@ -1027,6 +1146,7 @@ class PaymentWatchTest {
         const val WALL_MS = 1_798_000_000_000L
         const val BLOCK_TIME = 1_800_000_000L
         const val MINUTES_5 = 5 * 60 * 1000L
+        val THIRD_SCRIPT = "0014".hexToByteArray() + ByteArray(20) { 3 }
         const val HOURS_3 = 3 * 60 * 60 * 1000L
         val SCRIPT = "0014".hexToByteArray() + ByteArray(20) { 1 }
         val OTHER_SCRIPT = "0014".hexToByteArray() + ByteArray(20) { 2 }

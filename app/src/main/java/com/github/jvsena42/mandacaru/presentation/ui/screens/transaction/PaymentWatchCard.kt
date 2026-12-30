@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
@@ -25,6 +26,7 @@ import com.github.jvsena42.mandacaru.presentation.service.PaymentNotifier
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.KeepRunning
 
 private const val MILLIS = 1000L
+private const val EARLIER_SHOWN = 5
 
 /**
  * On the Receive sheet of a phone that uses a radio: asks once whether the exit should tell when
@@ -100,6 +102,9 @@ private fun contactText(contact: WatchContact): Int = when (contact) {
     WatchContact.UNABLE -> R.string.watch_unable
     WatchContact.NEW_EXIT -> R.string.watch_new_exit
     WatchContact.OTHER_NETWORK -> R.string.watch_other_network
+    WatchContact.SERVER_AWAY -> R.string.watch_server_away
+    WatchContact.NO_KEY -> R.string.watch_no_key
+    WatchContact.NOT_WATCHED -> R.string.watch_not_watched
 }
 
 /** On the Wallet tab: that the waiting stands still until the user answers, which else shows only on Receive. */
@@ -117,6 +122,24 @@ internal fun WatchHeld(uiState: SendUiState) {
 @Composable
 internal fun WatchedPayments(addresses: List<WatchedAddress>) {
     addresses.flatMap { it.payments }.asReversed().forEach { WatchedLine(it) }
+}
+
+/**
+ * The payments of this wallet whose address is not waited for any more. One that the wallet itself
+ * read since shows under its recent transactions instead.
+ */
+@Composable
+internal fun EarlierPayments(uiState: SendUiState) {
+    val earlier = uiState.watch.earlier.filter { payment -> uiState.history.none { it.txid == payment.txid } }
+    earlier.take(EARLIER_SHOWN).forEach { WatchedLine(it) }
+    val more = earlier.size - EARLIER_SHOWN
+    if (more > 0) {
+        Text(
+            pluralStringResource(R.plurals.watch_earlier, more, more),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("text_watch_earlier"),
+        )
+    }
 }
 
 @Composable

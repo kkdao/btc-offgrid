@@ -84,8 +84,8 @@ use any wallet, anywhere. The exit needs **Use a bitcoin server** on, as it is
 from the start.
 
 1. Connect your radio and pick the exit, as above.
-2. Tap **Receive** and answer **yes, tell me**. It asks once for each exit you
-   pick, since that exit then knows your address.
+2. Tap **Receive** and answer **yes, tell me**. It asks again when you pick
+   another exit, since that one then learns your address.
 3. Tap **let it run at night**, so Android doesn't stop the app while it waits.
 4. Check the address on your signer and give it to the sender.
 

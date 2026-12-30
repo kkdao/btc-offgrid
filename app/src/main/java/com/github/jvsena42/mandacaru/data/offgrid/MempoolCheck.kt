@@ -11,6 +11,7 @@ import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.PaymentsLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.ProofLookup
+import com.github.jvsena42.mandacaru.domain.offgrid.RadioId
 import com.github.jvsena42.mandacaru.domain.offgrid.ServerCheck
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
 import com.github.jvsena42.mandacaru.domain.offgrid.TxChunker
@@ -243,19 +244,19 @@ class MempoolCheck(
     }
 
     @OptIn(ExperimentalStdlibApi::class)
-    override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray): PaymentsLookup? {
+    override suspend fun payments(network: OffgridNetwork, scriptHash: ByteArray, receiver: RadioId): PaymentsLookup? {
         val switch = readSwitch()
         val prefix = switch.prefix(network)
         if (!switch.on || prefix == null) return PaymentsLookup.NoServer
         // Before the list, which can be long: with no height it would be fetched for nothing.
         val tip = watchCall(switch, "$prefix/blocks/tip/height")?.trim()?.toIntOrNull() ?: return null
         val list = "$prefix/scripthash/${scriptHash.toHexString()}/txs"
-        if (!allowance.hasRoom()) return PaymentsLookup.UsedUp
-        val first = watchCall(switch, list, isLong = true) ?: return PaymentsLookup.Unread
+        if (!allowance.hasRoom(receiver)) return PaymentsLookup.UsedUp
+        val first = watchCall(switch, list, receiver) ?: return PaymentsLookup.Unread
         val page = PaymentLookups.parse(first, scriptHash)
             ?: return if (first.length >= LARGE_BODY_BYTES) PaymentsLookup.TooLong else PaymentsLookup.Unread
         val found = withLaterPages(page) { after ->
-            watchCall(switch, "$list?after_txid=$after", isLong = true)?.let { PaymentLookups.parse(it, scriptHash) }
+            watchCall(switch, "$list?after_txid=$after", receiver)?.let { PaymentLookups.parse(it, scriptHash) }
         }
         // A tip read from a server that is behind the block it named itself still counts that block.
         return found.copy(payments = found.payments.map { if (it.height > 0) it.copy(blocks = maxOf(tip - it.height + 1, 1)) else it })
@@ -280,13 +281,13 @@ class MempoolCheck(
         return PaymentsLookup.Found(payments, last.isLast, bytes)
     }
 
-    override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? {
+    override suspend fun proof(network: OffgridNetwork, payment: FoundPayment, receiver: RadioId): ProofLookup? {
         val switch = readSwitch()
         val prefix = switch.prefix(network)?.takeIf { switch.on && TXID_HEX.matches(payment.txid) } ?: return null
-        val raw = watchCall(switch, "$prefix/tx/${payment.txid}/hex", isLong = true)?.trim() ?: return null
-        if (raw.length >= LARGE_BODY_BYTES) return ProofLookup.TooLarge
-        val stripped = PaymentLookups.strip(raw) ?: return null
-        if (stripped.size > TxChunker.MAX_TX_BYTES) return ProofLookup.TooLarge
+        if (!allowance.hasRoom(receiver)) return ProofLookup.UsedUp
+        val raw = watchCall(switch, "$prefix/tx/${payment.txid}/hex", receiver)?.trim() ?: return null
+        val stripped = if (raw.length >= LARGE_BODY_BYTES) null else PaymentLookups.strip(raw) ?: return null
+        if (stripped == null || stripped.size > TxChunker.MAX_TX_BYTES) return ProofLookup.TooLarge
         val place = watchCall(switch, "$prefix/tx/${payment.txid}/merkle-proof")?.let(PaymentLookups::parsePlace) ?: return null
         return headers(switch, prefix, place.height, blocksNeeded(payment.sats))
             ?.let { PaymentLookups.proof(stripped, place, it) }?.let { ProofLookup.Ready(it) }
@@ -307,43 +308,48 @@ class MempoolCheck(
 
     /**
      * One of the calls made for a receiver. None goes out once the switch or the server changed
-     * since [switch] was read, or once the hour's [allowance] for long answers is used up.
+     * since [switch] was read. One whose answer can be long names its [receiver], and none of
+     * those goes out once the hour's [allowance] is used up.
      */
-    private suspend fun watchCall(switch: Switch, url: String, isLong: Boolean = false): String? {
+    private suspend fun watchCall(switch: Switch, url: String, receiver: RadioId? = null): String? {
         if (switchChanges.get() != switch.changes) return null
-        val limit = if (isLong) LARGE_BODY_BYTES else MAX_BODY_BYTES
-        if (isLong && !allowance.take(limit)) return null
+        val limit = if (receiver == null) MAX_BODY_BYTES else LARGE_BODY_BYTES
+        val taken = receiver?.let { allowance.take(it) ?: return null }
         val body = call(Request.Builder().url(url).tag(ForReceiver::class.java, ForReceiver(limit)).build(), switch.proxy)
         // One that failed may have brought any part of it, so it counts as whole.
-        if (isLong && body != null) allowance.giveBack(limit - body.length)
+        if (taken != null && body != null) allowance.giveBack(taken, body.length)
         return body
     }
 
     /** Marks a call made for a receiver. Up to [bytes] of its answer are read. */
     internal class ForReceiver(val bytes: Long)
 
-    /** What long answers may bring in an hour, all receivers together: an exit can be on a paid connection. */
-    private val allowance = HourAllowance(LONG_BYTES_AN_HOUR, LARGE_BODY_BYTES, nowMs)
+    /** What long answers may bring in an hour: an exit can be on a paid connection. */
+    private val allowance = HourAllowance(nowMs)
 
-    private class HourAllowance(private val most: Long, private val largest: Long, private val nowMs: () -> Long) {
-        private var startMs = nowMs()
-        private var used = 0L
+    /** Counts long answers over the last hour, for each receiver and for all, so that none uses up what the others need. */
+    private class HourAllowance(private val nowMs: () -> Long) {
+        private class Used(val atMs: Long, val by: RadioId, var bytes: Long)
+
+        private val used = ArrayDeque<Used>()
+
+        /** Room for the longest answer for [receiver], or null. [giveBack] what it did not take. */
+        @Synchronized
+        fun take(receiver: RadioId): Any? = if (hasRoom(receiver)) Used(nowMs(), receiver, LARGE_BODY_BYTES).also(used::addLast) else null
 
         @Synchronized
-        fun hasRoom(): Boolean {
-            if (nowMs() - startMs >= HOUR_MS) {
-                startMs = nowMs()
-                used = 0
-            }
-            return used + largest <= most
+        fun hasRoom(receiver: RadioId): Boolean {
+            // One from a clock that was set back since counts as old.
+            used.removeAll { nowMs() - it.atMs !in 0 until HOUR_MS }
+            val own = used.filter { it.by == receiver }.sumOf { it.bytes }
+            // The last part of the hour is kept for those who used little.
+            val most = if (own <= LITTLE_BYTES) LONG_BYTES_AN_HOUR else LONG_BYTES_AN_HOUR - KEPT_BYTES
+            return own + LARGE_BODY_BYTES <= LONG_BYTES_FOR_EACH && used.sumOf { it.bytes } + LARGE_BODY_BYTES <= most
         }
 
         @Synchronized
-        fun take(bytes: Long): Boolean = hasRoom().also { if (it) used += bytes }
-
-        @Synchronized
-        fun giveBack(bytes: Long) {
-            used = maxOf(used - bytes, 0)
+        fun giveBack(taken: Any, length: Int) {
+            (taken as Used).bytes = length.toLong()
         }
     }
 
@@ -377,6 +383,9 @@ class MempoolCheck(
 
         private const val HOUR_MS = 60 * 60 * 1000L
         internal const val LONG_BYTES_AN_HOUR = 24 * 1024 * 1024L
+        internal const val LONG_BYTES_FOR_EACH = 6 * 1024 * 1024L
+        private const val KEPT_BYTES = 8 * 1024 * 1024L
+        private const val LITTLE_BYTES = 256 * 1024L
 
         /** How many pages of a list are read at each look. */
         private const val MAX_PAGES = 5

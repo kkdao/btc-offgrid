@@ -752,6 +752,12 @@ class SendViewModelTest {
         assertEquals(0L, others.index)
         assertEquals(others, receive(other))
         assertEquals(next, receive(mine))
+        vm.onAction(SendAction.OnUseWallet(other))
+        advanceUntilIdle()
+        assertTrue("a payment of one wallet never shows with another", vm.uiState.value.watch.earlier.isEmpty())
+        vm.onAction(SendAction.OnUseWallet(mine))
+        advanceUntilIdle()
+        assertEquals(listOf(10_000L), vm.uiState.value.watch.earlier.map { it.sats })
         assertEquals("asked once, all are watched", setOf(first.address, next.address, others.address), watching.state.value.addresses.map { it.address }.toSet())
     }
 

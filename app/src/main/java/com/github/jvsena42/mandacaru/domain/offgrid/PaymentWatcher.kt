@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The exit's side of [PaymentWatches]: asks the bitcoin server about each watched address every
@@ -16,8 +17,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * watched, so what it sends is counted: [MAX_PER_SENDER_AN_HOUR] messages to one radio and
  * [MAX_AN_HOUR] in all, with a whole proof counted before its first part goes out. Only a message
  * that is sent again for want of a confirmation can go over that. A radio still hears its first
- * [KEPT_FOR_EACH] after that. A few addresses are looked up side by side, and one whose receiver
- * confirms nothing, or whose list is long or can't be read, waits longer.
+ * [KEPT_FOR_EACH] after that, and one that had few a whole proof. A few receivers are looked after
+ * side by side, the addresses of one after the other, so that its proofs never mix. One whose
+ * receiver confirms nothing, or whose list is long or can't be read, waits longer.
  */
 class PaymentWatcher(
     private val link: RadioLink,
@@ -32,19 +34,21 @@ class PaymentWatcher(
     private val sent = ArrayDeque<Sent>()
     private val atOnce = Semaphore(MAX_AT_ONCE)
 
+    /** The receivers whose addresses are looked up now. */
+    private val busy: MutableSet<RadioId> = ConcurrentHashMap.newKeySet()
+
     @Volatile private var heldLoggedMs: Long? = null
 
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
         while (true) {
-            for (watch in watches.due()) {
-                if (!watch.isLooking.compareAndSet(false, true)) continue
-                watch.dueMs = nowMs() + EVERY_MS
+            for ((receiver, due) in watches.due().groupBy { it.sender }) {
+                if (!busy.add(receiver)) continue
                 launch {
                     try {
-                        atOnce.withPermit { runSuspendCatching { look(watch) } }
+                        for (watch in due) atOnce.withPermit { if (watch in watches) runSuspendCatching { look(watch) } }
                     } finally {
-                        watch.isLooking.set(false)
+                        busy.remove(receiver)
                     }
                 }
             }
@@ -53,13 +57,18 @@ class PaymentWatcher(
     }
 
     private suspend fun look(watch: PaymentWatches.Watch) {
-        when (val found = runSuspendCatching { web.payments(watch.network, watch.scriptHash) }.getOrNull()) {
-            // Not known is not "not paid": nothing is said. A server that is away costs little to ask.
-            null -> Unit
-            PaymentsLookup.Unread -> rest(watch, EVERY_MS shl minOf(watch.failures++, MAX_DOUBLINGS))
+        watch.dueMs = nowMs() + EVERY_MS
+        when (val found = runSuspendCatching { web.payments(watch.network, watch.scriptHash, watch.sender) }.getOrNull()) {
+            // Not known is not "not paid": only that is said. A server that is away costs little to ask.
+            null -> fail(watch)
+            PaymentsLookup.Unread -> {
+                rest(watch, EVERY_MS shl minOf(watch.failures, MAX_DOUBLINGS))
+                fail(watch)
+            }
             PaymentsLookup.UsedUp -> {
                 log.add("Exit: this hour's data for watched addresses is used up, the next look waits")
                 rest(watch, LONGEST_MS)
+                sayTrouble(watch, WatchNote.SERVER_AWAY)
             }
             PaymentsLookup.TooLong -> {
                 log.add("Exit: the payments to an address of ${radioIdText(watch.sender)} are too many to read")
@@ -69,7 +78,7 @@ class PaymentWatcher(
             PaymentsLookup.NoServer -> sayTrouble(watch, WatchNote.NO_SERVER)
             is PaymentsLookup.Found -> {
                 watch.failures = 0
-                // For no address the server sends much more than BYTES_AN_HOUR.
+                // A long list is read less often, about BYTES_AN_HOUR for each address.
                 rest(watch, found.bytes * HOUR_MS / BYTES_AN_HOUR)
                 tellAll(watch, found)
                 sayTrouble(watch, WatchNote.UNABLE.takeIf { found.payments.any { (watch.withoutProof[it.txid] ?: 0) >= TRIES_FOR_PROOF } })
@@ -78,10 +87,15 @@ class PaymentWatcher(
         if (watch.misses > 0) later(watch, EVERY_MS shl minOf(watch.misses, MAX_DOUBLINGS))
     }
 
-    /** Tells the receiver once why this exit can't watch its address. That it can again, the next ask hears. */
+    /** One look brought no answer. After a few in a row the receiver must not go on reading that it is watched. */
+    private suspend fun fail(watch: PaymentWatches.Watch) {
+        if (++watch.failures >= TRIES_FOR_ANSWER) sayTrouble(watch, WatchNote.SERVER_AWAY)
+    }
+
+    /** Tells the receiver once why this exit can't watch its address, null for that it can, and once when that ends. */
     private suspend fun sayTrouble(watch: PaymentWatches.Watch, trouble: WatchNote?) {
         watch.trouble = trouble
-        if (trouble != null && watch.toldTrouble != trouble && tell(watch, trouble)) watch.toldTrouble = trouble
+        if (watch.toldTrouble != trouble && tell(watch, trouble ?: WatchNote.WATCHING)) watch.toldTrouble = trouble
     }
 
     /** Looks at [watch] again no sooner than in [ms], also when it is asked about meanwhile. */
@@ -116,9 +130,17 @@ class PaymentWatcher(
     /** Tells that [payment] is final. False when that has to wait. */
     private suspend fun prove(watch: PaymentWatches.Watch, payment: FoundPayment): Boolean {
         if (!hasRoom(watch, 1)) return false
-        val proof = runSuspendCatching { web.proof(watch.network, payment) }.getOrNull()
+        val isKnownLarge = payment.txid in watch.tooLarge
+        val proof = if (isKnownLarge) ProofLookup.TooLarge else runSuspendCatching { web.proof(watch.network, payment, watch.sender) }.getOrNull()
         val isTold = when {
-            proof is ProofLookup.TooLarge -> tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
+            proof is ProofLookup.TooLarge -> {
+                watch.tooLarge.add(payment.txid)
+                tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
+            }
+            proof is ProofLookup.UsedUp -> {
+                rest(watch, LONGEST_MS)
+                false
+            }
             proof is ProofLookup.Ready && isRight(proof.bytes, watch, payment) -> sendProof(watch, payment, proof.bytes)
             else -> {
                 log.add("Exit: the server gave no proof that holds for a payment to ${radioIdText(watch.sender)}, asking again later")
@@ -197,8 +219,9 @@ class PaymentWatcher(
         val now = nowMs()
         val hasRoom = synchronized(sent) {
             while (sent.isNotEmpty() && now - sent.first().atMs >= HOUR_MS) sent.removeFirst()
-            val toSender = sent.count { it.to == watch.sender } + count
-            val fits = toSender <= KEPT_FOR_EACH || (toSender <= MAX_PER_SENDER_AN_HOUR && sent.size + count <= MAX_AN_HOUR)
+            val before = sent.count { it.to == watch.sender }
+            val most = if (before <= FEW) MOST_AN_HOUR else MAX_AN_HOUR
+            val fits = before + count <= KEPT_FOR_EACH || (before + count <= MAX_PER_SENDER_AN_HOUR && sent.size + count <= most)
             if (fits && isTaken) repeat(count) { sent.addLast(Sent(now, watch.sender)) }
             fits
         }
@@ -220,10 +243,15 @@ class PaymentWatcher(
         const val MAX_PER_SENDER_AN_HOUR = 24
         const val MAX_AN_HOUR = 64
 
+        /** The same for a radio that had no more than [FEW]: a proof can take as many as [MAX_PER_SENDER_AN_HOUR]. */
+        const val MOST_AN_HOUR = 128
+        private const val FEW = 3
+
         /** A word that a payment is on its way and a usual proof. */
         const val KEPT_FOR_EACH = 6
         private const val TRIES_FOR_PROOF = 3
-        const val BYTES_AN_HOUR = 2 * 1024 * 1024L
+        private const val TRIES_FOR_ANSWER = 3
+        const val BYTES_AN_HOUR = 1024 * 1024L
         const val LONGEST_MS = 32 * 60 * 1000L
         private const val HOUR_MS = 60 * 60 * 1000L
         private const val NO_PROOF_MS = 10 * 60 * 1000L

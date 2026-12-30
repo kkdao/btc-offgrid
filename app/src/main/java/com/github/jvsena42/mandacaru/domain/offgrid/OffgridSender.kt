@@ -353,7 +353,7 @@ class OffgridSender(
 
     /** What came of asking with [askWatch]. */
     sealed interface WatchStatus {
-        /** [note] is [WatchNote.WATCHING] or [WatchNote.NO_SERVER]. */
+        /** [note] is about no payment: that the exit watches, or why it can't. */
         data class Answered(val note: WatchNote) : WatchStatus
 
         data class NotDelivered(val failure: SendResult.Failed) : WatchStatus

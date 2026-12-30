@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 /**
  * Joins [OffgridMessage.TxPart]s arriving at an exit back into transactions. Parts come from
  * strangers' radios, so everything here is bounded: [MAX_PER_SENDER] unfinished presses per
- * sender, [MAX_SESSIONS] in all, [TxChunker.MAX_TX_BYTES] per transaction and [TIMEOUT_MS] to
+ * sender, [MAX_SESSIONS] in all, [TxChunker.MAX_TX_BYTES] per transaction and [timeoutMs] to
  * finish one. A sender holds two so a late part of an earlier press does not end the next
  * one. A transaction is handed on only when its bytes hash back to the session id.
  *
@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream
 class TxReassembler(
     /** Senders whose unfinished sends are dropped last when there is no room. */
     private val isKept: (RadioId) -> Boolean = { false },
+    private val timeoutMs: Long = TIMEOUT_MS,
     private val nowMs: () -> Long,
 ) {
 
@@ -98,7 +99,7 @@ class TxReassembler(
 
     private fun dropExpired() {
         val now = nowMs()
-        sessions.values.removeAll { now - it.startedMs >= TIMEOUT_MS }
+        sessions.values.removeAll { now - it.startedMs >= timeoutMs }
     }
 
     /**

@@ -73,7 +73,7 @@ object PaymentNotifier {
         NotificationManagerCompat.from(context).notify("${payment.scriptHash}:${payment.txid}", NOTIFICATION_ID, notification)
     }
 
-    /** Opens the app on the Wallet tab, where the payments are listed. */
+    /** Opens the app on the Wallet tab, where the payments of the wallet in use are listed. */
     fun openWallet(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
         NOTIFICATION_ID,

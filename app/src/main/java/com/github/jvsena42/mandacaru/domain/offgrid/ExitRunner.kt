@@ -161,7 +161,8 @@ class ExitRunner(
             TxState.UNKNOWN -> "its server doesn't know it"
             TxState.NO_SERVER -> "no server to ask"
         }
-        is OffgridMessage.WatchNews -> if (decoded.note == WatchNote.WATCHING) "watching the address" else "no server to watch with"
+        is OffgridMessage.WatchNews ->
+            if (decoded.note == WatchNote.WATCHING) "watching the address" else "asked to watch, ${decoded.note.name.lowercase()}"
         is OffgridMessage.Checked -> "server test: ${decoded.note.phrase.ifEmpty { "checked" }}"
         is OffgridMessage.FeeRates -> "fee rates, half hour ${decoded.halfHourTenths / TENTHS}.${decoded.halfHourTenths % TENTHS} sat/vB"
         is OffgridMessage.Failed ->

@@ -164,6 +164,7 @@ internal fun SendCard(
             }
             WatchHeld(uiState)
             WatchedPayments(uiState.watch.addresses)
+            EarlierPayments(uiState)
             HistoryList(uiState, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
             // One that may have gone out is started over only once the person knows what that does.
             val startOver = { if (uiState.isMaybeSent) isStartOverAsked = true else onAction(SendAction.OnStartOver) }

@@ -80,11 +80,26 @@ enum class WatchContact {
 
     /** The address is of another network than the one in use, so nobody is asked about it. */
     OTHER_NETWORK,
+
+    /** The exit gets no answer from its server now, and goes on trying. */
+    SERVER_AWAY,
+
+    /** Nothing was sent: this phone does not hold the key of the exit's radio, or it changed. */
+    NO_KEY,
+
+    /** This phone does not wait for the address. */
+    NOT_WATCHED,
+    ;
+
+    /** Whether it says how the exit answered about one address, and not that nobody is asked at all. */
+    val isAnswer: Boolean
+        get() = this == WATCHING || this == NO_ANSWER || this == NO_SERVER || this == UNABLE || this == SERVER_AWAY || this == NO_KEY
 }
 
 /**
  * [isWanted] is null until the user was asked. A yes counts for one [exit], in the form it is saved
  * in; null for the first one picked after it. [network] is the one that was asked about last.
+ * [answers] holds what came of asking about each address, by its hash; [contact] is the worst of it.
  * [isFull] is for the screen: one more unpaid address would push out the oldest.
  */
 data class PaymentWatchState(
@@ -95,10 +110,27 @@ data class PaymentWatchState(
     val exit: String? = null,
     val network: OffgridNetwork? = null,
     val isFull: Boolean = false,
+    val answers: Map<String, WatchContact> = emptyMap(),
 ) {
     /** Where the asking stands for [address]. */
-    fun contactFor(address: WatchedAddress?): WatchContact =
-        if (address != null && network != null && address.network != network) WatchContact.OTHER_NETWORK else contact
+    fun contactFor(address: WatchedAddress?): WatchContact = when {
+        address == null -> WatchContact.NOT_WATCHED
+        network != null && address.network != network -> WatchContact.OTHER_NETWORK
+        contact.isAnswer -> answers[address.scriptHash] ?: contact
+        else -> contact
+    }
+
+    /** The payments told that no address of the list shows any more, the newest first. */
+    val earlier: List<WatchedPayment>
+        get() = told.filter { t -> addresses.none { a -> a.scriptHash == t.scriptHash && a.payments.any { it.txid == t.txid } } }
+            .map { WatchedPayment(it.txid, it.sats, PaymentStage.PROVED, it.blockSeconds) }.sortedByDescending { it.blockSeconds }
+
+    /** With what the exit said of the addresses whose hash is in [hashes]. */
+    fun answered(hashes: Collection<String>, heard: WatchContact): PaymentWatchState {
+        val listed = addresses.map { it.scriptHash }
+        val now = answers.filterKeys { it in listed } + hashes.associateWith { heard }
+        return copy(answers = now, contact = if (contact.isAnswer) worst(now.values) else contact)
+    }
 
     /** Whether there is anything to wait for. */
     val isBusy: Boolean get() = isWanted == true && addresses.isNotEmpty()
@@ -127,6 +159,12 @@ data class PaymentWatchState(
     }.toString()
 
     companion object {
+        /** What to say of several addresses at once. */
+        fun worst(answers: Collection<WatchContact>): WatchContact = listOf(
+            WatchContact.NO_RADIO, WatchContact.NO_KEY, WatchContact.NO_ANSWER,
+            WatchContact.NO_SERVER, WatchContact.SERVER_AWAY, WatchContact.UNABLE,
+        ).firstOrNull { it in answers } ?: WatchContact.WATCHING
+
         private const val WANTED = "wanted"
         private const val ADDRESSES = "addresses"
         private const val TOLD = "told"

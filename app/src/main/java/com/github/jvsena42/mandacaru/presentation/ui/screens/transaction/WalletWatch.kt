@@ -21,6 +21,7 @@ internal class WalletWatch(private val watch: PaymentWatch?) {
         val key = wallet?.fileKey
         return state.copy(
             addresses = state.addresses.filter { it.wallet == key },
+            told = state.told.filter { it.wallet == key },
             isFull = state.addresses.count { !it.isPaid } >= PaymentWatch.MAX_ADDRESSES,
         )
     }
