@@ -244,7 +244,7 @@ def check_radio_tab():
     seen = set()
     for _ in range(8):
         seen.update(node[0].strip() for node in screen())
-        shell(f"input swipe {width // 2} {height * 2 // 3} {width // 2} {height // 3} 300")
+        shell(f"input swipe {width // 54} {height * 2 // 3} {width // 54} {height // 3} 300")
         time.sleep(1)
     keep("new-radio-foot")
     if "Radios this radio has heard. Pick the exit to send through." not in seen:
@@ -255,16 +255,17 @@ def check_radio_tab():
 
 
 def scroll_to(words):
-    """Finds words anywhere on a long tab, from its top, where the bar of tabs doesn't cover them."""
+    """Finds words anywhere on a long tab, from its top, where the bar of tabs doesn't cover them.
+    Swipes run beside the cards: a slow phone can take one for a tap, and a switch there would turn."""
     width, height = map(int, re.findall(r"\d+", shell("wm size"))[-2:])
     for _ in range(6):
-        shell(f"input swipe {width // 2} {height // 3} {width // 2} {height * 3 // 4} 200")
+        shell(f"input swipe {width // 54} {height // 3} {width // 54} {height * 3 // 4} 200")
     time.sleep(1)
     for _ in range(10):
         node = find(words)
         if node and height // 20 < node[3] < height * 4 // 5:
             return
-        shell(f"input swipe {width // 2} {height * 2 // 3} {width // 2} {height * 5 // 12} 300")
+        shell(f"input swipe {width // 54} {height * 2 // 3} {width // 54} {height * 5 // 12} 300")
         time.sleep(1)
     stop(f'"{words}" is nowhere on the tab')
 
