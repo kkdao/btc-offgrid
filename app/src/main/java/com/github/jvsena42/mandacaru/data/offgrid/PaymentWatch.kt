@@ -90,7 +90,7 @@ class PaymentWatch(
         val exit = if (isWanted) runSuspendCatching { exitId.first() }.getOrNull()?.stored() else null
         change {
             val addresses = if (isWanted) it.addresses else emptyList()
-            it.copy(isWanted = isWanted, exit = exit, addresses = addresses, contact = WatchContact.ASKING)
+            it.copy(isWanted = isWanted, exit = exit, addresses = addresses, contact = WatchContact.ASKING, answers = emptyMap())
         }
     }
 
@@ -165,9 +165,19 @@ class PaymentWatch(
                     wanted.second == null -> change { if (it.exit == null) it.copy(exit = exit.stored()) else it }
                     wanted.second != exit.stored() -> setContact(WatchContact.NEW_EXIT)
                     !isConnected -> setContact(WatchContact.NO_RADIO)
-                    else -> keepAsking(exit)
+                    else -> {
+                        startAsking()
+                        keepAsking(exit)
+                    }
                 }
             }
+    }
+
+    /** What kept it from asking is over. What the exit said of the addresses before still counts beside a new one. */
+    private suspend fun startAsking() = lock.withLock {
+        val state = _state.value
+        val wasHeld = !state.contact.isAnswer && state.contact != WatchContact.ASKING
+        _state.value = state.copy(contact = WatchContact.ASKING, answers = if (wasHeld) emptyMap() else state.answers)
     }
 
     private suspend fun keepAsking(exit: RadioId) {
@@ -190,7 +200,7 @@ class PaymentWatch(
         lock.withLock { _state.value = _state.value.copy(network = now) }
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
             // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
-            val known = state.value.told.filter { it.wallet == address.wallet && it.scriptHash == address.scriptHash }
+            val known = state.value.told.filter { it.network == address.network && it.scriptHash == address.scriptHash }
                 .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
             val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
                 .askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
@@ -209,7 +219,8 @@ class PaymentWatch(
 
     private fun contactOf(status: OffgridSender.WatchStatus): WatchContact = when (status) {
         is OffgridSender.WatchStatus.Answered -> contactOf(status.note) ?: WatchContact.NO_ANSWER
-        is OffgridSender.WatchStatus.NotDelivered -> when (status.failure.reason) {
+        // A key error can also come from the other side, for a message that did go out.
+        is OffgridSender.WatchStatus.NotDelivered -> if (status.failure.mayHaveLeft) WatchContact.NO_ANSWER else when (status.failure.reason) {
             SendFailureReason.KEY_UNKNOWN, SendFailureReason.KEY_CHANGED, SendFailureReason.KEY_UNREADABLE -> WatchContact.NO_KEY
             SendFailureReason.NOT_CONNECTED -> WatchContact.NO_RADIO
             else -> WatchContact.NO_ANSWER
@@ -279,7 +290,7 @@ class PaymentWatch(
                 val before = told.firstOrNull { it.isSame(paid) }
                 if (before == null) isNew = true
                 // One that comes again is not told again, but goes last: the next ask then names it.
-                told = told.filter { it !== before } + (before ?: paid)
+                told = told.filter { it !== before } + (before?.copy(wallet = paid.wallet, address = paid.address) ?: paid)
                 address.with(payment)
             }
             // Too many: the oldest goes whose address is not watched, as that one could be told again.
@@ -302,12 +313,12 @@ class PaymentWatch(
         return if (leaves == null) this else copy(payments = others - leaves + payment)
     }
 
-    /** Those still waited for. One from a clock that was ahead counts from now. */
+    /** Those still waited for. One from a clock that was ahead, or years behind, counts from now. */
     private fun current(addresses: List<WatchedAddress>): List<WatchedAddress> {
         val now = nowMs()
         // A phone whose battery was empty can start years back: such a clock says nothing.
         if (now < OLDEST_CLOCK_MS) return addresses
-        return addresses.map { if (it.sinceMs > now) it.copy(sinceMs = now) else it }.filter { now - it.sinceMs < KEEP_MS }
+        return addresses.map { if (it.sinceMs !in OLDEST_CLOCK_MS..now) it.copy(sinceMs = now) else it }.filter { now - it.sinceMs < KEEP_MS }
     }
 
     private suspend fun setContact(contact: WatchContact) = lock.withLock { _state.value = _state.value.copy(contact = contact) }

@@ -10,9 +10,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -21,9 +23,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
 import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatchState
+import com.github.jvsena42.mandacaru.data.offgrid.ToldPayment
 import com.github.jvsena42.mandacaru.data.offgrid.WatchContact
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedAddress
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
+import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
@@ -48,7 +52,10 @@ class PaymentWatchCardTest {
         composeRule.setContent {
             MandacaruTheme {
                 Surface {
-                    Column(Modifier.verticalScroll(rememberScrollState())) { ReceiveWatch(state) { actions.add(it) } }
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        ReceiveWatch(state) { actions.add(it) }
+                        EarlierPayments(state)
+                    }
                 }
             }
         }
@@ -106,6 +113,21 @@ class PaymentWatchCardTest {
         keep("received")
     }
 
+    /** Read by the wallet while it waited for a block, it is still only this line that says it is received. */
+    @Test
+    fun aReceivedPaymentStaysUntilTheWalletReadItInABlock() {
+        val told = List(7) { ToldPayment("w", OffgridNetwork.SIGNET, "tb1qold", "ef".repeat(32), "%064x".format(it), 10_000L + it, 1_798_000_000L + it) }
+        val waiting = HistoryLine(told.last().txid, 0, told.last().sats, null, null, null)
+        val earlier = asked.copy(watch = PaymentWatchState(isWanted = true, told = told), history = listOf(waiting))
+        show(earlier)
+        composeRule.onAllNodesWithTag("item_watched_payment").assertCountEquals(5)
+        composeRule.onNodeWithText("Received ${groupSats(10_006)}", substring = true).assertExists()
+        composeRule.onNodeWithText("And 2 more received earlier", substring = true).assertExists()
+        keep("earlier")
+        state = earlier.copy(history = listOf(waiting.copy(height = 5)))
+        composeRule.onNodeWithText("Received ${groupSats(10_006)}", substring = true).assertDoesNotExist()
+    }
+
     @Test
     fun whateverHoldsTheWatchingIsSaid() {
         show(watching(WatchContact.NO_ANSWER))
@@ -127,7 +149,11 @@ class PaymentWatchCardTest {
         composeRule.onNodeWithText("3 unpaid addresses", substring = true).assertIsDisplayed()
         keep("full")
         state = watching(WatchContact.SERVER_AWAY)
-        composeRule.onNodeWithText("no answer from its bitcoin server", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("right now. It goes on trying", substring = true).assertIsDisplayed()
         keep("server-away")
+        state = watching(WatchContact.NO_KEY)
+        composeRule.onNodeWithText("could not ask the exit", substring = true).assertIsDisplayed()
+        state = watching(WatchContact.WATCHING).copy(receive = ReceiveAddress("tb1qother", 2))
+        composeRule.onNodeWithText("not waiting for a payment to this address", substring = true).assertIsDisplayed()
     }
 }

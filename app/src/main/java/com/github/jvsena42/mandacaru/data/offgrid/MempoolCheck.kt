@@ -43,7 +43,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.resume
 import java.util.concurrent.TimeUnit
 
 /**
@@ -315,10 +315,10 @@ class MempoolCheck(
         if (switchChanges.get() != switch.changes) return null
         val limit = if (receiver == null) MAX_BODY_BYTES else LARGE_BODY_BYTES
         val taken = receiver?.let { allowance.take(it) ?: return null }
-        val body = call(Request.Builder().url(url).tag(ForReceiver::class.java, ForReceiver(limit)).build(), switch.proxy)
-        // One that failed may have brought any part of it, so it counts as whole.
-        if (taken != null && body != null) allowance.giveBack(taken, body.length)
-        return body
+        val answer = runSuspendCatching { fetch(Request.Builder().url(url).tag(ForReceiver::class.java, ForReceiver(limit)).build(), switch.proxy) }
+        // One that broke off may have brought any part of it, so it counts as whole.
+        if (taken != null && answer.isSuccess) allowance.giveBack(taken, answer.getOrNull()?.length ?: 0)
+        return answer.getOrNull()
     }
 
     /** Marks a call made for a receiver. Up to [bytes] of its answer are read. */
@@ -535,7 +535,8 @@ class MempoolCheck(
             call.enqueue(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (done.isActive) done.resumeWithException(e)
+                        // Nothing came at all. One that breaks off in its answer throws below.
+                        if (done.isActive) done.resume(null)
                     }
 
                     override fun onResponse(call: Call, response: Response) {

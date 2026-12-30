@@ -707,9 +707,11 @@ class PaymentWatchTest {
         advanceTimeBy(HOURS_3 / 3)
         assertTrue("${server.asked}", server.asked in 1..2)
         server.isTooLong = true
+        // The receiver asks again, else the exit would let the address go meanwhile.
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
         server.asked = 0
-        advanceTimeBy(HOURS_3)
-        assertTrue("${server.asked}", server.asked in 1..6)
+        advanceTimeBy(HOURS_3 / 2)
+        assertTrue("${server.asked}", server.asked in 1..3)
     }
 
     @Test
@@ -985,6 +987,93 @@ class PaymentWatchTest {
         watch.want()
         runCurrent()
         assertEquals(WatchContact.NO_KEY, watch.state.value.contact)
+
+        // Said by the other side of a message that did go out: this phone's key is not at fault.
+        receiverRadio.onSend = { _, _ -> SendResult.Failed(SendFailureReason.KEY_UNKNOWN, mayHaveLeft = true) }
+        watch.wake()
+        runCurrent()
+        assertEquals(WatchContact.NO_ANSWER, watch.state.value.contact)
+    }
+
+    @Test
+    fun `once the radio is back the page says it asks`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+        receiverRadio.state.value = RadioState.Disconnected
+        runCurrent()
+        val address = watch.state.value.addresses.single()
+        assertEquals(WatchContact.NO_RADIO, watch.state.value.contactFor(address))
+        // The exit is out of reach by now, so nothing comes back for long.
+        receiverRadio.onSend = { _, _ -> kotlinx.coroutines.awaitCancellation() }
+        receiverRadio.state.value = RadioState.Connected
+        runCurrent()
+        assertEquals(WatchContact.ASKING, watch.state.value.contact)
+        assertEquals(WatchContact.ASKING, watch.state.value.contactFor(address))
+    }
+
+    @Test
+    fun `two wallets of one key tell a payment once`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        val proof = encode(tx, TestChain.over(tx, 2))
+        proofFromExit(proof)
+        runCurrent()
+        assertEquals(1, watch.buzzes().size)
+        watch.watch("the same key", network, "address", SCRIPT)
+        // The first ask waits for its answer first.
+        watch.wake()
+        advanceTimeBy(MINUTES_5)
+        assertEquals("the exit reads that it is known", 1, asks().last().known.size)
+        proofFromExit(proof)
+        runCurrent()
+        assertTrue(watch.buzzes().isEmpty())
+        assertEquals(listOf("the same key"), watch.state.value.told.map { it.wallet })
+    }
+
+    @Test
+    fun `an exit whose internet comes and goes still tells a payment`() = runTest {
+        val sent = mutableListOf<OffgridMessage?>()
+        exitRadio.onSend = { _, bytes -> SendResult.Delivered.also { sent += OffgridCodec.decode(bytes) } }
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        listOf(SCRIPT, OTHER_SCRIPT, THIRD_SCRIPT).forEach { watches.add(RECEIVER, REGTEST, askOf(it)) }
+        repeat(4) {
+            server.isDown = true
+            advanceTimeBy(MINUTES_5 * 8 / 5)
+            server.isDown = false
+            advanceTimeBy(MINUTES_5 * 4 / 5)
+        }
+        assertTrue("it did say so", sent.any { it is OffgridMessage.WatchNews && it.note == WatchNote.SERVER_AWAY })
+        assertTrue(sent.none { it is OffgridMessage.ProofPart })
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, *LongArray(10) { 1_000 }), blocks = 2)
+        advanceTimeBy(MINUTES_5)
+        assertTrue(sent.any { it is OffgridMessage.ProofPart })
+    }
+
+    @Test
+    fun `a proof cut off by switching the exit off leaves its room`() = runTest {
+        var told = 0
+        exitRadio.onSend = { _, _ -> if (++told == 2) kotlinx.coroutines.awaitCancellation() else SendResult.Delivered }
+        val large = Server.Payment(TestChain.pay(SCRIPT, *LongArray(120) { 1_000 }), blocks = 2).also { server.payments += it }
+        val watches = PaymentWatches { testScheduler.currentTime }
+        val watcher = PaymentWatcher(exitRadio, server, watches, RadioLog({ 0 })) { testScheduler.currentTime }
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        val first = backgroundScope.launch { watcher.run() }
+        advanceTimeBy(MINUTES_5)
+        assertEquals(2, told)
+        first.cancel()
+        runCurrent()
+        backgroundScope.launch { watcher.run() }
+        advanceTimeBy(MINUTES_5)
+        assertEquals(2 + TxChunker.split(server.proof(large), TxChunker.MESH_MESSAGE_BYTES).size, told)
     }
 
     @Test
@@ -1010,6 +1099,16 @@ class PaymentWatchTest {
         val right = receiver().apply { load() }
         right.tidy()
         assertEquals(1, right.state.value.addresses.size)
+
+        // The same for one shown while the clock was behind.
+        val behind = PaymentWatch(receiverRadio, picked, { network }, preferences, RadioLog({ 0 })) { 1_000L }
+        behind.watch("wallet", network, "another", OTHER_SCRIPT)
+        val again = receiver().apply { load() }
+        again.tidy()
+        assertEquals(listOf("address", "another"), again.state.value.addresses.map { it.address })
+        advanceTimeBy(HOURS_3 * 8 * 7 + 1)
+        again.tidy()
+        assertTrue("a week from then", again.state.value.addresses.isEmpty())
     }
 
     @Test
@@ -1069,8 +1168,10 @@ class PaymentWatchTest {
         startWatcher(watches)
         server.isUnread = true
         watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
-        advanceTimeBy(HOURS_3)
-        assertTrue("${server.asked}", server.asked in 5..12)
+        advanceTimeBy(HOURS_3 / 2)
+        assertTrue("${server.asked}", server.asked in 4..7)
+        // The receiver asks again, else the exit would let the address go meanwhile.
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
         server.isUnread = false
         advanceTimeBy(PaymentWatcher.LONGEST_MS)
         server.asked = 0

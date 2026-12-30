@@ -53,7 +53,8 @@ data class ToldPayment(
     val blockSeconds: Long = 0,
     val isTold: Boolean = false,
 ) {
-    fun isSame(other: ToldPayment) = wallet == other.wallet && scriptHash == other.scriptHash && txid == other.txid
+    /** Whatever wallet it is kept for: two wallets of one key have the same addresses. */
+    fun isSame(other: ToldPayment) = network == other.network && scriptHash == other.scriptHash && txid == other.txid
 }
 
 /** Where the asking stands. */
@@ -81,7 +82,7 @@ enum class WatchContact {
     /** The address is of another network than the one in use, so nobody is asked about it. */
     OTHER_NETWORK,
 
-    /** The exit gets no answer from its server now, and goes on trying. */
+    /** The exit gets no answer from its server now, or used up its hour's data, and goes on trying. */
     SERVER_AWAY,
 
     /** Nothing was sent: this phone does not hold the key of the exit's radio, or it changed. */
@@ -116,7 +117,7 @@ data class PaymentWatchState(
     fun contactFor(address: WatchedAddress?): WatchContact = when {
         address == null -> WatchContact.NOT_WATCHED
         network != null && address.network != network -> WatchContact.OTHER_NETWORK
-        contact.isAnswer -> answers[address.scriptHash] ?: contact
+        contact.isAnswer || contact == WatchContact.ASKING -> answers[address.scriptHash] ?: contact
         else -> contact
     }
 

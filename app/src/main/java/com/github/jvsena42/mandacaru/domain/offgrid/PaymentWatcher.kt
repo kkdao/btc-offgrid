@@ -34,13 +34,12 @@ class PaymentWatcher(
     private val sent = ArrayDeque<Sent>()
     private val atOnce = Semaphore(MAX_AT_ONCE)
 
-    /** The receivers whose addresses are looked up now. */
-    private val busy: MutableSet<RadioId> = ConcurrentHashMap.newKeySet()
-
     @Volatile private var heldLoggedMs: Long? = null
 
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
+        // The receivers whose addresses are looked up now.
+        val busy: MutableSet<RadioId> = ConcurrentHashMap.newKeySet()
         while (true) {
             for ((receiver, due) in watches.due().groupBy { it.sender }) {
                 if (!busy.add(receiver)) continue
@@ -58,6 +57,7 @@ class PaymentWatcher(
 
     private suspend fun look(watch: PaymentWatches.Watch) {
         watch.dueMs = nowMs() + EVERY_MS
+        watch.isHeld = false
         when (val found = runSuspendCatching { web.payments(watch.network, watch.scriptHash, watch.sender) }.getOrNull()) {
             // Not known is not "not paid": only that is said. A server that is away costs little to ask.
             null -> fail(watch)
@@ -81,7 +81,8 @@ class PaymentWatcher(
                 // A long list is read less often, about BYTES_AN_HOUR for each address.
                 rest(watch, found.bytes * HOUR_MS / BYTES_AN_HOUR)
                 tellAll(watch, found)
-                sayTrouble(watch, WatchNote.UNABLE.takeIf { found.payments.any { (watch.withoutProof[it.txid] ?: 0) >= TRIES_FOR_PROOF } })
+                val isUnproved = found.payments.any { (watch.withoutProof[it.txid] ?: 0) >= TRIES_FOR_PROOF }
+                sayTrouble(watch, if (watch.isHeld) WatchNote.SERVER_AWAY else WatchNote.UNABLE.takeIf { isUnproved })
             }
         }
         if (watch.misses > 0) later(watch, EVERY_MS shl minOf(watch.misses, MAX_DOUBLINGS))
@@ -92,10 +93,15 @@ class PaymentWatcher(
         if (++watch.failures >= TRIES_FOR_ANSWER) sayTrouble(watch, WatchNote.SERVER_AWAY)
     }
 
-    /** Tells the receiver once why this exit can't watch its address, null for that it can, and once when that ends. */
+    /**
+     * Tells the receiver once why this exit can't watch its address, null for that it can, and once
+     * when that ends. Only while half of its hour is free, which a payment needs more: what is not
+     * told, the answer to the next ask says.
+     */
     private suspend fun sayTrouble(watch: PaymentWatches.Watch, trouble: WatchNote?) {
         watch.trouble = trouble
-        if (watch.toldTrouble != trouble && tell(watch, trouble ?: WatchNote.WATCHING)) watch.toldTrouble = trouble
+        if (watch.toldTrouble == trouble || !hasRoom(watch, MAX_PER_SENDER_AN_HOUR / 2)) return
+        if (tell(watch, trouble ?: WatchNote.WATCHING)) watch.toldTrouble = trouble
     }
 
     /** Looks at [watch] again no sooner than in [ms], also when it is asked about meanwhile. */
@@ -138,6 +144,7 @@ class PaymentWatcher(
                 tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
             }
             proof is ProofLookup.UsedUp -> {
+                watch.isHeld = true
                 rest(watch, LONGEST_MS)
                 false
             }
@@ -162,17 +169,27 @@ class PaymentWatcher(
 
     /** Sends the proof in [bytes]. True once every part was confirmed. */
     private suspend fun sendProof(watch: PaymentWatches.Watch, payment: FoundPayment, bytes: ByteArray): Boolean {
-        if (bytes.size > TxChunker.MAX_TX_BYTES) return tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
+        if (bytes.size > TxChunker.MAX_TX_BYTES) {
+            watch.tooLarge.add(payment.txid)
+            return tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
+        }
         val parts = TxChunker.split(bytes, TxChunker.MESH_MESSAGE_BYTES, watch.attempt, watch.network.code)
         if (!takeRoom(watch, parts.size)) {
             // Fetched again once there may be room.
             rest(watch, NO_PROOF_MS)
             return false
         }
-        val arrived = parts.takeWhile { send(watch, OffgridMessage.ProofPart(it)) }.size
-        val isWhole = arrived == parts.size
-        // The one that did not arrive went out, unless [send] gave its room back.
-        if (!isWhole) giveBack(watch, parts.size - arrived - 1)
+        var started = 0
+        val isWhole = try {
+            // Counted before: one cut off on its way may have gone out.
+            parts.all { part ->
+                started++
+                send(watch, OffgridMessage.ProofPart(part))
+            }
+        } finally {
+            // Also when the exit is switched off meanwhile.
+            giveBack(watch, parts.size - started)
+        }
         log.add("Exit: proof of a payment for ${radioIdText(watch.sender)}, ${if (isWhole) "it arrived" else "not all of it arrived"}")
         return isWhole
     }
@@ -245,7 +262,7 @@ class PaymentWatcher(
 
         /** The same for a radio that had no more than [FEW]: a proof can take as many as [MAX_PER_SENDER_AN_HOUR]. */
         const val MOST_AN_HOUR = 128
-        private const val FEW = 3
+        private const val FEW = 6
 
         /** A word that a payment is on its way and a usual proof. */
         const val KEPT_FOR_EACH = 6

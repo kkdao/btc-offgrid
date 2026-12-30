@@ -26,10 +26,10 @@ internal class WalletWatch(private val watch: PaymentWatch?) {
         )
     }
 
-    /** The script hashes of [wallet] paid by what the radio brought, checked by this phone. */
+    /** The script hashes paid by what the radio brought, checked by this phone. Another wallet can have the same ones as [wallet]. */
     suspend fun paid(wallet: SpendableDescriptor): Set<String> {
         watch?.load()
-        return watch?.state?.value?.told.orEmpty().filter { it.wallet == wallet.fileKey }.map { it.scriptHash }.toSet()
+        return watch?.state?.value?.told.orEmpty().filter { it.network.name == wallet.network.name }.map { it.scriptHash }.toSet()
     }
 
     /** Has the exit watch [address] of [wallet], once the user said they want that. */

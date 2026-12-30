@@ -126,11 +126,11 @@ internal fun WatchedPayments(addresses: List<WatchedAddress>) {
 
 /**
  * The payments of this wallet whose address is not waited for any more. One that the wallet itself
- * read since shows under its recent transactions instead.
+ * read in a block shows under its recent transactions instead.
  */
 @Composable
 internal fun EarlierPayments(uiState: SendUiState) {
-    val earlier = uiState.watch.earlier.filter { payment -> uiState.history.none { it.txid == payment.txid } }
+    val earlier = uiState.watch.earlier.filter { payment -> uiState.history.none { it.txid == payment.txid && it.height != null } }
     earlier.take(EARLIER_SHOWN).forEach { WatchedLine(it) }
     val more = earlier.size - EARLIER_SHOWN
     if (more > 0) {

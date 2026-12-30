@@ -480,7 +480,7 @@
     <string name="watch_new_exit">You picked another exit, and it doesn\'t know your address yet. Tell it to watch? It and its bitcoin server will then know this address and what it gets.</string>
     <string name="watch_new_exit_wallet">Nobody is watching for your payment. You picked another exit, so tap Receive and answer again.</string>
     <string name="watch_other_network">Not watched. This wallet is on another network than the one picked in Settings.</string>
-    <string name="watch_server_away">The exit gets no answer from its bitcoin server now, so it can\'t see a payment. It goes on trying by itself.</string>
+    <string name="watch_server_away">The exit can\'t look for payments at its bitcoin server right now. It goes on trying by itself.</string>
     <string name="watch_no_key">This phone could not ask the exit, because it does not have the right key of its radio. The Radio tab says what to do.</string>
     <string name="watch_not_watched">This phone is not waiting for a payment to this address. Close this and tap Receive again.</string>
     <plurals name="watch_earlier">

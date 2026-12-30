@@ -465,6 +465,8 @@ class SendViewModel(
         _uiState.update { it.copy(isReceiveWaiting = true) }
         viewModelScope.launch {
             val address = store.receiveAddress(picked, watching.paid(picked))
+            // Before it shows, so that the page never says it is not waited for.
+            if (spendable == picked) address.onSuccess { watching.watch(picked, it.address) }
             // Another wallet put in use meanwhile: its name must not be shown beside this address.
             if (spendable != picked) {
                 _uiState.update { it.copy(isReceiveWaiting = false) }
@@ -482,7 +484,6 @@ class SendViewModel(
                     },
                 )
             }
-            address.onSuccess { watching.watch(picked, it.address) }
         }
     }
 

@@ -40,6 +40,9 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** Those of [proved] the receiver itself named, the last [MAX_CONFIRMED]. Read and changed under the list's lock. */
         internal val confirmed = LinkedHashSet<Int>()
 
+        /** The last look got no proof because the hour's data was used up. */
+        @Volatile var isHeld = false
+
         /** The payments known to be too large for the radio: they are not fetched again to say so once more. */
         val tooLarge: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -136,7 +139,7 @@ class PaymentWatches(private val nowMs: () -> Long) {
         private const val MAX_CONFIRMED = 500
 
         /** Far longer than a receiver leaves between two asks. */
-        const val KEEP_MS = 6 * 60 * 60 * 1000L
+        const val KEEP_MS = 2 * 60 * 60 * 1000L
 
         /** The first four bytes of a txid in its usual hex form. */
         fun startOf(txid: String): Int = txid.take(Int.SIZE_BYTES * 2).toLong(radix = 16).toInt()

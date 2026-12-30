@@ -29,6 +29,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.CountDownLatch
@@ -241,8 +242,32 @@ class MempoolCheckTest {
     }
 
     @Test
-    fun `long answers stop for the hour once they brought too much, also when they fail`() = runTest {
+    fun `calls that reached no server cost nothing of the hour`() = runTest {
         knowsPages { null }
+        repeat(100) { assertEquals(PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash, receiver)) }
+        knowsPages { "[]" }
+        assertTrue(check.payments(OffgridNetwork.BITCOIN, realHash, receiver) is PaymentsLookup.Found)
+    }
+
+    @Test
+    fun `a server out of reach is no answer, one that breaks off is an error`() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") {
+                it.sendResponseHeaders(200, 1_000)
+                it.responseBody.write("half".toByteArray())
+                it.close()
+            }
+            start()
+        }
+        val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/").build()
+        assertTrue(runCatching { MempoolCheck.okHttpFetch(request, null) }.exceptionOrNull() is IOException)
+        server.stop(0)
+        assertNull(MempoolCheck.okHttpFetch(request, null))
+    }
+
+    @Test
+    fun `long answers stop for the hour once they brought too much, also when they fail`() = runTest {
+        knowsPages { throw IOException("broke off") }
         fun lists() = calls.count { "/scripthash/" in it.first.url.encodedPath }.also { calls.clear() }
         repeat(100) { check.payments(OffgridNetwork.BITCOIN, realHash, receiver) }
         assertEquals("one radio can't use up the data of the others", 6, lists())
