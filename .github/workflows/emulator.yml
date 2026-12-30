@@ -81,7 +81,9 @@ jobs:
 
       # Gradle can pass without having installed the app, so the tests that ran are counted too.
       # A skipped one is in the results, but didn't run.
+      # They take two minutes. An emulator that hangs prints nothing, so it is stopped here.
       - name: Run the device tests
+        timeout-minutes: 8
         run: |
           ./gradlew connectedDebugAndroidTest
           expected=$(grep -rhE '^ *@Test' app/src/androidTest | wc -l)
@@ -93,6 +95,7 @@ jobs:
 
       - name: Walk the update
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 25
         run: python3 .github/emulator/walk.py walk "$OLD_VERSION" "$NEW_VERSION"
 
       - name: Keep the screenshots and logs
