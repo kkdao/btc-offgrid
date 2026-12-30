@@ -737,6 +737,50 @@ class PaymentWatchTest {
     }
 
     @Test
+    fun `that a payment is too large is said once, however often the receiver asks`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        server.isTooLarge = true
+        watch.want()
+        advanceTimeBy(HOURS_3)
+        assertTrue("it asked again", asks().size > 3)
+        val words = exitRadio.sent.mapNotNull { OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews }
+        assertEquals(1, words.count { it.note == WatchNote.TOO_LARGE })
+        // One that fits the radio is still told beside it.
+        server.isTooLarge = false
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 20_000), blocks = 2)
+        advanceTimeBy(HOURS_3)
+        assertEquals(20_000L, watch.buzzes().single().sats)
+    }
+
+    @Test
+    fun `an address given out again is not the one a full list lets go`() = runTest {
+        val watch = receiver()
+        watch.setWanted(true)
+        suspend fun show(name: String, first: Byte) {
+            watch.watch("wallet $name", network, name, ByteArray(22) { first })
+            advanceTimeBy(MINUTES_5)
+        }
+        show("a", 1)
+        show("b", 2)
+        show("c", 3)
+        show("a", 1)
+        show("d", 4)
+        assertEquals(setOf("a", "c", "d"), watch.state.value.addresses.map { it.address }.toSet())
+    }
+
+    @Test
+    fun `a full list read late lets go of the one shown longest ago`() {
+        fun shown(name: String, sinceMs: Long) = WatchedAddress("wallet $name", network, name, name.repeat(64), sinceMs)
+        val kept = PaymentWatchState(isWanted = true, addresses = listOf(shown("a", 40), shown("b", 20), shown("c", 30)))
+        val now = PaymentWatchState(addresses = listOf(shown("d", 50))).over(kept, PaymentWatch.MAX_ADDRESSES)
+        assertEquals(setOf("a", "c", "d"), now.addresses.map { it.address }.toSet())
+    }
+
+    @Test
     fun `a payment told once never buzzes again, also after stop and start`() = runTest {
         join()
         startExit()

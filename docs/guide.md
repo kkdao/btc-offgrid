@@ -105,8 +105,8 @@ the place of one that was paid, or else of the oldest. The exit and its server
 see the addresses you ask about.
 
 The exit sends only so many proofs an hour. Someone who knows your address and
-sends it many tiny payments can delay the news of yours, by an hour or more. The
-payment itself arrives as usual.
+sends it many tiny payments can delay the news of yours for many hours, or keep
+it from coming at all. The payment itself arrives as usual.
 
 ## ⚠️ If no answer comes back
 

@@ -117,8 +117,8 @@ class PaymentWatch(
             val again = state.addresses.map { if (it.isSame(shown)) it.copy(wallet = wallet, sinceMs = shown.sinceMs) else it }
             return@change state.copy(addresses = again)
         }
-        // Full: one that is paid goes first, then the oldest.
-        val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.first() }
+        // Full: one that is paid goes first, then the oldest. One shown again counts from then.
+        val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.minBy { it.sinceMs } }
         state.copy(
             addresses = state.addresses.filter { it != leaves } + shown,
             contact = WatchContact.ASKING,
@@ -198,12 +198,14 @@ class PaymentWatch(
         val now = runSuspendCatching { network() }.getOrNull() ?: return WatchContact.NO_ANSWER.also { setContact(it) }
         lock.withLock { _state.value = _state.value.copy(network = now) }
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
-            // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
-            val known = state.value.told.filter { it.network == address.network && it.scriptHash == address.scriptHash }
-                .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN).map { PaymentWatches.startOf(it.txid) }
             // Read now: news may have come while the one before was asked about.
-            val waiting = state.value.addresses.firstOrNull { it.isSame(address) }?.payments.orEmpty()
-                .filter { it.stage == PaymentStage.SEEN }.takeLast(OffgridMessage.WatchAsk.MAX_WAITING)
+            val payments = state.value.addresses.firstOrNull { it.isSame(address) }?.payments.orEmpty()
+            // One too large for the radio is known too, else the exit says so again after each ask. The last
+            // ones: a proof that comes again moves its payment there, so in the end every one is named.
+            val tooLarge = payments.filter { it.stage == PaymentStage.TOO_LARGE }.map { it.txid }
+            val told = state.value.told.filter { it.network == address.network && it.scriptHash == address.scriptHash }.map { it.txid }
+            val known = (tooLarge + told).takeLast(OffgridMessage.WatchAsk.MAX_KNOWN).map(PaymentWatches::startOf)
+            val waiting = payments.filter { it.stage == PaymentStage.SEEN }.takeLast(OffgridMessage.WatchAsk.MAX_WAITING)
                 .map { PaymentWatches.markOf(it.txid).hexToInt() }
             val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
                 .askWatch(exit, address.scriptHash.hexToByteArray(), known, waiting)

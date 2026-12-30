@@ -145,7 +145,7 @@ data class PaymentWatchState(
         val older = kept.addresses.filter { old -> addresses.none { it.isSame(old) } }
         val all = if (isWanted == false) emptyList() else older + again
         // Too many: those that are paid go first, then the oldest.
-        val leave = all.sortedBy { !it.isPaid }.take(maxOf(all.size - most, 0))
+        val leave = all.sortedWith(compareBy({ !it.isPaid }, { it.sinceMs })).take(maxOf(all.size - most, 0))
         return copy(
             isWanted = isWanted ?: kept.isWanted,
             addresses = all - leave.toSet(),
