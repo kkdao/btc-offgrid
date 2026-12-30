@@ -52,7 +52,7 @@ broadcasts the transaction and answers with its id. That phone is the
 - **Ask the exit by radio** for fee rates, and whether your send is in a
   block.
 - **Get paid with no internet.** The exit tells the receiver's phone by radio
-  when a payment is in a block, and that phone checks the proof itself.
+  once a payment has two blocks, and that phone checks the proof itself.
 - **Use an exit someone else runs.** An exit answers any sender in reach, and
   its owner can name its radio so you find it first in your list. Then you
   need only one phone and one radio.
@@ -105,9 +105,9 @@ broadcasts the transaction and answers with its id. That phone is the
    signing device, scan it back, and tap **send by radio**.
 
 **Getting paid?** With your radio connected and an exit picked, tap
-**Receive** and answer **yes, tell me**. Your phone buzzes once the payment is
-in a block. The sender does nothing extra and can use any wallet. A payment
-inside a very large transaction, as some exchanges send, is too big to check by
+**Receive** and answer **yes, tell me**. Your phone buzzes once the payment has
+two blocks, and larger ones wait for more. The sender does nothing extra and can
+use any wallet. A payment inside a very large transaction, as some exchanges send, is too big to check by
 radio. It shows in the app as **not checked**, without a buzz.
 
 More detail, and a safe first test on signet, are in the

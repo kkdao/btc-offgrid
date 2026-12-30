@@ -84,20 +84,25 @@ use any wallet, anywhere. The exit needs **Use a bitcoin server** on, as it is
 from the start.
 
 1. Connect your radio and pick the exit, as above.
-2. Tap **Receive** and answer **yes, tell me**. It asks only once.
+2. Tap **Receive** and answer **yes, tell me**. It asks once for each exit you
+   pick, since that exit then knows your address.
 3. Tap **let it run at night**, so Android doesn't stop the app while it waits.
 4. Check the address on your signer and give it to the sender.
 
 | What you see | What it means |
 |---|---|
 | **on the way** | The exit heard of the payment. It is not final: the sender can still take it back |
-| **Received** | It is in a block. Your phone got the proof and checked it itself |
+| **Received** | It is in a block with more on top. Your phone got the proof and checked it itself |
 | **not checked** | The exit says it is in a block, but its transaction is too big to check by radio, as some exchanges send. Your phone doesn't buzz. Check it once you have internet |
-| **did not arrive** | It was on the way and is gone. The sender may have sent it somewhere else |
+| **did not arrive** | The exit's server no longer lists it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else |
 
-Larger payments wait for more blocks: 3 from 0.05 BTC, 6 from 1 BTC. The exit
-and its server see the addresses you ask about. Your phone waits a week for
-each one.
+A payment needs 2 blocks before your phone buzzes, 3 from 0.05 BTC and 6 from
+1 BTC. Very rarely the network drops blocks again, and a phone with no internet
+can't see that. Read your coins again once you have internet.
+
+Your phone waits for three addresses at a time, a week for each. A fourth takes
+the place of one that was paid, or else of the oldest. The exit and its server
+see the addresses you ask about.
 
 ## ⚠️ If no answer comes back
 
