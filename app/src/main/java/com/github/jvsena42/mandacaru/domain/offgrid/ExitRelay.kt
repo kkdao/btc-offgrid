@@ -210,6 +210,8 @@ class ExitRelay(
         val record: Record? = null,
         /** No stamp paid for it, so it waits where the answers to texts do. */
         val isUnpaid: Boolean = false,
+        /** Called once the sending of it ended, or was given up. */
+        val onEnd: () -> Unit = {},
     )
 
     /**
@@ -239,9 +241,10 @@ class ExitRelay(
             is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
             is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
             // Costs what a status does. What becomes of the address is told later, by PaymentWatcher.
-            is OffgridMessage.WatchAsk -> watches?.takeIf { withinRepeats(stateFor(sender)) }
-                ?.answer(sender, message, hasServer = web?.isSwitchedOn == true)
-                ?.let { Answer(OffgridCodec.encode(it), false) }
+            is OffgridMessage.WatchAsk -> watches?.takeIf { withinRepeats(stateFor(sender)) }?.let { list ->
+                list.answer(sender, message, hasServer = web?.isSwitchedOn == true)
+                    ?.let { Answer(OffgridCodec.encode(it), false, onEnd = { list.answered(sender, message) }) }
+            }
             is OffgridMessage.Ask, is OffgridMessage.TxPart, is OffgridMessage.Open -> txAnswer(sender, message)
             else -> null
         }

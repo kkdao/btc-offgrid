@@ -20,9 +20,8 @@ import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
 import com.github.jvsena42.mandacaru.data.offgrid.WatchContact
-import com.github.jvsena42.mandacaru.data.offgrid.WatchedAddress
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
-import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
+import com.github.jvsena42.mandacaru.domain.offgrid.blocksNeeded
 import com.github.jvsena42.mandacaru.presentation.service.PaymentNotifier
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.KeepRunning
 
@@ -56,7 +55,7 @@ internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) 
                 )
                 if (contact == WatchContact.NEW_EXIT) Answers(onAction)
                 if (watch.isFull) Text(stringResource(R.string.watch_full), style = MaterialTheme.typography.bodySmall)
-                WatchedPayments(shown, uiState.history)
+                shown.flatMap { it.payments }.asReversed().forEach { WatchedLine(it) }
                 if (!PaymentNotifier.isOn(LocalContext.current)) {
                     Text(stringResource(R.string.watch_notifications_off), style = MaterialTheme.typography.bodySmall)
                 }
@@ -119,23 +118,33 @@ internal fun WatchHeld(uiState: SendUiState) {
     )
 }
 
-/** The payments to [addresses] the radio brought news of, the newest first, but for those [history] has in a block. */
+/** On the Wallet tab: the payments the radio brought news of, the newest first, until the recent transactions say it all. */
 @Composable
-internal fun WatchedPayments(addresses: List<WatchedAddress>, history: List<HistoryLine>) {
-    addresses.flatMap { it.payments }.filterNot { history.hasInBlock(it) }.asReversed().forEach { WatchedLine(it) }
+internal fun WatchedPayments(uiState: SendUiState) {
+    uiState.watch.addresses.flatMap { it.payments }.filterNot { uiState.hasRead(it) }.asReversed().forEach { WatchedLine(it) }
+    EarlierPayments(uiState)
 }
 
-/** Whether the wallet itself read [payment] in a block: it then shows under the recent transactions, which know more of it. */
-private fun List<HistoryLine>.hasInBlock(payment: WatchedPayment) = any { it.txid == payment.txid && it.height != null }
+/**
+ * Whether the wallet itself read [payment] in a block, so that it shows under the recent
+ * transactions. One that is on the way counts only with all the blocks its amount needs: that it
+ * is not final yet is said nowhere else.
+ */
+private fun SendUiState.hasRead(payment: WatchedPayment): Boolean {
+    val height = history.firstOrNull { it.txid == payment.txid }?.height ?: return false
+    if (payment.stage != PaymentStage.SEEN) return true
+    val tip = (wallet as? SendWallet.Ready)?.summary?.tipHeight ?: return false
+    return tip - height + 1 >= blocksNeeded(payment.sats)
+}
 
 /**
  * The payments of this wallet whose address is not waited for any more. One that the wallet itself
  * read in a block shows under its recent transactions instead.
  */
 @Composable
-internal fun EarlierPayments(uiState: SendUiState) {
-    val earlier = uiState.watch.earlier.filterNot { uiState.history.hasInBlock(it) }
-    earlier.take(EARLIER_SHOWN).forEach { WatchedLine(it) }
+private fun EarlierPayments(uiState: SendUiState) {
+    val earlier = uiState.watch.earlier.filterNot { uiState.hasRead(it) }
+    earlier.take(EARLIER_SHOWN).forEach { WatchedLine(it, isShort = true) }
     val more = earlier.size - EARLIER_SHOWN
     if (more > 0) {
         Text(
@@ -147,7 +156,7 @@ internal fun EarlierPayments(uiState: SendUiState) {
 }
 
 @Composable
-private fun WatchedLine(payment: WatchedPayment) {
+private fun WatchedLine(payment: WatchedPayment, isShort: Boolean = false) {
     val context = LocalContext.current
     val sats = groupSats(payment.sats)
     val (title, note) = when (payment.stage) {
@@ -160,7 +169,8 @@ private fun WatchedLine(payment: WatchedPayment) {
                 payment.blockSeconds * MILLIS,
                 DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME,
             )
-            stringResource(R.string.watch_received, sats) to stringResource(R.string.watch_received_note, time)
+            val note = if (isShort) R.string.watch_received_short else R.string.watch_received_note
+            stringResource(R.string.watch_received, sats) to stringResource(note, time)
         }
     }
     val color = when (payment.stage) {

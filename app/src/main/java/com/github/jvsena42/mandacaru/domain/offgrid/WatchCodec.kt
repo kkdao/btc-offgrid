@@ -16,7 +16,7 @@ internal object WatchCodec {
     private const val MAX_SATS = 21_000_000L * 100_000_000L
     const val NEWS_BYTES = 49
 
-    fun askBytes(ask: OffgridMessage.WatchAsk): Int = KNOWN_OFFSET + (ask.known.size + ask.waiting.size) * Int.SIZE_BYTES
+    fun askBytes(ask: OffgridMessage.WatchAsk): Int = KNOWN_OFFSET + ask.known.size * Long.SIZE_BYTES + ask.waiting.size * Int.SIZE_BYTES
 
     fun encode(ask: OffgridMessage.WatchAsk, out: ByteBuffer): ByteArray {
         require(ask.network in 0..BYTE_MASK) { "Invalid network" }
@@ -24,22 +24,23 @@ internal object WatchCodec {
         require(ask.known.size <= OffgridMessage.WatchAsk.MAX_KNOWN) { "Too many known payments" }
         require(ask.waiting.size <= OffgridMessage.WatchAsk.MAX_WAITING) { "Too many waiting payments" }
         out.put(ask.network.toByte()).put(ask.scriptHash).put(ask.known.size.toByte())
-        (ask.known + ask.waiting).forEach { out.putInt(it) }
+        ask.known.forEach { out.putLong(it) }
+        ask.waiting.forEach { out.putInt(it) }
         return out.array()
     }
 
     fun decodeAsk(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchAsk? {
-        val rest = bytes.size - KNOWN_OFFSET
-        if (rest < 0 || rest % Int.SIZE_BYTES != 0 || sessionId != 0) return null
+        if (bytes.size < KNOWN_OFFSET || sessionId != 0) return null
         val known = bytes[COUNT_OFFSET].toInt() and BYTE_MASK
-        val waiting = rest / Int.SIZE_BYTES - known
-        if (known > OffgridMessage.WatchAsk.MAX_KNOWN || waiting !in 0..OffgridMessage.WatchAsk.MAX_WAITING) return null
-        val read = ByteBuffer.wrap(bytes, KNOWN_OFFSET, rest)
+        val rest = bytes.size - KNOWN_OFFSET - known * Long.SIZE_BYTES
+        val waiting = rest / Int.SIZE_BYTES
+        if (rest % Int.SIZE_BYTES != 0 || known > OffgridMessage.WatchAsk.MAX_KNOWN || waiting !in 0..OffgridMessage.WatchAsk.MAX_WAITING) return null
+        val read = ByteBuffer.wrap(bytes, KNOWN_OFFSET, bytes.size - KNOWN_OFFSET)
         return OffgridMessage.WatchAsk(
             attempt = attempt,
             network = bytes[FIRST].toInt() and BYTE_MASK,
             scriptHash = bytes.copyOfRange(HASH_OFFSET, COUNT_OFFSET),
-            known = List(known) { read.int },
+            known = List(known) { read.long },
             waiting = List(waiting) { read.int },
         )
     }

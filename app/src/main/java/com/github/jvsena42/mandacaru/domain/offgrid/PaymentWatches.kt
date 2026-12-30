@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
  * [MAX_WATCHES], [MAX_PER_SENDER] of one radio. When full, one nobody asked about for
  * [QUIET_MS] makes room; if all are still asked about, a new one gets no answer.
  */
+@OptIn(ExperimentalStdlibApi::class)
 class PaymentWatches(private val nowMs: () -> Long) {
 
     class Watch(val sender: RadioId, val network: OffgridNetwork, val scriptHash: ByteArray) {
@@ -34,11 +35,11 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** How often the server gave no proof for a payment, so that one never keeps the others waiting. */
         val withoutProof = ConcurrentHashMap<String, Int>()
 
-        /** The payments whose proof the receiver has, or was sent: the first bytes of each txid. */
-        val proved: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+        /** The payments whose proof the receiver has, or was sent: [startOf] each txid. */
+        val proved: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
         /** Those of [proved] the receiver itself named, the last [MAX_CONFIRMED]. Read and changed under the list's lock. */
-        internal val confirmed = LinkedHashSet<Int>()
+        internal val confirmed = LinkedHashSet<Long>()
 
         /** The last look got no proof because the hour's data was used up. */
         @Volatile var isHeld = false
@@ -46,8 +47,21 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** The payments known to be too large for the radio: they are not fetched again to say so once more. */
         val tooLarge: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-        /** The payments the receiver shows as not final yet: the first bytes of each txid. */
-        val seen: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+        /**
+         * The payments the receiver shows as not final yet, in hex: the whole txid of one this exit
+         * listed, and only what [markOf] gives of one the receiver named. A sender can make two
+         * transactions with the same mark, so the whole one is compared wherever it is known.
+         */
+        val seen: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Whether the receiver shows [txid] as not final yet. Kept whole from then on. */
+        fun shows(txid: String): Boolean {
+            if (seen.remove(markOf(txid))) seen.add(txid)
+            return txid in seen
+        }
+
+        /** Its answer is on its way to the receiver, and nothing else goes before that. */
+        @Volatile internal var isAnswering = false
 
         /** Why this exit can't watch it, null when it can. */
         @Volatile var trouble: WatchNote? = null
@@ -68,13 +82,21 @@ class PaymentWatches(private val nowMs: () -> Long) {
     /** Watches what [ask] from [sender] names from now on, or says that this exit can't. Null when the list is full. */
     fun answer(sender: RadioId, ask: OffgridMessage.WatchAsk, hasServer: Boolean): OffgridMessage.WatchNews? {
         val network = OffgridNetwork.fromCode(ask.network)?.takeIf { hasServer }
-        if (network != null && !add(sender, network, ask)) return null
+        if (network != null && !add(sender, network, ask, isAnswering = true)) return null
         val note = if (network == null) WatchNote.NO_SERVER else troubleOf(sender, network, ask) ?: WatchNote.WATCHING
         return OffgridMessage.WatchNews(ByteBuffer.wrap(ask.scriptHash).int, note, attempt = ask.attempt, network = ask.network)
     }
 
+    /** The sending of the answer to [ask] ended, whether it arrived or not: its address is looked up now. */
+    fun answered(sender: RadioId, ask: OffgridMessage.WatchAsk) {
+        synchronized(lock) {
+            watches.filter { it.sender == sender && it.scriptHash.contentEquals(ask.scriptHash) }.forEach { it.isAnswering = false }
+        }
+        asked.trySend(Unit)
+    }
+
     /** Watches what [ask] from [sender] names, from now on. False when there is no room for it. */
-    fun add(sender: RadioId, network: OffgridNetwork, ask: OffgridMessage.WatchAsk): Boolean {
+    fun add(sender: RadioId, network: OffgridNetwork, ask: OffgridMessage.WatchAsk, isAnswering: Boolean = false): Boolean {
         synchronized(lock) {
             dropOld()
             val old = watches.firstOrNull { it.isFor(sender, network, ask.scriptHash) }
@@ -91,8 +113,10 @@ class PaymentWatches(private val nowMs: () -> Long) {
             watch.proved.retainAll(watch.confirmed)
             watch.proved.addAll(watch.confirmed)
             // It names all it shows as not final: one this exit forgot, or never heard of, can be gone.
-            watch.seen.retainAll(ask.waiting.toSet())
-            watch.seen.addAll(ask.waiting)
+            val named = ask.waiting.map { it.toHexString() }.toSet()
+            watch.seen.retainAll { markOf(it) in named }
+            watch.seen.addAll(named - watch.seen.map(::markOf).toSet())
+            watch.isAnswering = isAnswering
             watch.attempt = ask.attempt
             watch.askedMs = nowMs()
             synchronized(watch) { watch.dueMs = 0 }
@@ -120,7 +144,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
     /** The ones to look up now. */
     fun due(): List<Watch> = synchronized(lock) {
         dropOld()
-        watches.filter { maxOf(it.dueMs, it.restMs) <= nowMs() }
+        val now = nowMs()
+        watches.filter { maxOf(it.dueMs, it.restMs) <= now && (!it.isAnswering || now - it.askedMs >= ANSWER_MS) }
     }
 
     private fun troubleOf(sender: RadioId, network: OffgridNetwork, ask: OffgridMessage.WatchAsk): WatchNote? =
@@ -144,7 +169,13 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** Far longer than a receiver leaves between two asks. */
         const val KEEP_MS = 2 * 60 * 60 * 1000L
 
-        /** The first four bytes of a txid in its usual hex form. */
-        fun startOf(txid: String): Int = txid.take(Int.SIZE_BYTES * 2).toLong(radix = 16).toInt()
+        /** The longest an answer is waited for before the address is looked up all the same. */
+        private const val ANSWER_MS = 3 * 60 * 1000L
+
+        /** The first eight bytes of a txid in its usual hex form: enough that nobody makes another one like it. */
+        fun startOf(txid: String): Long = txid.take(Long.SIZE_BYTES * 2).hexToLong()
+
+        /** The first four bytes of a txid, in hex: how the receiver names one that is not final yet. */
+        fun markOf(txid: String): String = txid.take(Int.SIZE_BYTES * 2)
     }
 }

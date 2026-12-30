@@ -10,7 +10,7 @@ enum class PaymentStage {
     /** The exit says it is on its way. Nothing is checked, and it can still be taken back. */
     SEEN,
 
-    /** The exit said it was on its way, and then that it is not there any more. */
+    /** It was on its way, and the server of the exit in use does not list it. It can still arrive. */
     GONE,
 
     /** The exit says it is in a block, but its transaction is too large to prove by radio. */

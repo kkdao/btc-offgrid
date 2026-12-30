@@ -202,12 +202,16 @@ class PaymentWatch(
             // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
             val known = state.value.told.filter { it.network == address.network && it.scriptHash == address.scriptHash }
                 .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN).map { PaymentWatches.startOf(it.txid) }
-            val waiting = address.payments.filter { it.stage == PaymentStage.SEEN }
-                .takeLast(OffgridMessage.WatchAsk.MAX_WAITING).map { PaymentWatches.startOf(it.txid) }
+            // Read now: news may have come while the one before was asked about.
+            val waiting = state.value.addresses.firstOrNull { it.isSame(address) }?.payments.orEmpty()
+                .filter { it.stage == PaymentStage.SEEN }.takeLast(OffgridMessage.WatchAsk.MAX_WAITING)
+                .map { PaymentWatches.markOf(it.txid).hexToInt() }
             val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
                 .askWatch(exit, address.scriptHash.hexToByteArray(), known, waiting)
-            // At once: what the exit says while the next one is asked about counts after it.
-            lock.withLock { _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status)) }
+            // An answer was heard with the other news, in the order it came: noted here, it could undo a later word.
+            if (status !is OffgridSender.WatchStatus.Answered) {
+                lock.withLock { _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status)) }
+            }
             address.scriptHash
         }
         val contact = if (answers.isEmpty()) {
@@ -265,7 +269,7 @@ class PaymentWatch(
             val addresses = state.addresses.map {
                 when {
                     it.network != now || !it.scriptHash.startsWith(start) -> it
-                    news.note == WatchNote.GONE -> it.without(PaymentWatches.startOf(txid))
+                    news.note == WatchNote.GONE -> it.without(txid)
                     else -> it.with(WatchedPayment(txid, news.sats, stage))
                 }
             }
@@ -316,12 +320,13 @@ class PaymentWatch(
         return if (leaves == null) this else copy(payments = others - leaves + payment)
     }
 
-    /** With the payment on the way whose txid begins with [start] as gone. It means nothing about any other. */
-    private fun WatchedAddress.without(start: Int): WatchedAddress = copy(
-        payments = payments.map {
-            if (it.stage == PaymentStage.SEEN && PaymentWatches.startOf(it.txid) == start) it.copy(stage = PaymentStage.GONE) else it
-        },
-    )
+    /** With the payment on the way that has [txid], or only that mark of it, as gone. It means nothing about any other. */
+    private fun WatchedAddress.without(txid: String): WatchedAddress {
+        val mark = PaymentWatches.markOf(txid)
+        val isMark = txid.drop(mark.length).all { it == '0' }
+        fun isIt(other: String) = other == txid || (isMark && other.startsWith(mark))
+        return copy(payments = payments.map { if (it.stage == PaymentStage.SEEN && isIt(it.txid)) it.copy(stage = PaymentStage.GONE) else it })
+    }
 
     /** Those still waited for. One from a clock that was ahead, or years behind, counts from now. */
     private fun current(addresses: List<WatchedAddress>): List<WatchedAddress> {

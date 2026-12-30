@@ -94,7 +94,7 @@ from the start.
 | **on the way** | The exit heard of the payment. It is not final: the sender can still take it back |
 | **Received** | It is in a block with more on top. Your phone got the proof and checked it itself |
 | **not checked** | The exit says it is in a block, but its transaction is too big to check by radio, as some exchanges send. Your phone doesn't buzz. Check it once you have internet |
-| **did not arrive** | The exit's server no longer lists it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else |
+| **may not arrive** | The exit's server does not list it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else. It can still arrive |
 
 A payment needs 2 blocks before your phone buzzes, 3 from 0.05 BTC and 6 from
 1 BTC. Very rarely the network drops blocks again, and a phone with no internet

@@ -29,6 +29,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.WatchedAddress
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
 import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
+import com.github.jvsena42.mandacaru.data.wallet.WalletSummary
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.theme.MandacaruTheme
 import org.junit.Assert.assertEquals
@@ -47,14 +48,13 @@ class PaymentWatchCardTest {
     private val actions = mutableListOf<SendAction>()
     private var state by mutableStateOf(SendUiState())
 
-    private fun show(first: SendUiState) {
+    private fun show(first: SendUiState, isWalletTab: Boolean = false) {
         state = first
         composeRule.setContent {
             MandacaruTheme {
                 Surface {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        ReceiveWatch(state) { actions.add(it) }
-                        EarlierPayments(state)
+                        if (isWalletTab) WatchedPayments(state) else ReceiveWatch(state) { actions.add(it) }
                     }
                 }
             }
@@ -104,7 +104,8 @@ class PaymentWatchCardTest {
         composeRule.onNodeWithText("Received", substring = true).assertDoesNotExist()
         keep("seen")
         state = watching(WatchContact.WATCHING, seen.copy(stage = PaymentStage.GONE))
-        composeRule.onNodeWithText("did not arrive", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("may not arrive", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("It can still arrive", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Received", substring = true).assertDoesNotExist()
         keep("gone")
         state = watching(WatchContact.WATCHING, seen.copy(stage = PaymentStage.PROVED, blockSeconds = 1_798_000_000))
@@ -119,18 +120,28 @@ class PaymentWatchCardTest {
         val told = List(7) { ToldPayment("w", OffgridNetwork.SIGNET, "tb1qold", "ef".repeat(32), "%064x".format(it), 10_000L + it, 1_798_000_000L + it) }
         val waiting = HistoryLine(told.last().txid, 0, told.last().sats, null, null, null)
         val earlier = asked.copy(watch = PaymentWatchState(isWanted = true, told = told), history = listOf(waiting))
-        show(earlier)
+        show(earlier, isWalletTab = true)
         composeRule.onAllNodesWithTag("item_watched_payment").assertCountEquals(5)
         composeRule.onNodeWithText("Received ${groupSats(10_006)}", substring = true).assertExists()
         composeRule.onNodeWithText("And 2 more received earlier", substring = true).assertExists()
         keep("earlier")
         state = earlier.copy(history = listOf(waiting.copy(height = 5)))
         composeRule.onNodeWithText("Received ${groupSats(10_006)}", substring = true).assertDoesNotExist()
-        // The same for an address still waited for, where the exit's word is older than what the wallet read.
-        val seen = WatchedPayment(waiting.txid, 10_006, PaymentStage.SEEN)
-        state = watching(WatchContact.WATCHING, seen).copy(history = listOf(waiting))
+    }
+
+    /** The exit's word can be older than what the wallet read, yet one block does not make a large payment final. */
+    @Test
+    fun aPaymentReadInItsFirstBlockIsStillNotFinal() {
+        val seen = WatchedPayment("cd".repeat(32), 100_000_000, PaymentStage.SEEN)
+        fun read(height: Long?, tip: Long) = watching(WatchContact.WATCHING, seen).copy(
+            history = listOf(HistoryLine(seen.txid, 0, seen.sats, null, height, null)),
+            wallet = SendWallet.Ready(WalletSummary(seen.sats, 0, 1, tip), hasKeyOrigin = true),
+        )
+        show(read(height = null, tip = 104), isWalletTab = true)
         composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
-        state = watching(WatchContact.WATCHING, seen).copy(history = listOf(waiting.copy(height = 5)))
+        state = read(height = 100, tip = 104)
+        composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
+        state = read(height = 100, tip = 105)
         composeRule.onNodeWithText("Not final yet", substring = true).assertDoesNotExist()
     }
 

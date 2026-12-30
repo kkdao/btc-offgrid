@@ -72,9 +72,9 @@ class PaymentWatchTest {
 
     /** A bitcoin server that knows [payments], each in a chain of its own. */
     private class Server : ExitWeb {
-        class Payment(val tx: ByteArray, var blocks: Int, val script: ByteArray = SCRIPT) {
+        class Payment(val tx: ByteArray, var blocks: Int, val script: ByteArray = SCRIPT, chain: List<ByteArray>? = null) {
             val txid = TestChain.doubleSha(tx).reversedArray().toHexString()
-            val chain = TestChain.over(tx, PaymentProof.MAX_HEADERS)
+            val chain = chain ?: TestChain.over(tx, PaymentProof.MAX_HEADERS)
         }
 
         val payments = mutableListOf<Payment>()
@@ -1095,6 +1095,85 @@ class PaymentWatchTest {
             setOf(WatchedPayment(payment.txid, 10_000, PaymentStage.GONE), WatchedPayment(higherFee.txid, 9_900, PaymentStage.SEEN)),
             watch.payments().toSet(),
         )
+    }
+
+    @Test
+    fun `a replacement made to begin with the same bytes hides nothing`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        val byMark = HashMap<String, Server.Payment>()
+        var first: Server.Payment? = null
+        var second: Server.Payment? = null
+        for (seed in generateSequence(0) { it + 1 }) {
+            val made = TestChain.pay(SCRIPT, 1_000L + seed)
+            val txid = TestChain.doubleSha(made).reversedArray().toHexString()
+            val before = byMark.put(PaymentWatches.markOf(txid), Server.Payment(made, 0, chain = emptyList())) ?: continue
+            first = before
+            second = Server.Payment(made, 0, chain = emptyList())
+            break
+        }
+        server.payments += first!!
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(listOf(first.txid), watch.payments().map { it.txid })
+        // Also when the exit only knows what the phone named in between.
+        watch.wake()
+        advanceTimeBy(MINUTES_5)
+        server.payments.clear()
+        server.payments += second!!
+        advanceTimeBy(MINUTES_5)
+        assertEquals(
+            listOf(first.txid to PaymentStage.GONE, second.txid to PaymentStage.SEEN),
+            watch.payments().map { it.txid to it.stage },
+        )
+    }
+
+    @Test
+    fun `many small payments that wait never hold back one that is final`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        repeat(40) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 546, seed = it), blocks = 0) }
+        watch.want()
+        advanceTimeBy(HOURS_3 / 2)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        advanceTimeBy(MINUTES_5)
+        assertEquals(listOf(10_000L), watch.buzzes().map { it.sats })
+        advanceTimeBy(HOURS_3)
+        val seen = exitRadio.sent.count { (OffgridCodec.decode(it.second) as? OffgridMessage.WatchNews)?.note == WatchNote.SEEN }
+        assertEquals("each is told once", OffgridMessage.WatchAsk.MAX_WAITING, seen)
+    }
+
+    @Test
+    fun `a word of trouble never comes before a slow answer`() = runTest {
+        join()
+        val straight = exitRadio.onSend
+        var slowMs = 60_000L
+        exitRadio.onSend = { to, bytes ->
+            val news = OffgridCodec.decode(bytes) as? OffgridMessage.WatchNews
+            if (news?.note == WatchNote.WATCHING) kotlinx.coroutines.delay(slowMs)
+            straight(to, bytes)
+        }
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        server.isUsedUp = true
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(WatchContact.SERVER_AWAY, watch.state.value.contact)
+
+        // An answer that never ends holds up the looks for a few minutes only.
+        slowMs = HOURS_3
+        server.asked = 0
+        watch.watch("wallet", network, "another", OTHER_SCRIPT)
+        advanceTimeBy(60_000)
+        assertEquals(0, server.asked)
+        advanceTimeBy(MINUTES_5)
+        assertTrue(server.asked > 0)
     }
 
     @Test

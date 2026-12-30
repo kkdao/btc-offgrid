@@ -70,6 +70,7 @@ class ExitRunner(
             // reach the node. Only the other answers share the few places.
             val place = placeFor(answer, message.from, textAnswers, payerAnswers, extraAnswers)
             if (!answer.isFirst && place == null) {
+                answer.onEnd()
                 log.add("Exit: too many answers waiting, this one was dropped")
                 return@collect
             }
@@ -82,6 +83,7 @@ class ExitRunner(
                     extra?.join()
                 } finally {
                     place?.invoke()
+                    answer.onEnd()
                 }
             }
         }

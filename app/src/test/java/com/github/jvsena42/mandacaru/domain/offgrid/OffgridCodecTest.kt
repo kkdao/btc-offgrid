@@ -292,18 +292,26 @@ class OffgridCodecTest {
 
     @Test
     fun `a watch ask is read only inside a stamp, and damaged ones are dropped`() {
-        val ask = OffgridMessage.WatchAsk(9, 2, ByteArray(32) { it.toByte() }, known = listOf(-1, 7), waiting = listOf(3))
+        val ask = OffgridMessage.WatchAsk(9, 2, ByteArray(32) { it.toByte() }, known = listOf(-1L, 7L), waiting = listOf(3))
         val stamped = OffgridCodec.encode(OffgridMessage.Stamped(ask, OffgridMessage.Stamp(time = 1_798_000_000, nonce = 5)))
         val back = (OffgridCodec.decode(stamped) as OffgridMessage.Stamped).ask as OffgridMessage.WatchAsk
-        assertEquals(listOf<Any>(9, 2, listOf(-1, 7), listOf(3)), listOf(back.attempt, back.network, back.known, back.waiting))
+        assertEquals(listOf<Any>(9, 2, listOf(-1L, 7L), listOf(3)), listOf(back.attempt, back.network, back.known, back.waiting))
         assertArrayEquals(ask.scriptHash, back.scriptHash)
         assertThrows(IllegalArgumentException::class.java) { OffgridCodec.encode(ask) }
-        val (known, waiting) = List(OffgridMessage.WatchAsk.MAX_KNOWN) { it } to List(OffgridMessage.WatchAsk.MAX_WAITING) { -it }
+        val (known, waiting) = List(OffgridMessage.WatchAsk.MAX_KNOWN) { it.toLong() } to List(OffgridMessage.WatchAsk.MAX_WAITING) { -it }
         val largest = OffgridMessage.WatchAsk(9, 2, ByteArray(32), known, waiting)
         val bytes = OffgridCodec.encode(OffgridMessage.Stamped(largest, OffgridMessage.Stamp(1_798_000_000, 5)))
         assertTrue("${bytes.size}", bytes.size <= TxChunker.MESH_MESSAGE_BYTES)
         val whole = (OffgridCodec.decode(bytes) as OffgridMessage.Stamped).ask as OffgridMessage.WatchAsk
         assertEquals(known to waiting, whole.known to whole.waiting)
+        // More than there may be of each, and a count that is not there.
+        assertThrows(IllegalArgumentException::class.java) {
+            OffgridCodec.encode(OffgridMessage.Stamped(OffgridMessage.WatchAsk(9, 2, ByteArray(32), known + 1), OffgridMessage.Stamp(1_798_000_000, 5)))
+        }
+        for (count in 0..255) {
+            val read = OffgridCodec.decode(bytes.copyOf().also { it[40] = count.toByte() }) as? OffgridMessage.Stamped
+            assertEquals("$count", count == known.size, read?.ask is OffgridMessage.WatchAsk)
+        }
         for (cut in 1 until stamped.size) OffgridCodec.decode(stamped.copyOf(cut))?.let { short ->
             // Four bytes less is an ask that names one payment less, whole in itself but for its stamp.
             assertTrue("$cut", (stamped.size - cut) % 4 == 0 && (short as OffgridMessage.Stamped).ask is OffgridMessage.WatchAsk)

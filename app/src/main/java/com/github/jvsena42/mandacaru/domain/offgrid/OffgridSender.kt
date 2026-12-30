@@ -366,7 +366,7 @@ class OffgridSender(
      * Asks [exit] to watch the address with [scriptHash] and to tell this radio of its payments,
      * but for those that start with [known], and to say when one that starts with [waiting] is gone. It exists only stamped, so no plain ask follows.
      */
-    suspend fun askWatch(exit: RadioId, scriptHash: ByteArray, known: List<Int>, waiting: List<Int>): WatchStatus {
+    suspend fun askWatch(exit: RadioId, scriptHash: ByteArray, known: List<Long>, waiting: List<Int>): WatchStatus {
         val attempt = newAttempt()
         val address = java.nio.ByteBuffer.wrap(scriptHash).int
         return coroutineScope {

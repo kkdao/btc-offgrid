@@ -465,7 +465,7 @@
     <string name="receive_copy">copy address</string>
     <string name="receive_from_key">Receive address number %1$d of key %2$s. It stays the same until a payment to it is read.</string>
     <string name="receive_from_no_key">Receive address number %1$d. It stays the same until a payment to it is read.</string>
-    <string name="watch_question">Hear when you are paid, with no internet? The exit watches this address and sends you the news by radio. The exit and the bitcoin server it uses will then know this address and what it gets.</string>
+    <string name="watch_question">Hear when you are paid, with no internet? The exit watches the addresses you show here and sends you the news by radio. The exit and the bitcoin server it uses will then know them and what they get.</string>
     <string name="watch_yes">yes, tell me</string>
     <string name="watch_no">no</string>
     <string name="watch_start">tell me by radio when I am paid</string>
@@ -493,12 +493,13 @@
     <string name="watch_keep_running_done">Android lets this app wait in the background.</string>
     <string name="watch_seen">%1$s sats on the way</string>
     <string name="watch_seen_note">Not final yet. The sender can still take it back.</string>
-    <string name="watch_gone">%1$s sats did not arrive</string>
-    <string name="watch_gone_note">It was on the way, and the exit\'s bitcoin server no longer lists it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else.</string>
+    <string name="watch_gone">%1$s sats may not arrive</string>
+    <string name="watch_gone_note">It was on the way, and this exit\'s bitcoin server does not list it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else. It can still arrive, and this phone then tells you.</string>
     <string name="watch_too_large">%1$s sats, not checked</string>
     <string name="watch_too_large_note">The exit says it is in a block. It is too big to check by radio, so check it once you have internet.</string>
     <string name="watch_received">Received %1$s sats</string>
     <string name="watch_received_note">In a block from %1$s with more on top. This phone checked it. Very rarely the network drops such blocks, so read your coins again once you have internet.</string>
+    <string name="watch_received_short">In a block from %1$s, checked by this phone.</string>
     <string name="watch_channel">Payments you receive</string>
     <string name="watch_channel_description">Tells you when a payment to an address you gave out is in the blocks</string>
     <string name="watch_notification_title">You received %1$s sats</string>

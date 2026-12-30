@@ -21,9 +21,10 @@ import java.nio.ByteBuffer
  * - Result: a status byte. 0 is followed by the 32 byte txid; any other value is a
  *   [RelayError] code followed by a short UTF-8 text.
  * - Open: the part count and the network code. It exists only stamped.
- * - Watch ask: the network code, the 32 byte hash of a script, then four bytes for each payment
- *   already known. It exists only stamped. Watch news: a [WatchNote] code, the 32 byte txid and
- *   the amount in sats (eight bytes). Proof part: laid out as a transaction part. Builds before
+ * - Watch ask: the network code, the 32 byte hash of a script, how many payments are already known
+ *   and eight bytes for each, then four bytes for each that is not final yet. It exists only
+ *   stamped. Watch news: a [WatchNote] code, the network code, the 32 byte txid and the amount in
+ *   sats (eight bytes). Proof part: laid out as a transaction part. Builds before
  *   these drop them unread.
  *
  * A stamped ask is an open, ask, status ask, confirm ask or watch ask with format version 3 in its first
