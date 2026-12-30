@@ -1061,7 +1061,7 @@ class PaymentWatchTest {
         assertTrue("it did say so", sent.any { it is OffgridMessage.WatchNews && it.note == WatchNote.SERVER_AWAY })
         assertTrue(sent.none { it is OffgridMessage.ProofPart })
         val words = sent.size
-        assertTrue("$words", words <= PaymentWatcher.WORDS_FOR_EACH)
+        assertTrue("$words", words <= PaymentWatcher.STATE_WORDS_FOR_EACH)
         // As large as they get: it needs nearly all that payments may take in an hour.
         val large = Server.Payment(TestChain.pay(SCRIPT, *LongArray(120) { 1_000 }), blocks = 2).also { server.payments += it }
         advanceTimeBy(MINUTES_5)
@@ -1146,6 +1146,60 @@ class PaymentWatchTest {
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertTrue(10_000L in watch.buzzes().map { it.sats })
+    }
+
+    @Test
+    fun `one failed fetch does not put a payment behind many small ones`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        repeat(60) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 546, seed = it), blocks = 3) }
+        val real = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2).also { server.payments += it }
+        val right = server.proof
+        var fails = 1
+        server.proof = { if (it === real && fails-- > 0) ByteArray(1) else right(it) }
+        watch.want()
+        advanceTimeBy(MINUTES_5 * 3)
+        assertEquals(10_000L, watch.buzzes().first().sats)
+    }
+
+    @Test
+    fun `a payment without a proof does not hold back the others`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        val broken = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2).also { server.payments += it }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 546), blocks = 2)
+        val right = server.proof
+        server.proof = { if (it === broken) ByteArray(1) else right(it) }
+        watch.want()
+        advanceTimeBy(HOURS_3 / 3)
+        assertEquals(listOf(546L), watch.buzzes().map { it.sats })
+    }
+
+    @Test
+    fun `words about the server take no room of the words about payments`() = runTest {
+        val notes = mutableListOf<WatchNote>()
+        exitRadio.onSend = { _, bytes -> SendResult.Delivered.also { (OffgridCodec.decode(bytes) as? OffgridMessage.WatchNews)?.let { notes += it.note } } }
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        val scripts = listOf(SCRIPT, OTHER_SCRIPT, THIRD_SCRIPT)
+        scripts.forEach { watches.add(RECEIVER, REGTEST, askOf(it)) }
+        repeat(2) {
+            server.isDown = true
+            advanceTimeBy(MINUTES_5 * 8 / 5)
+            server.isDown = false
+            advanceTimeBy(MINUTES_5 * 4 / 5)
+        }
+        assertEquals(PaymentWatcher.STATE_WORDS_FOR_EACH, notes.size)
+        for (raised in 0..2) {
+            server.payments.clear()
+            scripts.forEach { server.payments += Server.Payment(TestChain.pay(it, 10_000L - raised), 0, it) }
+            advanceTimeBy(MINUTES_5)
+        }
+        assertEquals(9 to 6, notes.count { it == WatchNote.SEEN } to notes.count { it == WatchNote.GONE })
     }
 
     @Test
