@@ -46,6 +46,12 @@ sealed interface PaymentsLookup {
     data object TooLong : PaymentsLookup
 
     data object NoServer : PaymentsLookup
+
+    /** The server is there, but its list did not come or can't be read. */
+    data object Unread : PaymentsLookup
+
+    /** Not asked: this hour's long answers are used up. */
+    data object UsedUp : PaymentsLookup
 }
 
 sealed interface ProofLookup {

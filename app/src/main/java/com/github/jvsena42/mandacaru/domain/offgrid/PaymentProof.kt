@@ -13,12 +13,15 @@ fun scriptHashOf(script: ByteArray): ByteArray = MessageDigest.getInstance("SHA-
  * after it. The exit sends its proof only then, and the receiver counts the blocks itself.
  */
 fun blocksNeeded(sats: Long): Int = when {
-    sats < SMALL_SATS -> 1
+    sats < SMALL_SATS -> FEWEST_BLOCKS
     sats < LARGE_SATS -> SOME_BLOCKS
     else -> PaymentProof.MAX_HEADERS
 }
 
-/** 0.05 bitcoin. A made up block costs its miner far more than this. */
+/** One block alone may lose against another of the same height. That it also got a block on top is very rare. */
+private const val FEWEST_BLOCKS = 2
+
+/** 0.05 bitcoin. Two made up blocks cost their miner far more than this. */
 private const val SMALL_SATS = 5_000_000L
 
 /** One bitcoin. */
@@ -36,7 +39,8 @@ private const val SOME_BLOCKS = 3
  * a real block earns. On the test networks a header takes little work, so there a proof can be
  * made up, and the coins have no value.
  *
- * It does not say that the block is in the longest chain, nor its height.
+ * It does not say that the block is in the longest chain, nor its height: a block that lost has
+ * the same proof. [blocksNeeded] is at least two for that, and the app says what is left of it.
  */
 object PaymentProof {
     const val HEADER_BYTES = 80

@@ -19,8 +19,8 @@ import com.github.jvsena42.mandacaru.domain.offgrid.WatchNote
 import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,56 +55,82 @@ class PaymentWatch(
 ) {
     private val lock = Mutex()
 
-    /** What is kept, null until it was read. Nothing is written over it before. */
+    /** False until what is kept was read. Nothing is written over it before. */
+    private var isLoaded = false
+
+    /** What was last saved whole, null when that is not known: the next change then saves in any case. */
     private var saved: String? = null
     private val _state = MutableStateFlow(PaymentWatchState())
     val state: StateFlow<PaymentWatchState> = _state.asStateFlow()
 
-    /** A payment this phone just proved, each one once. */
-    private val _received = Channel<WatchedPayment>(Channel.UNLIMITED)
-    val received: ReceiveChannel<WatchedPayment> = _received
-
     private val woken = Channel<Unit>(Channel.CONFLATED)
 
     /** Reads what was kept, once. False when it can't be read now: whether there is something to wait for is then not known. */
-    suspend fun load(): Boolean = lock.withLock { loadNow() }
+    suspend fun load(): Boolean = lock.withLock {
+        loadNow()
+        save()
+        isLoaded
+    }
 
-    private suspend fun loadNow(): Boolean {
-        if (saved != null) return true
+    private suspend fun loadNow() {
+        if (isLoaded) return
         val text = runSuspendCatching { preferences.getString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, "") }.getOrElse {
             log.add("Receiver: this phone could not read what it waits for")
-            return false
+            return
         }
+        isLoaded = true
         saved = text
         val kept = PaymentWatchState.read(text)
         _state.value = _state.value.over(kept.copy(addresses = current(kept.addresses)), MAX_ADDRESSES)
-        return true
     }
 
-    /** Whether the user wants to be told. A no lets go of every address. */
-    suspend fun setWanted(isWanted: Boolean) = change {
-        it.copy(isWanted = isWanted, addresses = if (isWanted) it.addresses else emptyList(), contact = WatchContact.ASKING)
+    /** Whether the user wants to be told. A yes counts for the exit picked now, a no lets go of every address. */
+    suspend fun setWanted(isWanted: Boolean) {
+        val exit = if (isWanted) runSuspendCatching { exitId.first() }.getOrNull()?.stored() else null
+        change {
+            val addresses = if (isWanted) it.addresses else emptyList()
+            it.copy(isWanted = isWanted, exit = exit, addresses = addresses, contact = WatchContact.ASKING)
+        }
+    }
+
+    /**
+     * Tells each payment this phone proved with [how], and notes it as told only after that. One
+     * that was proved right before the phone died is told at the next start.
+     */
+    suspend fun tell(how: (ToldPayment) -> Unit) {
+        state.map { s -> s.told.filter { !it.isTold } }.distinctUntilChanged().collect { waiting ->
+            for (payment in waiting) {
+                runCatching { how(payment) }.onFailure { log.add("Receiver: this phone could not show a payment") }
+                change { s -> s.copy(told = s.told.map { if (it.isSame(payment)) it.copy(isTold = true) else it }) }
+            }
+        }
     }
 
     /** Waits for payments to [address], which pays [script]. For one already waited for the time starts again. */
     suspend fun watch(wallet: String, network: OffgridNetwork, address: String, script: ByteArray) = change { state ->
         val hash = scriptHashOf(script).toHexString()
+        val shown = WatchedAddress(wallet, network, address, hash, nowMs())
         if (state.isWanted != true) return@change state
-        if (state.addresses.any { it.network == network && it.scriptHash == hash }) {
-            val shownAgain = state.addresses.map { if (it.network == network && it.scriptHash == hash) it.copy(sinceMs = nowMs()) else it }
-            return@change state.copy(addresses = shownAgain)
+        if (state.addresses.any { it.isSame(shown) }) {
+            return@change state.copy(addresses = state.addresses.map { if (it.isSame(shown)) it.copy(sinceMs = shown.sinceMs) else it })
         }
         // Full: one that is paid goes first, then the oldest.
         val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.first() }
         state.copy(
-            addresses = state.addresses.filter { it != leaves } + WatchedAddress(wallet, network, address, hash, nowMs()),
+            addresses = state.addresses.filter { it != leaves } + shown,
             contact = WatchContact.ASKING,
         )
     }
 
-    /** Lets go of the addresses of a wallet removed from this phone. */
+    /**
+     * Lets go of the addresses of a wallet removed from this phone. Which of them were paid stays,
+     * as hashes: loaded again, the wallet must not give one out a second time.
+     */
     suspend fun forget(wallet: String) = change { state ->
-        state.copy(addresses = state.addresses.filter { it.wallet != wallet }, told = state.told.filter { it.wallet != wallet })
+        state.copy(
+            addresses = state.addresses.filter { it.wallet != wallet },
+            told = state.told.map { if (it.wallet == wallet) it.copy(address = "", isTold = true) else it },
+        )
     }
 
     /** Lets go of the addresses that were waited for long enough. */
@@ -116,7 +143,7 @@ class PaymentWatch(
 
     /** Asks and listens until cancelled. */
     suspend fun run(): Unit = coroutineScope {
-        load()
+        while (!load()) delay(READ_AGAIN_MS)
         val picked = MutableStateFlow<RadioId?>(null)
         val parts = TxReassembler(nowMs = nowMs)
         launch(start = CoroutineStart.UNDISPATCHED) { exitId.collect { picked.value = it } }
@@ -124,12 +151,16 @@ class PaymentWatch(
             link.incomingFromExit.collect { if (it.encrypted && it.from == picked.value) hear(it, parts) }
         }
         // Payments that come in change the state too, and must not start the asking over.
-        val asked = state.map { s -> if (s.isBusy) s.addresses.map { it.scriptHash } else emptyList() }.distinctUntilChanged()
+        val asked = state.map { s -> if (s.isBusy) s.addresses.map { it.network to it.scriptHash } to s.exit else null }
+            .distinctUntilChanged()
         combine(asked, picked, link.state.map { it == RadioState.Connected }.distinctUntilChanged(), ::Triple)
-            .collectLatest { (hashes, exit, isConnected) ->
+            .collectLatest { (wanted, exit, isConnected) ->
                 when {
-                    hashes.isEmpty() -> Unit
+                    wanted == null -> Unit
                     exit == null -> setContact(WatchContact.NO_EXIT)
+                    // The yes came before any exit was picked: it counts for this one, and starts this over.
+                    wanted.second == null -> change { if (it.exit == null) it.copy(exit = exit.stored()) else it }
+                    wanted.second != exit.stored() -> setContact(WatchContact.NEW_EXIT)
                     !isConnected -> setContact(WatchContact.NO_RADIO)
                     else -> keepAsking(exit)
                 }
@@ -149,14 +180,20 @@ class PaymentWatch(
     /** Asks for every address of the network in use now, and says how it went. */
     private suspend fun askAll(exit: RadioId): WatchContact {
         val now = runSuspendCatching { network() }.getOrNull() ?: return WatchContact.NO_ANSWER
+        lock.withLock { _state.value = _state.value.copy(network = now) }
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
-            val known = state.value.told.filter { it.scriptHash == address.scriptHash }.takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
-            OffgridSender(link, now).askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
+            // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
+            val known = state.value.told.filter { it.wallet == address.wallet && it.scriptHash == address.scriptHash }
+                .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
+            OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
+                .askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
         }
         val notes = answers.map { (it as? OffgridSender.WatchStatus.Answered)?.note }
         val contact = when {
+            notes.isEmpty() -> WatchContact.OTHER_NETWORK
             notes.any { it == null } -> WatchContact.NO_ANSWER
             WatchNote.NO_SERVER in notes -> WatchContact.NO_SERVER
+            WatchNote.UNABLE in notes -> WatchContact.UNABLE
             else -> WatchContact.WATCHING
         }
         if (answers.isNotEmpty()) log.add("Receiver: asked the exit to watch ${answers.size}, ${contact.name.lowercase().replace('_', ' ')}")
@@ -168,16 +205,18 @@ class PaymentWatch(
             is OffgridMessage.WatchNews -> hearNews(heard)
             is OffgridMessage.ProofPart -> {
                 val whole = parts.accept(message.from, heard.part) as? TxReassembler.Outcome.Complete ?: return
-                hearProof(whole.rawTx)
+                hearProof(whole.rawTx, whole.network)
             }
             else -> Unit
         }
     }
 
     private suspend fun hearNews(news: OffgridMessage.WatchNews) {
+        val now = networkOf(news.network) ?: return
         val stage = when (news.note) {
             WatchNote.WATCHING -> return
             WatchNote.NO_SERVER -> return setContact(WatchContact.NO_SERVER)
+            WatchNote.UNABLE -> return setContact(WatchContact.UNABLE)
             WatchNote.SEEN -> PaymentStage.SEEN
             WatchNote.GONE -> PaymentStage.GONE
             WatchNote.TOO_LARGE -> PaymentStage.TOO_LARGE
@@ -185,16 +224,19 @@ class PaymentWatch(
         val start = news.sessionId.toHexString()
         val payment = WatchedPayment(news.txid.toHexString(), news.sats, stage)
         change { state ->
-            state.copy(addresses = state.addresses.map { if (it.scriptHash.startsWith(start)) it.with(payment) else it })
+            state.copy(addresses = state.addresses.map { if (it.network == now && it.scriptHash.startsWith(start)) it.with(payment) else it })
         }
     }
 
-    /**
-     * Only for an address of the network in use: test coins must not pass for bitcoin after a
-     * switch. The next ask on that network does not name the payment, so its proof comes again.
-     */
-    private suspend fun hearProof(bytes: ByteArray) {
-        val now = runSuspendCatching { network() }.getOrNull()
+    /** The network in use, when that is the one with [code]: test coins never pass for others, or for bitcoin, after a switch. */
+    private suspend fun networkOf(code: Int): OffgridNetwork? {
+        val now = runSuspendCatching { network() }.getOrNull()?.takeIf { it.code == code }
+        if (now == null) log.add("Receiver: news of a payment on another network, ignored")
+        return now
+    }
+
+    private suspend fun hearProof(bytes: ByteArray, code: Int) {
+        val now = networkOf(code) ?: return
         var isNew = false
         change { state ->
             var told = state.told
@@ -202,12 +244,13 @@ class PaymentWatch(
                 if (address.network != now) return@map address
                 val proved = PaymentProof.check(bytes, address.scriptHash.hexToByteArray(), address.network) ?: return@map address
                 val payment = WatchedPayment(proved.txid, proved.sats, PaymentStage.PROVED, proved.timeSeconds)
-                if (told.none { it.txid == payment.txid && it.scriptHash == address.scriptHash }) {
-                    isNew = true
-                    // Before it is saved: a phone that dies while it saves tells it again.
-                    _received.trySend(payment)
-                    told = told + ToldPayment(address.wallet, address.address, address.scriptHash, payment.txid)
-                }
+                val paid = ToldPayment(
+                    address.wallet, address.network, address.address, address.scriptHash, payment.txid, payment.sats, payment.blockSeconds,
+                )
+                val before = told.firstOrNull { it.isSame(paid) }
+                if (before == null) isNew = true
+                // One that comes again is not told again, but goes last: the next ask then names it.
+                told = told.filter { it !== before } + (before ?: paid)
                 address.with(payment)
             }
             state.copy(addresses = addresses, told = told.takeLast(MAX_TOLD))
@@ -239,14 +282,18 @@ class PaymentWatch(
     /** Changes the state and keeps it. One that can't be saved holds until the app ends. */
     private suspend fun change(how: (PaymentWatchState) -> PaymentWatchState) = lock.withLock {
         loadNow()
-        val after = how(_state.value)
-        _state.value = after
-        val text = after.stored()
-        if (saved != null && text != saved) {
-            runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, text) }
-                .onSuccess { saved = text }
-                .onFailure { log.add("Receiver: this phone could not save what it waits for") }
-        }
+        _state.value = how(_state.value)
+        save()
+    }
+
+    /** Saves what changed, or what an earlier try did not save for sure. */
+    private suspend fun save() {
+        val text = _state.value.stored()
+        if (!isLoaded || text == saved) return
+        saved = null
+        runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, text) }
+            .onSuccess { saved = text }
+            .onFailure { log.add("Receiver: this phone could not save what it waits for") }
     }
 
     companion object {
@@ -263,5 +310,9 @@ class PaymentWatch(
         /** How long until an exit that watches is asked again. */
         const val AGAIN_MS = 30 * 60 * 1000L
         const val AFTER_NO_ANSWER_MS = 3 * 60 * 1000L
+
+        /** How long an exit has to answer: three messages before it, a minute each. */
+        private const val ANSWER_MS = 3 * 60 * 1000L
+        const val READ_AGAIN_MS = 60 * 1000L
     }
 }

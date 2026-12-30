@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.Request
@@ -246,41 +247,105 @@ class MempoolCheck(
         val switch = readSwitch()
         val prefix = switch.prefix(network)
         if (!switch.on || prefix == null) return PaymentsLookup.NoServer
-        val body = call(large("$prefix/scripthash/${scriptHash.toHexString()}/txs"), switch.proxy) ?: return null
-        val found = PaymentLookups.parse(body, scriptHash)
-            ?: return if (body.length >= LARGE_BODY_BYTES) PaymentsLookup.TooLong else null
-        if (found.payments.none { it.height > 0 }) return found
-        val tip = call(plain("$prefix/blocks/tip/height"), switch.proxy)?.trim()?.toIntOrNull() ?: return null
+        // Before the list, which can be long: with no height it would be fetched for nothing.
+        val tip = watchCall(switch, "$prefix/blocks/tip/height")?.trim()?.toIntOrNull() ?: return null
+        val list = "$prefix/scripthash/${scriptHash.toHexString()}/txs"
+        if (!allowance.hasRoom()) return PaymentsLookup.UsedUp
+        val first = watchCall(switch, list, isLong = true) ?: return PaymentsLookup.Unread
+        val page = PaymentLookups.parse(first, scriptHash)
+            ?: return if (first.length >= LARGE_BODY_BYTES) PaymentsLookup.TooLong else PaymentsLookup.Unread
+        val found = withLaterPages(page) { after ->
+            watchCall(switch, "$list?after_txid=$after", isLong = true)?.let { PaymentLookups.parse(it, scriptHash) }
+        }
         // A tip read from a server that is behind the block it named itself still counts that block.
         return found.copy(payments = found.payments.map { if (it.height > 0) it.copy(blocks = maxOf(tip - it.height + 1, 1)) else it })
+    }
+
+    /** What [first] and the pages after it hold. Not whole when one is missing, or there are more than [MAX_PAGES]. */
+    private suspend fun withLaterPages(first: PaymentLookups.Page, fetch: suspend (String) -> PaymentLookups.Page?): PaymentsLookup.Found {
+        val payments = first.payments.toMutableList()
+        val txids = first.txids.toMutableSet()
+        var bytes = first.bytes
+        var last = first
+        var pages = 1
+        while (!last.isLast && pages++ < MAX_PAGES) {
+            val page = fetch(last.txids.last())
+            bytes += page?.bytes ?: 0
+            // A server that knows no pages gives the first one again: then it is not known whether that is all.
+            if (page == null || (page.txids.isNotEmpty() && page.txids.all { it in txids })) break
+            payments += page.payments.filter { it.txid !in txids }
+            txids += page.txids
+            last = page
+        }
+        return PaymentsLookup.Found(payments, last.isLast, bytes)
     }
 
     override suspend fun proof(network: OffgridNetwork, payment: FoundPayment): ProofLookup? {
         val switch = readSwitch()
         val prefix = switch.prefix(network)?.takeIf { switch.on && TXID_HEX.matches(payment.txid) } ?: return null
-        val raw = call(large("$prefix/tx/${payment.txid}/hex"), switch.proxy)?.trim() ?: return null
+        val raw = watchCall(switch, "$prefix/tx/${payment.txid}/hex", isLong = true)?.trim() ?: return null
         if (raw.length >= LARGE_BODY_BYTES) return ProofLookup.TooLarge
         val stripped = PaymentLookups.strip(raw) ?: return null
         if (stripped.size > TxChunker.MAX_TX_BYTES) return ProofLookup.TooLarge
-        val place = call(plain("$prefix/tx/${payment.txid}/merkle-proof"), switch.proxy)?.let(PaymentLookups::parsePlace) ?: return null
-        val headers = List(blocksNeeded(payment.sats)) { after -> header(prefix, place.height + after, switch.proxy) }
-        // One that is missing makes no proof.
-        return PaymentLookups.proof(stripped, place, headers.filterNotNull())?.let { ProofLookup.Ready(it) }
+        val place = watchCall(switch, "$prefix/tx/${payment.txid}/merkle-proof")?.let(PaymentLookups::parsePlace) ?: return null
+        return headers(switch, prefix, place.height, blocksNeeded(payment.sats))
+            ?.let { PaymentLookups.proof(stripped, place, it) }?.let { ProofLookup.Ready(it) }
+    }
+
+    /** The headers of [count] blocks from the one at [first] on, or null when one is missing. */
+    private suspend fun headers(switch: Switch, prefix: String, first: Int, count: Int): List<String>? {
+        val headers = mutableListOf<String>()
+        while (headers.size < count) headers += header(switch, prefix, first + headers.size) ?: return null
+        return headers
     }
 
     /** The header in hex of the block at [height]. */
-    private suspend fun header(prefix: String, height: Int, proxy: Proxy?): String? {
-        val hash = call(plain("$prefix/block-height/$height"), proxy)?.trim().orEmpty()
-        return if (TXID_HEX.matches(hash)) call(plain("$prefix/block/$hash/header"), proxy)?.trim() else null
+    private suspend fun header(switch: Switch, prefix: String, height: Int): String? {
+        val hash = watchCall(switch, "$prefix/block-height/$height")?.trim().orEmpty()
+        return if (TXID_HEX.matches(hash)) watchCall(switch, "$prefix/block/$hash/header")?.trim() else null
     }
 
-    private fun plain(url: String): Request = Request.Builder().url(url).build()
+    /**
+     * One of the calls made for a receiver. None goes out once the switch or the server changed
+     * since [switch] was read, or once the hour's [allowance] for long answers is used up.
+     */
+    private suspend fun watchCall(switch: Switch, url: String, isLong: Boolean = false): String? {
+        if (switchChanges.get() != switch.changes) return null
+        val limit = if (isLong) LARGE_BODY_BYTES else MAX_BODY_BYTES
+        if (isLong && !allowance.take(limit)) return null
+        val body = call(Request.Builder().url(url).tag(ForReceiver::class.java, ForReceiver(limit)).build(), switch.proxy)
+        // One that failed may have brought any part of it, so it counts as whole.
+        if (isLong && body != null) allowance.giveBack(limit - body.length)
+        return body
+    }
 
-    /** A call whose answer may be up to [LARGE_BODY_BYTES]. */
-    private fun large(url: String): Request = Request.Builder().url(url).tag(BodyLimit::class.java, BodyLimit(LARGE_BODY_BYTES)).build()
+    /** Marks a call made for a receiver. Up to [bytes] of its answer are read. */
+    internal class ForReceiver(val bytes: Long)
 
-    /** How much of an answer is read, when it is not [MAX_BODY_BYTES]. */
-    private class BodyLimit(val bytes: Long)
+    /** What long answers may bring in an hour, all receivers together: an exit can be on a paid connection. */
+    private val allowance = HourAllowance(LONG_BYTES_AN_HOUR, LARGE_BODY_BYTES, nowMs)
+
+    private class HourAllowance(private val most: Long, private val largest: Long, private val nowMs: () -> Long) {
+        private var startMs = nowMs()
+        private var used = 0L
+
+        @Synchronized
+        fun hasRoom(): Boolean {
+            if (nowMs() - startMs >= HOUR_MS) {
+                startMs = nowMs()
+                used = 0
+            }
+            return used + largest <= most
+        }
+
+        @Synchronized
+        fun take(bytes: Long): Boolean = hasRoom().also { if (it) used += bytes }
+
+        @Synchronized
+        fun giveBack(bytes: Long) {
+            used = maxOf(used - bytes, 0)
+        }
+    }
 
     /**
      * Fetches the rates for [network] and keeps them in [lastRates]. A failed fetch keeps the
@@ -309,6 +374,12 @@ class MempoolCheck(
         private val JSON = "application/json".toMediaType()
         private const val CALL_TIMEOUT_SECONDS = 20L
         private const val MAX_BODY_BYTES = 64 * 1024L
+
+        private const val HOUR_MS = 60 * 60 * 1000L
+        internal const val LONG_BYTES_AN_HOUR = 24 * 1024 * 1024L
+
+        /** How many pages of a list are read at each look. */
+        private const val MAX_PAGES = 5
 
         /** For the payments to an address and a whole transaction. */
         const val LARGE_BODY_BYTES = 1024 * 1024L
@@ -438,13 +509,19 @@ class MempoolCheck(
                 .build()
         }
 
+        /** Calls for receivers wait in a line of their own: only a few run at once, and the test of a transaction never waits for them. */
+        private val receiverCalls by lazy { Dispatcher() }
+
         /**
          * Cancelling the caller cancels the HTTP call itself, so a time limit around it frees the
          * exit at once. The body is read even for an error status: the parser decides, and reads
          * at most a little, so a server cannot make the exit hold a huge answer.
          */
-        private suspend fun okHttpFetch(request: Request, proxy: Proxy?): String? = suspendCancellableCoroutine { done ->
-            val call = client.newBuilder().proxy(proxy ?: Proxy.NO_PROXY).build().newCall(request)
+        internal suspend fun okHttpFetch(request: Request, proxy: Proxy?): String? = suspendCancellableCoroutine { done ->
+            val receiver = request.tag(ForReceiver::class.java)
+            val builder = client.newBuilder().proxy(proxy ?: Proxy.NO_PROXY)
+            if (receiver != null) builder.dispatcher(receiverCalls)
+            val call = builder.build().newCall(request)
             done.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -453,7 +530,7 @@ class MempoolCheck(
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        val body = runCatching { response.use { it.peekBody(request.tag(BodyLimit::class.java)?.bytes ?: MAX_BODY_BYTES).string() } }
+                        val body = runCatching { response.use { it.peekBody(receiver?.bytes ?: MAX_BODY_BYTES).string() } }
                         if (done.isActive) done.resumeWith(body)
                     }
                 },

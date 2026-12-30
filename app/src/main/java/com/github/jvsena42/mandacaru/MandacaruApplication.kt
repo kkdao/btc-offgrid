@@ -156,7 +156,7 @@ class MandacaruApplication : Application() {
     private fun waitForPayments() {
         PaymentNotifier.createChannel(this)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        scope.launch { for (payment in paymentWatch.received) runCatching { PaymentNotifier.notify(this@MandacaruApplication, payment) } }
+        scope.launch { paymentWatch.tell { PaymentNotifier.notify(this@MandacaruApplication, it) } }
         scope.launch {
             while (true) {
                 runSuspendCatching { paymentWatch.run() }

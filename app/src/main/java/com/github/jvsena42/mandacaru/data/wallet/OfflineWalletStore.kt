@@ -1,6 +1,7 @@
 package com.github.jvsena42.mandacaru.data.wallet
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
+import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -288,19 +289,27 @@ class OfflineWalletStore(
     /**
      * The first receive address no transaction has paid yet, with its number on the receive
      * path; the same one until it is paid, so asking again gives no gap in the addresses.
-     * [paid] holds addresses that were paid by what the radio brought, before any coins were read.
+     * [paid] holds the script hashes, in hex, of addresses that were paid by what the radio
+     * brought, before any coins were read.
      */
+    @OptIn(ExperimentalStdlibApi::class)
     suspend fun receiveAddress(spendable: SpendableDescriptor, paid: Set<String> = emptySet()): Result<ReceiveAddress> =
         withWallet(spendable) { wallet, persister ->
-            var info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
-            // Marked used in memory only: the wallet's own coins are read as before.
-            repeat(paid.size) {
-                if (info.address.use { a -> a.toString() } in paid && wallet.markUsed(KeychainKind.EXTERNAL, info.index)) {
-                    info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+            // Each address is read once: bdk hands out the same one again, also after it was closed.
+            fun next(): Pair<ReceiveAddress, String> {
+                val info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+                return info.address.use { address ->
+                    ReceiveAddress(address.toString(), info.index.toLong()) to
+                        address.scriptPubkey().use { scriptHashOf(it.toBytes()).toHexString() }
                 }
             }
+            var (address, hash) = next()
+            // Marked used in memory only: the wallet's own coins are read as before.
+            while (hash in paid && wallet.markUsed(KeychainKind.EXTERNAL, address.index.toUInt())) {
+                next().let { (nextAddress, nextHash) -> address = nextAddress; hash = nextHash }
+            }
             wallet.persist(persister)
-            ReceiveAddress(info.address.use { it.toString() }, info.index.toLong())
+            address
         }
 
     /** Runs [block] on the open wallet for [spendable], opening its file first if needed. */

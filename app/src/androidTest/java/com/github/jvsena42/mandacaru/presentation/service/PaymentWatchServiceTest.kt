@@ -9,9 +9,8 @@ import android.content.pm.PackageManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
 import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch
-import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
+import com.github.jvsena42.mandacaru.data.offgrid.ToldPayment
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainActivity
 import kotlinx.coroutines.runBlocking
@@ -117,12 +116,18 @@ class PaymentWatchServiceTest {
     @Test
     fun aPaymentIsToldLoudly_andEachOneForItself() {
         val manager = context.getSystemService(NotificationManager::class.java)
-        PaymentNotifier.notify(context, WatchedPayment("ab".repeat(32), 10_000, PaymentStage.PROVED, 1_798_000_000))
-        PaymentNotifier.notify(context, WatchedPayment("cd".repeat(32), 2_000, PaymentStage.PROVED, 1_798_000_000))
-        fun told() = manager.activeNotifications.filter { it.tag?.length == 64 }
+        // One transaction that pays two addresses is two payments.
+        fun payment(network: OffgridNetwork, address: String, hash: String, sats: Long) =
+            ToldPayment("wallet", network, address, hash.repeat(32), "ee".repeat(32), sats, 1_798_000_000)
+        PaymentNotifier.notify(context, payment(OffgridNetwork.BITCOIN, "bc1first", "ab", 10_000))
+        PaymentNotifier.notify(context, payment(OffgridNetwork.SIGNET, "tb1second", "cd", 2_000))
+        fun told() = manager.activeNotifications.filter { it.tag?.length == 129 }
         eventually("both are shown") { told().size == 2 }
         val first = told().first { it.tag.startsWith("ab") }.notification
         assertTrue("10" in first.extras.getString(Notification.EXTRA_TITLE).orEmpty())
+        assertTrue("bc1first" in first.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        val second = told().first { it.tag.startsWith("cd") }.notification
+        assertTrue("signet" in second.extras.getString(Notification.EXTRA_TITLE).orEmpty())
         val channel = manager.getNotificationChannel(first.channelId)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, channel.importance)
         assertTrue(channel.shouldVibrate())

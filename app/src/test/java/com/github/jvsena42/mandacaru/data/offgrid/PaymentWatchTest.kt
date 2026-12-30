@@ -80,6 +80,7 @@ class PaymentWatchTest {
         val payments = mutableListOf<Payment>()
         var isDown = false
         var isTooLong = false
+        var isUnread = false
         var bytes = 0
         var isTooLarge = false
         var asked = 0
@@ -91,6 +92,7 @@ class PaymentWatchTest {
             asked++
             if (isDown) return null
             if (isTooLong) return PaymentsLookup.TooLong
+            if (isUnread) return PaymentsLookup.Unread
             return PaymentsLookup.Found(
                 payments.filter { scriptHashOf(it.script).contentEquals(scriptHash) }.map { FoundPayment(it.txid, satsOf(it.tx), it.blocks) },
                 bytes = bytes,
@@ -101,8 +103,15 @@ class PaymentWatchTest {
             if (isTooLarge) ProofLookup.TooLarge else ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
     }
 
-    private fun TestScope.receiver() =
-        PaymentWatch(receiverRadio, picked, { network }, preferences, RadioLog({ 0 })) { WALL_MS + testScheduler.currentTime }
+    /** What each receiver of a test told its user since it was last read. */
+    private val told = mutableMapOf<PaymentWatch, MutableList<ToldPayment>>()
+
+    /** A receiver as the app builds it. With [isTelling] false it dies before it can tell anything. */
+    private fun TestScope.receiver(isTelling: Boolean = true) =
+        PaymentWatch(receiverRadio, picked, { network }, preferences, RadioLog({ 0 })) { WALL_MS + testScheduler.currentTime }.also { watch ->
+            val list = mutableListOf<ToldPayment>().also { told[watch] = it }
+            if (isTelling) backgroundScope.launch { watch.tell { list += it } }
+        }
 
     private fun TestScope.join() {
         receiverRadio.onSend = { to, bytes ->
@@ -141,18 +150,18 @@ class PaymentWatchTest {
 
     private fun PaymentWatch.payments() = state.value.addresses.flatMap { it.payments }
 
-    private fun PaymentWatch.buzzes() = generateSequence { received.tryReceive().getOrNull() }.toList()
+    private fun PaymentWatch.buzzes() = told.getValue(this).toList().also { told.getValue(this).clear() }
 
     private fun asks() = receiverRadio.sent.mapNotNull { (OffgridCodec.decode(it.second) as? OffgridMessage.Stamped)?.ask as? OffgridMessage.WatchAsk }
 
     private suspend fun fromExit(message: OffgridMessage, from: RadioId = EXIT, encrypted: Boolean = true) =
         receiverRadio.receive(from, OffgridCodec.encode(message), encrypted)
 
-    private suspend fun proofFromExit(bytes: ByteArray, from: RadioId = EXIT, encrypted: Boolean = true) =
-        TxChunker.split(bytes, TxChunker.MESH_MESSAGE_BYTES).forEach { fromExit(OffgridMessage.ProofPart(it), from, encrypted) }
+    private suspend fun proofFromExit(bytes: ByteArray, from: RadioId = EXIT, encrypted: Boolean = true, of: OffgridNetwork = network) =
+        TxChunker.split(bytes, TxChunker.MESH_MESSAGE_BYTES, 0, of.code).forEach { fromExit(OffgridMessage.ProofPart(it), from, encrypted) }
 
     private fun news(note: WatchNote, txid: String, sats: Long) =
-        OffgridMessage.WatchNews(ByteBuffer.wrap(scriptHashOf(SCRIPT)).int, note, txid.hexToByteArray(), sats)
+        OffgridMessage.WatchNews(ByteBuffer.wrap(scriptHashOf(SCRIPT)).int, note, txid.hexToByteArray(), sats, network = network.code)
 
     // --- the normal way ---
 
@@ -172,7 +181,7 @@ class PaymentWatchTest {
         assertEquals(listOf(WatchedPayment(payment.txid, 10_000, PaymentStage.SEEN)), watch.payments())
         assertTrue(watch.buzzes().isEmpty())
 
-        payment.blocks = 1
+        payment.blocks = 2
         advanceTimeBy(MINUTES_5)
         assertEquals(listOf(WatchedPayment(payment.txid, 10_000, PaymentStage.PROVED, BLOCK_TIME)), watch.payments())
         assertEquals(1, watch.buzzes().size)
@@ -206,10 +215,10 @@ class PaymentWatchTest {
         startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 546), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 546), blocks = 2)
         watch.want()
         advanceTimeBy(MINUTES_5)
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000, seed = 3), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000, seed = 3), blocks = 2)
         advanceTimeBy(MINUTES_5)
         assertEquals(listOf(546L, 10_000L), watch.buzzes().map { it.sats })
     }
@@ -228,7 +237,7 @@ class PaymentWatchTest {
         assertEquals(PaymentStage.SEEN, watch.payments().single().stage)
 
         server.payments.clear()
-        server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 10_000), blocks = 1, script = OTHER_SCRIPT)
+        server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 10_000), blocks = 2, script = OTHER_SCRIPT)
         advanceTimeBy(HOURS_3)
 
         assertEquals(listOf(WatchedPayment(payment.txid, 10_000, PaymentStage.GONE)), watch.payments())
@@ -245,9 +254,9 @@ class PaymentWatchTest {
         val mine = TestChain.pay(SCRIPT, 10_000)
         val other = TestChain.pay(OTHER_SCRIPT, 10_000)
         // Too little work for mainnet, for someone else, and in a block it is not in.
-        proofFromExit(encode(mine, TestChain.over(mine, 1)))
-        proofFromExit(encode(other, TestChain.over(other, 1)))
-        proofFromExit(encode(mine, TestChain.over(other, 1)))
+        proofFromExit(encode(mine, TestChain.over(mine, 2)))
+        proofFromExit(encode(other, TestChain.over(other, 2)))
+        proofFromExit(encode(mine, TestChain.over(other, 2)))
         fromExit(news(WatchNote.SEEN, "ab".repeat(32), 10_000))
         runCurrent()
         assertEquals(listOf(PaymentStage.SEEN), watch.payments().map { it.stage })
@@ -260,8 +269,8 @@ class PaymentWatchTest {
         startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
-        server.proof = { encode(it.tx, TestChain.over(ByteArray(3), 1)) }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        server.proof = { encode(it.tx, TestChain.over(ByteArray(3), 2)) }
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertTrue(exitRadio.sent.none { OffgridCodec.decode(it.second) is OffgridMessage.ProofPart })
@@ -274,7 +283,7 @@ class PaymentWatchTest {
         watch.want()
         runCurrent()
         val tx = TestChain.pay(SCRIPT, 10_000)
-        val proof = encode(tx, TestChain.over(tx, 1))
+        val proof = encode(tx, TestChain.over(tx, 2))
         proofFromExit(proof, from = EXIT + 1)
         proofFromExit(proof, encrypted = false)
         fromExit(news(WatchNote.SEEN, "ab".repeat(32), 1), from = EXIT + 1)
@@ -293,8 +302,8 @@ class PaymentWatchTest {
         backgroundScope.launch { watch.run() }
         watch.want()
         runCurrent()
-        val payment = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
-        proofFromExit(encode(payment.tx, payment.chain.take(1)))
+        val payment = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        proofFromExit(encode(payment.tx, payment.chain.take(2)))
         listOf(WatchNote.SEEN, WatchNote.GONE, WatchNote.TOO_LARGE).forEach { fromExit(news(it, payment.txid, 5)) }
         runCurrent()
         assertEquals(WatchedPayment(payment.txid, 10_000, PaymentStage.PROVED, BLOCK_TIME), watch.payments().single())
@@ -310,7 +319,7 @@ class PaymentWatchTest {
         losesAnswer = { it % 2 == 0 }
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         watch.want()
         advanceTimeBy(HOURS_3)
         assertEquals(1, watch.buzzes().size)
@@ -325,7 +334,7 @@ class PaymentWatchTest {
         watch.want()
         runCurrent()
         // An output with a long script beside the payment, so the proof has several parts.
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, *LongArray(20) { 500 }), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, *LongArray(20) { 500 }), blocks = 2)
         var proofParts = 0
         losesAnswer = { proofParts++ in 1..3 }
         advanceTimeBy(PaymentWatcher.EVERY_MS)
@@ -368,7 +377,7 @@ class PaymentWatchTest {
         advanceTimeBy(HOURS_3)
         assertEquals("down is not gone", PaymentStage.SEEN, watch.payments().single().stage)
         server.isDown = false
-        server.payments.single().blocks = 1
+        server.payments.single().blocks = 2
         advanceTimeBy(MINUTES_5)
         assertEquals(1, watch.buzzes().size)
     }
@@ -391,7 +400,7 @@ class PaymentWatchTest {
         startExit()
         val first = receiver()
         val running = backgroundScope.launch { first.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         first.want()
         advanceTimeBy(MINUTES_5)
         assertEquals(1, first.buzzes().size)
@@ -403,7 +412,7 @@ class PaymentWatchTest {
         advanceTimeBy(MINUTES_5)
         assertEquals(first.state.value.addresses, second.state.value.addresses)
         assertTrue(second.buzzes().isEmpty())
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 2_000, seed = 2), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 2_000, seed = 2), blocks = 2)
         advanceTimeBy(MINUTES_5)
         assertEquals(listOf(2_000L), second.buzzes().map { it.sats })
     }
@@ -414,7 +423,7 @@ class PaymentWatchTest {
         val exit = startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         watch.want()
         advanceTimeBy(MINUTES_5)
         exit.cancel()
@@ -433,7 +442,7 @@ class PaymentWatchTest {
         preferences.isFull = true
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertEquals(1, watch.buzzes().size)
@@ -488,7 +497,7 @@ class PaymentWatchTest {
         runCurrent()
         network = OffgridNetwork.BITCOIN
         val tx = TestChain.pay(SCRIPT, 10_000)
-        val proof = encode(tx, TestChain.over(tx, 1))
+        val proof = encode(tx, TestChain.over(tx, 2))
         proofFromExit(proof)
         runCurrent()
         assertTrue(watch.buzzes().isEmpty())
@@ -567,7 +576,7 @@ class PaymentWatchTest {
         runCurrent()
         watch.setWanted(false)
         val before = asks().size
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         advanceTimeBy(HOURS_3)
         assertEquals(before, asks().size)
         assertTrue(watch.buzzes().isEmpty() && watch.payments().isEmpty())
@@ -655,8 +664,8 @@ class PaymentWatchTest {
     fun `however many use up the hour, each radio still hears its own news`() = runTest {
         val told = mutableListOf<RadioId>()
         exitRadio.onSend = { to, _ -> SendResult.Delivered.also { told += to } }
-        repeat(30) { server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 1_000L, seed = it), 1, OTHER_SCRIPT) }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        repeat(30) { server.payments += Server.Payment(TestChain.pay(OTHER_SCRIPT, 1_000L, seed = it), 2, OTHER_SCRIPT) }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         val watches = PaymentWatches { testScheduler.currentTime }
         startWatcher(watches)
         repeat(5) { watches.add(EXIT + 1 + it, REGTEST, askOf(OTHER_SCRIPT)) }
@@ -672,7 +681,7 @@ class PaymentWatchTest {
         var isOff = true
         val told = mutableListOf<RadioId>()
         exitRadio.onSend = { to, _ -> if (isOff) SendResult.Failed(SendFailureReason.NOT_CONNECTED) else SendResult.Delivered.also { told += to } }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         val watches = PaymentWatches { testScheduler.currentTime }
         startWatcher(watches)
         watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
@@ -706,7 +715,7 @@ class PaymentWatchTest {
         startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         server.isTooLarge = true
         watch.want()
         advanceTimeBy(MINUTES_5)
@@ -721,7 +730,7 @@ class PaymentWatchTest {
         startExit()
         val watch = receiver()
         backgroundScope.launch { watch.run() }
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
         watch.want()
         advanceTimeBy(MINUTES_5)
         assertEquals(1, watch.buzzes().size)
@@ -759,21 +768,212 @@ class PaymentWatchTest {
     }
 
     @Test
-    fun `a payment is told before it is noted as told`() = runTest {
+    fun `a phone that dies before it tells a payment tells it at the next start`() = runTest {
+        val dying = receiver(isTelling = false)
+        val running = backgroundScope.launch { dying.run() }
+        dying.want()
+        runCurrent()
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        proofFromExit(encode(tx, TestChain.over(tx, 2)))
+        runCurrent()
+        assertEquals(PaymentStage.PROVED, dying.payments().single().stage)
+        running.cancel()
+
+        val restarted = receiver()
+        restarted.load()
+        runCurrent()
+        assertEquals(listOf(10_000L to "address"), restarted.buzzes().map { it.sats to it.address })
+        val third = receiver()
+        third.load()
+        runCurrent()
+        assertTrue("told once it was shown", third.buzzes().isEmpty())
+    }
+
+    @Test
+    fun `a first read that fails is tried again by itself`() = runTest {
+        join()
+        startExit()
+        receiver().want()
+        preferences.failReads = true
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        runCurrent()
+        assertFalse(watch.state.value.isBusy)
+        preferences.failReads = false
+        advanceTimeBy(PaymentWatch.READ_AGAIN_MS + 1)
+        runCurrent()
+        assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+    }
+
+    @Test
+    fun `a proof or a word for another test network counts nothing`() = runTest {
         val watch = receiver()
         backgroundScope.launch { watch.run() }
         watch.want()
         runCurrent()
-        // The phone dies while it writes.
-        preferences.beforeWrite = { kotlinx.coroutines.awaitCancellation() }
         val tx = TestChain.pay(SCRIPT, 10_000)
-        proofFromExit(encode(tx, TestChain.over(tx, 1)))
+        val proof = encode(tx, TestChain.over(tx, 2))
+        proofFromExit(proof, of = OffgridNetwork.TESTNET4)
+        fromExit(OffgridMessage.WatchNews(ByteBuffer.wrap(scriptHashOf(SCRIPT)).int, WatchNote.SEEN, ByteArray(32) { 1 }, 5, network = 1))
+        runCurrent()
+        assertTrue(watch.payments().isEmpty() && watch.buzzes().isEmpty())
+        proofFromExit(proof)
         runCurrent()
         assertEquals(1, watch.buzzes().size)
-        preferences.beforeWrite = {}
+    }
+
+    @Test
+    fun `an address of another network is said not to be watched`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.setWanted(true)
+        watch.watch("other", OffgridNetwork.SIGNET, "signet address", SCRIPT)
+        runCurrent()
+        val address = watch.state.value.addresses.single()
+        assertEquals(WatchContact.OTHER_NETWORK, watch.state.value.contactFor(address))
+        assertTrue(asks().isEmpty())
+        // Beside one that is watched it still is not.
+        watch.watch("wallet", network, "address", OTHER_SCRIPT)
+        runCurrent()
+        assertEquals(WatchContact.OTHER_NETWORK, watch.state.value.contactFor(address))
+        assertEquals(WatchContact.WATCHING, watch.state.value.contactFor(watch.state.value.addresses.last()))
+    }
+
+    @Test
+    fun `another exit hears no address without a new yes`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        val other = EXIT + 5
+        picked.value = other
+        advanceTimeBy(HOURS_3)
+        assertEquals(WatchContact.NEW_EXIT, watch.state.value.contact)
+        assertTrue(receiverRadio.sent.none { it.first == other })
+
         val restarted = receiver()
-        restarted.load()
-        assertTrue(restarted.state.value.told.isEmpty())
+        backgroundScope.launch { restarted.run() }
+        advanceTimeBy(HOURS_3)
+        assertTrue("also after a restart", receiverRadio.sent.none { it.first == other })
+
+        watch.setWanted(true)
+        runCurrent()
+        assertTrue(receiverRadio.sent.any { it.first == other })
+        assertEquals("the address is kept over the question", 1, watch.state.value.addresses.size)
+    }
+
+    @Test
+    fun `the ninth payment is told though its proof was lost`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        val running = backgroundScope.launch { watch.run() }
+        repeat(8) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 1_000L + it, seed = it), blocks = 2) }
+        watch.want()
+        advanceTimeBy(HOURS_3)
+        assertEquals(8, watch.buzzes().size)
+
+        // The radio still confirms, but the phone behind it is off.
+        running.cancel()
+        runCurrent()
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 9_000, seed = 99), blocks = 2)
+        advanceTimeBy(MINUTES_5)
+
+        val restarted = receiver()
+        backgroundScope.launch { restarted.run() }
+        advanceTimeBy(HOURS_3)
+        assertEquals(listOf(9_000L), restarted.buzzes().map { it.sats })
+        val sent = exitRadio.sent.size
+        advanceTimeBy(HOURS_3)
+        val again = exitRadio.sent.drop(sent).count { OffgridCodec.decode(it.second) is OffgridMessage.ProofPart }
+        assertEquals("and then it is quiet", 0, again)
+    }
+
+    @Test
+    fun `one block alone is not enough`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        val payment = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 1).also { server.payments += it }
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        proofFromExit(encode(payment.tx, payment.chain.take(1)))
+        runCurrent()
+        assertEquals(PaymentStage.SEEN, watch.payments().single().stage)
+        assertTrue(watch.buzzes().isEmpty())
+    }
+
+    @Test
+    fun `a long proof waits until the hour has room for all of it`() = runTest {
+        val at = mutableListOf<Long>()
+        exitRadio.onSend = { _, _ -> SendResult.Delivered.also { at += testScheduler.currentTime } }
+        // Five small ones first, then one of nearly the largest size.
+        repeat(5) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 1_000L, seed = it), blocks = 2) }
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(MINUTES_5)
+        val before = at.size
+        assertTrue(before > 0)
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, *LongArray(120) { 1_000 }), blocks = 2)
+        advanceTimeBy(HOURS_3)
+        assertTrue("it went out", at.size > before + 15)
+        for (start in at) {
+            val inAnHour = at.count { it >= start && it < start + HOURS_3 / 3 }
+            assertTrue("$inAnHour", inAnHour <= PaymentWatcher.MAX_PER_SENDER_AN_HOUR)
+        }
+    }
+
+    @Test
+    fun `asking again does not make the exit fetch a long list again`() = runTest {
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        server.isTooLong = true
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(MINUTES_5)
+        assertEquals(1, server.asked)
+        repeat(5) {
+            assertEquals(WatchNote.UNABLE, watches.answer(RECEIVER, askOf(SCRIPT), hasServer = true)?.note)
+            advanceTimeBy(60_000)
+        }
+        assertEquals(1, server.asked)
+    }
+
+    @Test
+    fun `a list that can't be read is asked for less and less, and at once again when it can`() = runTest {
+        val watches = PaymentWatches { testScheduler.currentTime }
+        startWatcher(watches)
+        server.isUnread = true
+        watches.add(RECEIVER, REGTEST, askOf(SCRIPT))
+        advanceTimeBy(HOURS_3)
+        assertTrue("${server.asked}", server.asked in 5..12)
+        server.isUnread = false
+        advanceTimeBy(PaymentWatcher.LONGEST_MS)
+        server.asked = 0
+        advanceTimeBy(HOURS_3 / 3)
+        assertTrue("${server.asked}", server.asked > 20)
+    }
+
+    @Test
+    fun `a receiver hears when the exit can't get a proof`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        server.proof = { encode(it.tx, TestChain.over(ByteArray(3), 2)) }
+        watch.want()
+        advanceTimeBy(HOURS_3 / 3)
+        assertEquals(WatchContact.UNABLE, watch.state.value.contact)
+        server.proof = { encode(it.tx, it.chain.take(2)) }
+        advanceTimeBy(HOURS_3 / 3)
+        assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+        assertEquals(1, watch.buzzes().size)
     }
 
     @Test
@@ -794,7 +994,7 @@ class PaymentWatchTest {
         watch.watch("wallet", network, "address", SCRIPT)
         runCurrent()
         val tx = TestChain.pay(SCRIPT, 10_000)
-        proofFromExit(encode(tx, TestChain.over(tx, 1)))
+        proofFromExit(encode(tx, TestChain.over(tx, 2)))
         runCurrent()
         repeat(2) { watch.watch("wallet", network, "other $it", ByteArray(22) { b -> (b + it).toByte() }) }
         assertEquals(listOf("unpaid", "other 0", "other 1"), watch.state.value.addresses.map { it.address })
@@ -806,7 +1006,7 @@ class PaymentWatchTest {
         startExit()
         backgroundScope.launch {
             while (true) {
-                repeat(5) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 1_000L + server.payments.size, seed = server.payments.size), 1) }
+                repeat(5) { server.payments += Server.Payment(TestChain.pay(SCRIPT, 1_000L + server.payments.size, seed = server.payments.size), 2) }
                 kotlinx.coroutines.delay(PaymentWatcher.EVERY_MS)
             }
         }

@@ -464,7 +464,7 @@ class SendViewModel(
         if (_uiState.value.isReceiveWaiting) return
         _uiState.update { it.copy(isReceiveWaiting = true) }
         viewModelScope.launch {
-            val address = store.receiveAddress(picked, watching.paid())
+            val address = store.receiveAddress(picked, watching.paid(picked))
             // Another wallet put in use meanwhile: its name must not be shown beside this address.
             if (spendable != picked) {
                 _uiState.update { it.copy(isReceiveWaiting = false) }

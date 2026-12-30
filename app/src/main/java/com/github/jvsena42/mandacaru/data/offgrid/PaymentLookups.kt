@@ -3,7 +3,6 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.FoundPayment
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridMessage
 import com.github.jvsena42.mandacaru.domain.offgrid.PaymentProof
-import com.github.jvsena42.mandacaru.domain.offgrid.PaymentsLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.StrippedTx
 import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import com.google.gson.JsonArray
@@ -17,17 +16,21 @@ object PaymentLookups {
     /** Where a transaction is: its block's [height], its [position] there and the hashes to the root. */
     class Place(val height: Int, val position: Int, val path: List<ByteArray>)
 
-    /** The fewest payments in a block that a server lists at a time: some list 25, some 10. Fewer than that is all of them. */
-    private const val PAGE = 10
+    /** One page of a server's list: its [payments], and the ids of all it holds, spends too. [bytes] is how long it was. */
+    class Page(val payments: List<FoundPayment>, val txids: List<String>, val bytes: Int) {
+        /** The fewest a server lists at a time, waiting ones counted: some list 25 and more, some 10. */
+        val isLast: Boolean get() = txids.size < FEWEST_ON_A_PAGE
+    }
+
+    private const val FEWEST_ON_A_PAGE = 10
     private val HASH_HEX = Regex("[0-9a-f]{64}")
 
     /**
      * The payments in the answer to `/scripthash/:hash/txs`, or null when any of it can't be read.
      * What a payment is worth is what it pays to that script; one that pays it nothing only spends from it.
      */
-    fun parse(body: String, scriptHash: ByteArray): PaymentsLookup.Found? = runCatching {
+    fun parse(body: String, scriptHash: ByteArray): Page? = runCatching {
         val all = JsonParser.parseString(body) as JsonArray
-        val isWhole = all.count { isInBlock(it as JsonObject) } < PAGE
         val payments = all.map { it as JsonObject }.mapNotNull { tx ->
             val txid = tx.get("txid").asString
             require(HASH_HEX.matches(txid))
@@ -38,7 +41,7 @@ object PaymentLookups {
             require(height in 0..OffgridMessage.Confirmation.MAX_HEIGHT)
             FoundPayment(txid, sats, height = height).takeIf { sats > 0 }
         }
-        PaymentsLookup.Found(payments, isWhole, body.length)
+        Page(payments, all.map { (it as JsonObject).get("txid").asString }, body.length)
     }.getOrNull()
 
     private fun isInBlock(tx: JsonObject): Boolean = (tx.get("status") as JsonObject).get("confirmed").asBoolean

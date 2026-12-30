@@ -14,9 +14,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * It runs beside the exit's sends and never holds them up. Anyone can have a busy address
  * watched, so what it sends is counted: [MAX_PER_SENDER_AN_HOUR] messages to one radio and
- * [MAX_AN_HOUR] in all. A radio that got fewer than [KEPT_FOR_EACH] still hears its news after
- * that. A few addresses are looked up side by side, and one whose receiver confirms nothing, or
- * whose list is long, waits longer.
+ * [MAX_AN_HOUR] in all, with a whole proof counted before its first part goes out. Only a message
+ * that is sent again for want of a confirmation can go over that. A radio still hears its first
+ * [KEPT_FOR_EACH] after that. A few addresses are looked up side by side, and one whose receiver
+ * confirms nothing, or whose list is long or can't be read, waits longer.
  */
 class PaymentWatcher(
     private val link: RadioLink,
@@ -53,20 +54,39 @@ class PaymentWatcher(
 
     private suspend fun look(watch: PaymentWatches.Watch) {
         when (val found = runSuspendCatching { web.payments(watch.network, watch.scriptHash) }.getOrNull()) {
-            // Not known is not "not paid": nothing is said.
+            // Not known is not "not paid": nothing is said. A server that is away costs little to ask.
             null -> Unit
+            PaymentsLookup.Unread -> rest(watch, EVERY_MS shl minOf(watch.failures++, MAX_DOUBLINGS))
+            PaymentsLookup.UsedUp -> {
+                log.add("Exit: this hour's data for watched addresses is used up, the next look waits")
+                rest(watch, LONGEST_MS)
+            }
             PaymentsLookup.TooLong -> {
                 log.add("Exit: the payments to an address of ${radioIdText(watch.sender)} are too many to read")
-                later(watch, LONGEST_MS)
+                rest(watch, LONGEST_MS)
+                sayTrouble(watch, WatchNote.UNABLE)
             }
-            PaymentsLookup.NoServer -> if (!watch.isToldNoServer) watch.isToldNoServer = tell(watch, WatchNote.NO_SERVER)
+            PaymentsLookup.NoServer -> sayTrouble(watch, WatchNote.NO_SERVER)
             is PaymentsLookup.Found -> {
+                watch.failures = 0
                 // For no address the server sends much more than BYTES_AN_HOUR.
-                later(watch, found.bytes * HOUR_MS / BYTES_AN_HOUR)
+                rest(watch, found.bytes * HOUR_MS / BYTES_AN_HOUR)
                 tellAll(watch, found)
+                sayTrouble(watch, WatchNote.UNABLE.takeIf { found.payments.any { (watch.withoutProof[it.txid] ?: 0) >= TRIES_FOR_PROOF } })
             }
         }
         if (watch.misses > 0) later(watch, EVERY_MS shl minOf(watch.misses, MAX_DOUBLINGS))
+    }
+
+    /** Tells the receiver once why this exit can't watch its address. That it can again, the next ask hears. */
+    private suspend fun sayTrouble(watch: PaymentWatches.Watch, trouble: WatchNote?) {
+        watch.trouble = trouble
+        if (trouble != null && watch.toldTrouble != trouble && tell(watch, trouble)) watch.toldTrouble = trouble
+    }
+
+    /** Looks at [watch] again no sooner than in [ms], also when it is asked about meanwhile. */
+    private fun rest(watch: PaymentWatches.Watch, ms: Long) {
+        watch.restMs = nowMs() + minOf(ms, LONGEST_MS)
     }
 
     /** Looks at [watch] again no sooner than in [ms], unless it was asked about meanwhile. */
@@ -95,7 +115,7 @@ class PaymentWatcher(
 
     /** Tells that [payment] is final. False when that has to wait. */
     private suspend fun prove(watch: PaymentWatches.Watch, payment: FoundPayment): Boolean {
-        if (!hasRoom(watch)) return false
+        if (!hasRoom(watch, 1)) return false
         val proof = runSuspendCatching { web.proof(watch.network, payment) }.getOrNull()
         val isTold = when {
             proof is ProofLookup.TooLarge -> tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
@@ -103,13 +123,14 @@ class PaymentWatcher(
             else -> {
                 log.add("Exit: the server gave no proof that holds for a payment to ${radioIdText(watch.sender)}, asking again later")
                 watch.withoutProof.merge(payment.txid, 1, Int::plus)
-                later(watch, NO_PROOF_MS)
+                rest(watch, NO_PROOF_MS)
                 false
             }
         }
         if (isTold) {
             watch.proved.add(PaymentWatches.startOf(payment.txid))
             watch.seen.remove(payment.txid)
+            watch.withoutProof.remove(payment.txid)
         }
         return isTold
     }
@@ -121,27 +142,39 @@ class PaymentWatcher(
     private suspend fun sendProof(watch: PaymentWatches.Watch, payment: FoundPayment, bytes: ByteArray): Boolean {
         if (bytes.size > TxChunker.MAX_TX_BYTES) return tell(watch, WatchNote.TOO_LARGE, payment.txid, payment.sats)
         val parts = TxChunker.split(bytes, TxChunker.MESH_MESSAGE_BYTES, watch.attempt, watch.network.code)
-        val isWhole = parts.all { send(watch, OffgridMessage.ProofPart(it)) }
+        if (!takeRoom(watch, parts.size)) {
+            // Fetched again once there may be room.
+            rest(watch, NO_PROOF_MS)
+            return false
+        }
+        val arrived = parts.takeWhile { send(watch, OffgridMessage.ProofPart(it)) }.size
+        val isWhole = arrived == parts.size
+        // The one that did not arrive went out, unless [send] gave its room back.
+        if (!isWhole) giveBack(watch, parts.size - arrived - 1)
         log.add("Exit: proof of a payment for ${radioIdText(watch.sender)}, ${if (isWhole) "it arrived" else "not all of it arrived"}")
         return isWhole
     }
 
     @OptIn(ExperimentalStdlibApi::class)
     private suspend fun tell(watch: PaymentWatches.Watch, note: WatchNote, txid: String? = null, sats: Long = 0): Boolean {
-        if (!hasRoom(watch)) return false
+        if (!takeRoom(watch, 1)) return false
         val id = txid?.hexToByteArray() ?: ByteArray(OffgridCodec.TXID_BYTES)
-        val isTold = send(watch, OffgridMessage.WatchNews(watch.sessionId, note, id, sats, watch.attempt))
+        val isTold = send(watch, OffgridMessage.WatchNews(watch.sessionId, note, id, sats, watch.attempt, watch.network.code))
         log.add("Exit: watched address of ${radioIdText(watch.sender)}, ${note.name.lowercase()}${if (isTold) "" else ", it did not arrive"}")
         return isTold
     }
 
+    /** Sends [message], for which room was taken. */
     private suspend fun send(watch: PaymentWatches.Watch, message: OffgridMessage): Boolean {
         val bytes = OffgridCodec.encode(message)
-        repeat(if (watch.misses > 0) 1 else TRIES) {
+        repeat(if (watch.misses > 0) 1 else TRIES) { again ->
+            if (again > 0) synchronized(sent) { sent.addLast(Sent(nowMs(), watch.sender)) }
             val result = link.answer(watch.sender, bytes)
             // One that never left took no time on the air.
-            if (result is SendResult.Failed && !result.mayHaveLeft) return false
-            synchronized(sent) { sent.addLast(Sent(nowMs(), watch.sender)) }
+            if (result is SendResult.Failed && !result.mayHaveLeft) {
+                giveBack(watch, 1)
+                return false
+            }
             if (result == SendResult.Delivered) {
                 watch.misses = 0
                 return true
@@ -151,12 +184,23 @@ class PaymentWatcher(
         return false
     }
 
-    private fun hasRoom(watch: PaymentWatches.Watch): Boolean {
+    private fun hasRoom(watch: PaymentWatches.Watch, count: Int): Boolean = room(watch, count, isTaken = false)
+
+    /** Counts [count] messages to the receiver as sent, all or none, so that looks side by side never count on the same room. */
+    private fun takeRoom(watch: PaymentWatches.Watch, count: Int): Boolean = room(watch, count, isTaken = true)
+
+    private fun giveBack(watch: PaymentWatches.Watch, count: Int) = synchronized(sent) {
+        repeat(count) { sent.indexOfLast { it.to == watch.sender }.takeIf { it >= 0 }?.let(sent::removeAt) }
+    }
+
+    private fun room(watch: PaymentWatches.Watch, count: Int, isTaken: Boolean): Boolean {
         val now = nowMs()
         val hasRoom = synchronized(sent) {
             while (sent.isNotEmpty() && now - sent.first().atMs >= HOUR_MS) sent.removeFirst()
-            val toSender = sent.count { it.to == watch.sender }
-            toSender < KEPT_FOR_EACH || (toSender < MAX_PER_SENDER_AN_HOUR && sent.size < MAX_AN_HOUR)
+            val toSender = sent.count { it.to == watch.sender } + count
+            val fits = toSender <= KEPT_FOR_EACH || (toSender <= MAX_PER_SENDER_AN_HOUR && sent.size + count <= MAX_AN_HOUR)
+            if (fits && isTaken) repeat(count) { sent.addLast(Sent(now, watch.sender)) }
+            fits
         }
         if (!hasRoom && heldLoggedMs.let { it == null || now - it >= HOUR_MS / 2 }) {
             heldLoggedMs = now
@@ -175,7 +219,10 @@ class PaymentWatcher(
         const val MAX_AT_ONCE = 6
         const val MAX_PER_SENDER_AN_HOUR = 24
         const val MAX_AN_HOUR = 64
-        const val KEPT_FOR_EACH = 3
+
+        /** A word that a payment is on its way and a usual proof. */
+        const val KEPT_FOR_EACH = 6
+        private const val TRIES_FOR_PROOF = 3
         const val BYTES_AN_HOUR = 2 * 1024 * 1024L
         const val LONGEST_MS = 32 * 60 * 1000L
         private const val HOUR_MS = 60 * 60 * 1000L

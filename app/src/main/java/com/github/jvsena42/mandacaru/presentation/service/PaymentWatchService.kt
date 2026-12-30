@@ -133,6 +133,9 @@ open class PaymentWatchAlarm : BroadcastReceiver(), KoinComponent {
                     withTimeoutOrNull(CONNECT_MS) { runSuspendCatching { reconnectLastRadio(link, settings.radioAddress()) } }
                     watch.wake()
                     delay(AWAKE_MS)
+                } else {
+                    // Nothing left, as after a week switched off: the phone's start no longer starts the app.
+                    cancel(context)
                 }
             } finally {
                 pending.finish()

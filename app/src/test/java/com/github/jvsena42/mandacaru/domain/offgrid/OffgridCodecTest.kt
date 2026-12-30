@@ -307,15 +307,15 @@ class OffgridCodecTest {
     @Test
     fun `watch news round trips, and one of the wrong shape is dropped`() {
         val txid = ByteArray(32) { 5 }
-        val bytes = OffgridCodec.encode(OffgridMessage.WatchNews(-3, WatchNote.SEEN, txid, 10_000, 4))
+        val bytes = OffgridCodec.encode(OffgridMessage.WatchNews(-3, WatchNote.SEEN, txid, 10_000, 4, network = 3))
         val back = OffgridCodec.decode(bytes) as OffgridMessage.WatchNews
-        assertEquals(listOf<Any>(-3, WatchNote.SEEN, 10_000L, 4), listOf(back.sessionId, back.note, back.sats, back.attempt))
+        assertEquals(listOf<Any>(-3, WatchNote.SEEN, 10_000L, 4, 3), listOf(back.sessionId, back.note, back.sats, back.attempt, back.network))
         assertArrayEquals(txid, back.txid)
         // An unknown note, an amount beside a note about no payment, a negative or impossible amount, a cut one.
         assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = 9 }))
         assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = WatchNote.WATCHING.code.toByte() }))
-        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[40] = -1 }))
-        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[40] = 1 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[41] = -1 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[41] = 1 }))
         assertEquals(null, OffgridCodec.decode(bytes.copyOf(bytes.size - 1)))
     }
 

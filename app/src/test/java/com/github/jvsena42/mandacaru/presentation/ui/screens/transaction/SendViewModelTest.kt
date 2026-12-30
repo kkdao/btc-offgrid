@@ -10,6 +10,7 @@ import com.github.jvsena42.mandacaru.data.wallet.OfflineWalletStore
 import com.github.jvsena42.mandacaru.data.wallet.OutputKind
 import com.github.jvsena42.mandacaru.data.wallet.OfflineSend
 import com.github.jvsena42.mandacaru.data.wallet.PendingSend
+import com.github.jvsena42.mandacaru.data.wallet.ReceiveAddress
 import com.github.jvsena42.mandacaru.data.wallet.SendRequest
 import com.github.jvsena42.mandacaru.data.wallet.WalletFixtures
 import com.github.jvsena42.mandacaru.domain.floresta.RunningNode
@@ -643,7 +644,10 @@ class SendViewModelTest {
         advanceUntilIdle()
         val first = vm.uiState.value.receive!!
         // The coins were not read since: only the watching knows of the payment.
-        val told = com.github.jvsena42.mandacaru.data.offgrid.ToldPayment("w", first.address, "ab".repeat(32), "cd".repeat(32))
+        val told = com.github.jvsena42.mandacaru.data.offgrid.ToldPayment(
+            WalletFixtures.spendable().fileKey, com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET, first.address,
+            watch.state.value.addresses.single().scriptHash, "cd".repeat(32),
+        )
         // Also when that address itself is not watched any more.
         val kept = watch.state.value.copy(addresses = emptyList(), told = listOf(told))
         preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = kept.stored()
@@ -657,7 +661,10 @@ class SendViewModelTest {
         repeat(2) {
             again.onAction(SendAction.OnShowReceive)
             advanceUntilIdle()
+            assertEquals("", again.uiState.value.error)
             assertEquals(first.index + 1, again.uiState.value.receive?.index)
+            // Closed, as a user does: what is shown next is not what was still open.
+            again.onAction(SendAction.OnDismissReceive)
         }
         assertEquals("the coins stay as they were", 1, (again.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
     }
@@ -702,6 +709,77 @@ class SendViewModelTest {
         vm.onAction(SendAction.OnRemoveWallet(vm.uiState.value.wallets.first().descriptor))
         advanceUntilIdle()
         assertTrue(watch.state.value.addresses.isEmpty())
+    }
+
+    @Test
+    fun `paid, closed, restarted, opened again, another wallet and back`() = runTest(dispatcher) {
+        oneWallet()
+        val other = "pkh(${WalletFixtures.ORIGIN_84}${WalletFixtures.XPUB_84}/<0;1>/*)"
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, other)
+        val before = viewModel()
+        val mine = before.uiState.value.wallets.first { it.descriptor != other }.descriptor
+        before.onAction(SendAction.OnUseWallet(mine))
+        advanceUntilIdle()
+        before.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        before.onAction(SendAction.OnWatchWanted(true))
+        advanceUntilIdle()
+        val first = before.uiState.value.receive!!
+        val at = watch.state.value.addresses.single()
+        val told = com.github.jvsena42.mandacaru.data.offgrid.ToldPayment(at.wallet, at.network, at.address, at.scriptHash, "cd".repeat(32), 10_000)
+        preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = watch.state.value.copy(told = listOf(told)).stored()
+
+        // The app starts again.
+        val watching = com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch(
+            watchLink, MutableStateFlow(EXIT_ID), { null }, preferences, com.github.jvsena42.mandacaru.domain.offgrid.RadioLog({ 0 }),
+        )
+        val vm = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"), readFromPeers = null, paymentWatch = watching,
+        ).also { advanceUntilIdle() }
+        fun receive(wallet: String): ReceiveAddress {
+            vm.onAction(SendAction.OnUseWallet(wallet))
+            advanceUntilIdle()
+            vm.onAction(SendAction.OnShowReceive)
+            advanceUntilIdle()
+            assertEquals("", vm.uiState.value.error)
+            return checkNotNull(vm.uiState.value.receive).also { vm.onAction(SendAction.OnDismissReceive) }
+        }
+        val next = receive(mine)
+        assertEquals(first.index + 1, next.index)
+        // Nothing of the other wallet is paid: its first address stays.
+        val others = receive(other)
+        assertEquals(0L, others.index)
+        assertEquals(others, receive(other))
+        assertEquals(next, receive(mine))
+        assertEquals("asked once, all are watched", setOf(first.address, next.address, others.address), watching.state.value.addresses.map { it.address }.toSet())
+    }
+
+    @Test
+    fun `a removed wallet that comes back does not give out a paid address again`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnWatchWanted(true))
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        val first = vm.uiState.value.receive!!
+        val watched = watch.state.value.addresses.single()
+        val told = com.github.jvsena42.mandacaru.data.offgrid.ToldPayment(
+            watched.wallet, watched.network, first.address, watched.scriptHash, "cd".repeat(32),
+        )
+        preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = watch.state.value.copy(told = listOf(told)).stored()
+        val restarted = com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch(
+            watchLink, MutableStateFlow(EXIT_ID), { null }, preferences, com.github.jvsena42.mandacaru.domain.offgrid.RadioLog({ 0 }),
+        ).apply { load() }
+        restarted.forget(watched.wallet)
+        assertEquals("only its hash stays", listOf(""), restarted.state.value.told.map { it.address })
+        val again = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"), readFromPeers = null, paymentWatch = restarted,
+        ).also { advanceUntilIdle() }
+        again.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        assertEquals(first.index + 1, again.uiState.value.receive?.index)
     }
 
     private suspend fun fund(sats: Long) {

@@ -23,6 +23,12 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** When to ask the server about it next; 0 for at once. */
         @Volatile var dueMs = 0L
 
+        /** No look before this, also when it is asked about again: its list is long or can't be read. */
+        @Volatile var restMs = 0L
+
+        /** How often in a row its list could not be read. */
+        @Volatile var failures = 0
+
         /** It is being looked up now. */
         val isLooking = AtomicBoolean(false)
 
@@ -35,11 +41,17 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** The payments whose proof the receiver has, or was sent: the first bytes of each txid. */
         val proved: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
+        /** Those of [proved] the receiver itself named, the last [MAX_CONFIRMED]. Read and changed under the list's lock. */
+        internal val confirmed = LinkedHashSet<Int>()
+
         /** The payments the receiver was told are not final yet, with their amounts. */
         val seen = ConcurrentHashMap<String, Long>()
 
-        /** The receiver was told since it last asked that no server is used. */
-        @Volatile var isToldNoServer = false
+        /** Why this exit can't watch it, null when it can. */
+        @Volatile var trouble: WatchNote? = null
+
+        /** What of [trouble] the receiver was told since it last asked. */
+        @Volatile var toldTrouble: WatchNote? = null
 
         internal fun isFor(sender: RadioId, network: OffgridNetwork, scriptHash: ByteArray) =
             this.sender == sender && this.network == network && this.scriptHash.contentEquals(scriptHash)
@@ -55,8 +67,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
     fun answer(sender: RadioId, ask: OffgridMessage.WatchAsk, hasServer: Boolean): OffgridMessage.WatchNews? {
         val network = OffgridNetwork.fromCode(ask.network)?.takeIf { hasServer }
         if (network != null && !add(sender, network, ask)) return null
-        val note = if (network == null) WatchNote.NO_SERVER else WatchNote.WATCHING
-        return OffgridMessage.WatchNews(ByteBuffer.wrap(ask.scriptHash).int, note, attempt = ask.attempt)
+        val note = if (network == null) WatchNote.NO_SERVER else troubleOf(sender, network, ask) ?: WatchNote.WATCHING
+        return OffgridMessage.WatchNews(ByteBuffer.wrap(ask.scriptHash).int, note, attempt = ask.attempt, network = ask.network)
     }
 
     /** Watches what [ask] from [sender] names, from now on. False when there is no room for it. */
@@ -67,14 +79,20 @@ class PaymentWatches(private val nowMs: () -> Long) {
             if (old == null && !makeRoom(sender)) return false
             val watch = old ?: Watch(sender, network, ask.scriptHash)
             watches.remove(watch)
-            // What it names is what it has: a proof that got lost on its side is sent again. With
-            // as many as fit in an ask it may have more, so then nothing is forgotten.
-            if (ask.known.size < OffgridMessage.WatchAsk.MAX_KNOWN) watch.proved.retainAll(ask.known.toSet())
-            watch.proved.addAll(ask.known)
+            // What it named, now or before, is what it has. The rest is sent again, also when the
+            // radio confirmed it: the phone behind it may have lost it. With fewer than fit in an
+            // ask it named all it has.
+            if (ask.known.size < OffgridMessage.WatchAsk.MAX_KNOWN) watch.confirmed.clear()
+            watch.confirmed.removeAll(ask.known.toSet())
+            watch.confirmed.addAll(ask.known)
+            while (watch.confirmed.size > MAX_CONFIRMED) watch.confirmed.remove(watch.confirmed.first())
+            watch.proved.retainAll(watch.confirmed)
+            watch.proved.addAll(watch.confirmed)
             watch.attempt = ask.attempt
             watch.askedMs = nowMs()
             synchronized(watch) { watch.dueMs = 0 }
-            watch.isToldNoServer = false
+            // That one the answer to this ask says. No server is looked at again.
+            watch.toldTrouble = watch.trouble.takeIf { it == WatchNote.UNABLE }
             watch.misses = 0
             // Last asked, last to go.
             watches.add(watch)
@@ -97,8 +115,11 @@ class PaymentWatches(private val nowMs: () -> Long) {
     /** The ones to look up now. */
     fun due(): List<Watch> = synchronized(lock) {
         dropOld()
-        watches.filter { it.dueMs <= nowMs() }
+        watches.filter { maxOf(it.dueMs, it.restMs) <= nowMs() }
     }
+
+    private fun troubleOf(sender: RadioId, network: OffgridNetwork, ask: OffgridMessage.WatchAsk): WatchNote? =
+        synchronized(lock) { watches.firstOrNull { it.isFor(sender, network, ask.scriptHash) }?.toldTrouble }
 
     /** Whether [watch] is still one of them. */
     operator fun contains(watch: Watch): Boolean = synchronized(lock) { watch in watches }
@@ -113,6 +134,7 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** A receiver that still waits asks every half hour. Asleep, Android can hold that back for 23 minutes more. */
         const val QUIET_MS = 60 * 60 * 1000L
         const val MAX_PER_SENDER = 3
+        private const val MAX_CONFIRMED = 500
 
         /** Far longer than a receiver leaves between two asks. */
         const val KEEP_MS = 12 * 60 * 60 * 1000L

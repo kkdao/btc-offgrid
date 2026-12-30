@@ -26,7 +26,7 @@ class PaymentProofTest {
         tx: ByteArray = stripped,
         position: Int = RealPayment.POSITION,
         path: List<ByteArray> = this.path,
-        headers: List<ByteArray> = this.headers.take(1),
+        headers: List<ByteArray> = this.headers.take(2),
     ) = PaymentProof.encode(PaymentProof.Parts(tx, position, path, headers))!!
 
     /** A proof for [tx] as the only transaction of its block. */
@@ -39,7 +39,7 @@ class PaymentProofTest {
 
     @Test
     fun `a real mainnet payment is proved with its id, amount and time`() {
-        assertEquals(PaymentProof.Proved(RealPayment.TXID, RealPayment.SATS, 1, RealPayment.TIME), check(proof()))
+        assertEquals(PaymentProof.Proved(RealPayment.TXID, RealPayment.SATS, 2, RealPayment.TIME), check(proof()))
         assertEquals(6, check(proof(headers = headers))!!.blocks)
     }
 
@@ -86,13 +86,13 @@ class PaymentProofTest {
     fun `a transaction in no block proves nothing, however the path is made up`() {
         val made = pay(script, 1_000)
         assertNull(check(proof(tx = made)))
-        assertNull(check(alone(made, headers.take(1))))
+        assertNull(check(alone(made, headers.take(2))))
     }
 
     @Test
     fun `a made up block with too little work is refused on mainnet`() {
         val made = pay(script, 1_000)
-        val bytes = alone(made, TestChain.over(made, 1))
+        val bytes = alone(made, TestChain.over(made, 2))
 
         assertNull(check(bytes))
         assertNull(check(bytes, network = OffgridNetwork.SIGNET))
@@ -122,9 +122,9 @@ class PaymentProofTest {
         val short = pay(to, 1_000, inputScript = ByteArray(1))
         assertEquals(64, short.size)
         assertNotNull(StrippedTx.outputs(short))
-        assertNull(check(alone(short, TestChain.over(short, 1)), scriptHashOf(to), OffgridNetwork.REGTEST))
+        assertNull(check(alone(short, TestChain.over(short, 2)), scriptHashOf(to), OffgridNetwork.REGTEST))
         val longer = pay(to, 1_000, inputScript = ByteArray(2))
-        assertNotNull(check(alone(longer, TestChain.over(longer, 1)), scriptHashOf(to), OffgridNetwork.REGTEST))
+        assertNotNull(check(alone(longer, TestChain.over(longer, 2)), scriptHashOf(to), OffgridNetwork.REGTEST))
     }
 
     @Test
@@ -135,7 +135,7 @@ class PaymentProofTest {
             .put(ByteArray(9)).put(0).putInt(-1).put(1).putLong(1_000).put(4).put(ByteArray(4)).putInt(0).array()
         val carrier = doubleSha(payment) + rest
         assertEquals(1, StrippedTx.outputs(carrier)?.size)
-        fun beside(other: ByteArray) = proof(payment, 0, listOf(other), TestChain.over(doubleSha(payment) + other, 1))
+        fun beside(other: ByteArray) = proof(payment, 0, listOf(other), TestChain.over(doubleSha(payment) + other, 2))
         assertNull(check(beside(rest), network = OffgridNetwork.REGTEST))
         // The same with a neighbour that is only a hash.
         assertNotNull(check(beside(ByteArray(32) { 7 }), network = OffgridNetwork.REGTEST))
@@ -145,7 +145,7 @@ class PaymentProofTest {
 
     @Test
     fun `larger payments need more blocks`() {
-        for ((sats, needed) in listOf(4_999_999L to 1, 5_000_000L to 3, 99_999_999L to 3, 100_000_000L to 6)) {
+        for ((sats, needed) in listOf(4_999_999L to 2, 5_000_000L to 3, 99_999_999L to 3, 100_000_000L to 6)) {
             val tx = pay(script, sats)
             val chain = TestChain.over(tx, 6)
             assertEquals(needed, blocksNeeded(sats))
@@ -167,7 +167,7 @@ class PaymentProofTest {
     @Test
     fun `two outputs to the same address count together`() {
         val tx = pay(script, 1_000, 2_000)
-        assertEquals(3_000L, check(alone(tx, TestChain.over(tx, 1)), network = OffgridNetwork.REGTEST)!!.sats)
+        assertEquals(3_000L, check(alone(tx, TestChain.over(tx, 2)), network = OffgridNetwork.REGTEST)!!.sats)
     }
 
     // --- reading transactions ---

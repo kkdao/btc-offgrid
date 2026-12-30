@@ -12,7 +12,14 @@ import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
 import com.github.jvsena42.mandacaru.fakes.RealPayment
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.assertEquals
@@ -22,6 +29,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalStdlibApi::class)
 class MempoolCheckTest {
@@ -31,7 +41,8 @@ class MempoolCheckTest {
     private val calls = mutableListOf<Pair<Request, Proxy?>>()
     private var body: String? = """[{"txid":"aa","allowed":true,"vsize":110}]"""
     private var onCall: () -> Unit = {}
-    private val check = MempoolCheck(preferences, { 1_000L }) { request, proxy ->
+    private var nowMs = 1_000L
+    private val check = MempoolCheck(preferences, { nowMs }) { request, proxy ->
         calls += request to proxy
         onCall()
         body
@@ -128,7 +139,10 @@ class MempoolCheckTest {
     fun `a real payment is found, and the proof made of the server's answers holds`() = runTest {
         knowsRealPayment(tip = RealPayment.HEIGHT + 2)
         val found = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
-        assertEquals("https://mempool.space/api/scripthash/${realHash.toHexString()}/txs", calls.first().first.url.toString())
+        assertEquals(
+            listOf("https://mempool.space/api/blocks/tip/height", "https://mempool.space/api/scripthash/${realHash.toHexString()}/txs"),
+            calls.map { it.first.url.toString() },
+        )
         val payment = found.payments.single()
         assertEquals(FoundPayment(RealPayment.TXID, RealPayment.SATS, blocks = 3, height = RealPayment.HEIGHT), payment)
 
@@ -144,14 +158,16 @@ class MempoolCheckTest {
         assertEquals(0, waiting.payments.single().blocks)
         assertFalse(waiting.payments.single().isFinal)
 
-        onCall = {}
+        var list: String? = null
+        onCall = { body = if (calls.last().first.url.encodedPath.endsWith("/tip/height")) "5" else list }
         for (bad in listOf(null, "", "Too many history entries", "{}", "[1]", """[{"txid":"xx"}]""", """[{"txid":"${"ab".repeat(32)}"}]""")) {
-            body = bad
-            assertNull(bad, check.payments(OffgridNetwork.BITCOIN, realHash))
+            list = bad
+            nowMs += 60 * 60 * 1000L
+            assertEquals(bad, PaymentsLookup.Unread, check.payments(OffgridNetwork.BITCOIN, realHash))
         }
-        body = "[]"
+        list = "[]"
         assertEquals(PaymentsLookup.Found(emptyList(), bytes = 2), check.payments(OffgridNetwork.BITCOIN, realHash))
-        body = "[" + " ".repeat(MempoolCheck.LARGE_BODY_BYTES.toInt())
+        list = "[" + " ".repeat(MempoolCheck.LARGE_BODY_BYTES.toInt())
         assertEquals(PaymentsLookup.TooLong, check.payments(OffgridNetwork.BITCOIN, realHash))
     }
 
@@ -173,6 +189,112 @@ class MempoolCheckTest {
         assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.BITCOIN, realHash))
         assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.REGTEST, realHash))
         assertTrue(calls.isEmpty())
+    }
+
+    /** A list with one transaction that pays the address for each of [ids], in a block unless [isWaiting]. */
+    private fun listOf(ids: IntRange, isWaiting: Boolean = false) = ids.joinToString(",", "[", "]") {
+        val status = if (isWaiting) """{"confirmed":false}""" else """{"confirmed":true,"block_height":7}"""
+        """{"txid":"${"%064x".format(it)}","vout":[{"scriptpubkey":"${RealPayment.SCRIPT}","value":$it}],"status":$status}"""
+    }
+
+    private fun knowsPages(page: (after: String?) -> String?) {
+        onCall = {
+            val url = calls.last().first.url
+            body = if (url.encodedPath.endsWith("/tip/height")) "9" else page(url.queryParameter("after_txid"))
+        }
+    }
+
+    @Test
+    fun `a payment behind newer ones is found on a later page`() = runTest {
+        knowsPages { after ->
+            when (after) {
+                null -> listOf(1..25)
+                "%064x".format(25) -> listOf(26..50)
+                else -> listOf(51..53)
+            }
+        }
+        val found = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        assertEquals((1L..53L).toList(), found.payments.map { it.sats })
+        assertTrue(found.isWhole)
+    }
+
+    @Test
+    fun `a list that goes on, or fails on the way, is not taken for all of it`() = runTest {
+        var next = 1
+        knowsPages { listOf(next until next + 25).also { next += 25 } }
+        assertFalse("no end", (check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+        assertTrue("${calls.size}", calls.size <= 7)
+
+        knowsPages { listOf(1..25) }
+        val same = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        assertEquals("a server without pages", listOf<Any>(25, false), listOf(same.payments.size, same.isWhole))
+
+        knowsPages { after -> if (after == null) listOf(1..25) else null }
+        assertFalse("a page that fails", (check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+
+        // Ten waiting ones fill a page of some servers just as well.
+        knowsPages { after -> if (after == null) listOf(1..10, isWaiting = true) else null }
+        assertFalse((check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found).isWhole)
+    }
+
+    @Test
+    fun `long answers stop for the hour once they brought too much, also when they fail`() = runTest {
+        knowsPages { null }
+        repeat(100) { check.payments(OffgridNetwork.BITCOIN, realHash) }
+        val lists = calls.count { "/scripthash/" in it.first.url.encodedPath }
+        assertTrue("$lists", lists in 1..MempoolCheck.LONG_BYTES_AN_HOUR.toInt() / MempoolCheck.LARGE_BODY_BYTES.toInt())
+        assertEquals(PaymentsLookup.UsedUp, check.payments(OffgridNetwork.BITCOIN, realHash))
+
+        nowMs += 60 * 60 * 1000L
+        knowsPages { "[]" }
+        repeat(100) { assertTrue(check.payments(OffgridNetwork.BITCOIN, realHash) is PaymentsLookup.Found) }
+    }
+
+    @Test
+    fun `turning the server off ends a proof that is being made`() = runTest {
+        for (last in listOf("/hex", "/merkle-proof", "/header")) {
+            check.setUseServer(true)
+            knowsRealPayment(tip = RealPayment.HEIGHT + 2)
+            val answer = onCall
+            onCall = {
+                answer()
+                if (calls.last().first.url.encodedPath.endsWith(last)) runBlocking { check.setUseServer(false) }
+            }
+            calls.clear()
+            assertNull(check.proof(OffgridNetwork.BITCOIN, FoundPayment(RealPayment.TXID, RealPayment.SATS, 3, RealPayment.HEIGHT)))
+            assertTrue(last, calls.last().first.url.encodedPath.endsWith(last))
+        }
+    }
+
+    @Test
+    fun `slow look ups for receivers never hold up the test of a transaction`() = runBlocking {
+        val stuck = CountDownLatch(1)
+        val waiting = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = Executors.newCachedThreadPool()
+            createContext("/") {
+                if (it.requestURI.path == "/slow") {
+                    waiting.incrementAndGet()
+                    stuck.await()
+                }
+                it.sendResponseHeaders(200, 2)
+                it.responseBody.use { out -> out.write("ok".toByteArray()) }
+            }
+            start()
+        }
+        try {
+            fun request(path: String) = Request.Builder().url("http://127.0.0.1:${server.address.port}$path")
+            val slow = List(8) {
+                launch(Dispatchers.IO) { MempoolCheck.okHttpFetch(request("/slow").tag(MempoolCheck.ForReceiver::class.java, MempoolCheck.ForReceiver(9)).build(), null) }
+            }
+            withTimeout(5_000) { while (waiting.get() < 5) delay(10) }
+            assertEquals("ok", withTimeout(5_000) { MempoolCheck.okHttpFetch(request("/test").build(), null) })
+            stuck.countDown()
+            slow.joinAll()
+        } finally {
+            stuck.countDown()
+            server.stop(0)
+        }
     }
 
     // --- own server ---

@@ -21,8 +21,8 @@ import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
 import com.github.jvsena42.mandacaru.data.offgrid.WatchContact
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedAddress
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
+import com.github.jvsena42.mandacaru.presentation.service.PaymentNotifier
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.KeepRunning
-import com.github.jvsena42.mandacaru.presentation.utils.NotificationUtils
 
 private const val MILLIS = 1000L
 
@@ -45,13 +45,16 @@ internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) 
             ) { Text(stringResource(R.string.watch_start)) }
             true -> {
                 val shown = watch.addresses.filter { it.address == uiState.receive?.address }
+                val contact = watch.contactFor(shown.firstOrNull())
                 Text(
-                    stringResource(contactText(watch.contact)),
+                    stringResource(contactText(contact)),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.testTag("text_watch_contact"),
                 )
+                if (contact == WatchContact.NEW_EXIT) Answers(onAction)
+                if (watch.isFull) Text(stringResource(R.string.watch_full), style = MaterialTheme.typography.bodySmall)
                 WatchedPayments(shown)
-                if (!NotificationUtils.areNotificationsEnabled(LocalContext.current)) {
+                if (!PaymentNotifier.isOn(LocalContext.current)) {
                     Text(stringResource(R.string.watch_notifications_off), style = MaterialTheme.typography.bodySmall)
                 }
                 KeepRunning(
@@ -70,6 +73,11 @@ internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) 
 @Composable
 private fun Question(onAction: (SendAction) -> Unit) {
     Text(stringResource(R.string.watch_question), style = MaterialTheme.typography.bodyMedium)
+    Answers(onAction)
+}
+
+@Composable
+private fun Answers(onAction: (SendAction) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
             onClick = { onAction(SendAction.OnWatchWanted(true)) },
@@ -89,6 +97,20 @@ private fun contactText(contact: WatchContact): Int = when (contact) {
     WatchContact.WATCHING -> R.string.watch_on
     WatchContact.NO_ANSWER -> R.string.watch_no_answer
     WatchContact.NO_SERVER -> R.string.watch_no_server
+    WatchContact.UNABLE -> R.string.watch_unable
+    WatchContact.NEW_EXIT -> R.string.watch_new_exit
+    WatchContact.OTHER_NETWORK -> R.string.watch_other_network
+}
+
+/** On the Wallet tab: that the waiting stands still until the user answers, which else shows only on Receive. */
+@Composable
+internal fun WatchHeld(uiState: SendUiState) {
+    if (uiState.watch.contact != WatchContact.NEW_EXIT || uiState.watch.addresses.isEmpty()) return
+    Text(
+        stringResource(R.string.watch_new_exit_wallet),
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.testTag("text_watch_held"),
+    )
 }
 
 /** The payments to [addresses] the radio brought news of, the newest first. */

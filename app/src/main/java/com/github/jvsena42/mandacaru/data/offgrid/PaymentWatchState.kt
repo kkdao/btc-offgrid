@@ -34,13 +34,27 @@ data class WatchedAddress(
 ) {
     /** Paid, as this phone checked itself. */
     val isPaid: Boolean get() = payments.any { it.stage == PaymentStage.PROVED }
+
+    fun isSame(other: WatchedAddress) = network == other.network && scriptHash == other.scriptHash
 }
 
 /**
- * A payment that was told. Kept apart from the addresses watched now, which come and go: it is
- * never told twice, and its [address] is not given out again.
+ * A payment this phone proved. Kept apart from the addresses watched now, which come and go: it is
+ * told once, and its address is not given out again. [isTold] is false until the user was told:
+ * a phone that dies before tells it at its next start.
  */
-data class ToldPayment(val wallet: String, val address: String, val scriptHash: String, val txid: String)
+data class ToldPayment(
+    val wallet: String,
+    val network: OffgridNetwork,
+    val address: String,
+    val scriptHash: String,
+    val txid: String,
+    val sats: Long = 0,
+    val blockSeconds: Long = 0,
+    val isTold: Boolean = false,
+) {
+    fun isSame(other: ToldPayment) = wallet == other.wallet && scriptHash == other.scriptHash && txid == other.txid
+}
 
 /** Where the asking stands. */
 enum class WatchContact {
@@ -57,32 +71,57 @@ enum class WatchContact {
 
     /** The exit has no bitcoin server for this network. */
     NO_SERVER,
+
+    /** The exit's server lists too many payments, or gives no proof that holds. */
+    UNABLE,
+
+    /** Another exit is picked than the one the user said yes for. It hears no address before a new yes. */
+    NEW_EXIT,
+
+    /** The address is of another network than the one in use, so nobody is asked about it. */
+    OTHER_NETWORK,
 }
 
-/** [isWanted] is null until the user was asked. */
+/**
+ * [isWanted] is null until the user was asked. A yes counts for one [exit], in the form it is saved
+ * in; null for the first one picked after it. [network] is the one that was asked about last.
+ * [isFull] is for the screen: one more unpaid address would push out the oldest.
+ */
 data class PaymentWatchState(
     val isWanted: Boolean? = null,
     val addresses: List<WatchedAddress> = emptyList(),
     val contact: WatchContact = WatchContact.ASKING,
     val told: List<ToldPayment> = emptyList(),
+    val exit: String? = null,
+    val network: OffgridNetwork? = null,
+    val isFull: Boolean = false,
 ) {
+    /** Where the asking stands for [address]. */
+    fun contactFor(address: WatchedAddress?): WatchContact =
+        if (address != null && network != null && address.network != network) WatchContact.OTHER_NETWORK else contact
+
     /** Whether there is anything to wait for. */
     val isBusy: Boolean get() = isWanted == true && addresses.isNotEmpty()
 
-    /** This, picked while [kept] could not be read, and what of [kept] it says nothing about. At most [most] addresses, the newest. */
+    /** This, picked while [kept] could not be read, and what of [kept] it says nothing about. At most [most] addresses. */
     fun over(kept: PaymentWatchState, most: Int): PaymentWatchState {
-        val wanted = isWanted ?: kept.isWanted
-        val older = kept.addresses.filter { old -> addresses.none { it.network == old.network && it.scriptHash == old.scriptHash } }
+        val again = addresses.map { new -> kept.addresses.firstOrNull { it.isSame(new) }?.copy(sinceMs = new.sinceMs) ?: new }
+        val older = kept.addresses.filter { old -> addresses.none { it.isSame(old) } }
+        val all = if (isWanted == false) emptyList() else older + again
+        // Too many: those that are paid go first, then the oldest.
+        val leave = all.sortedBy { !it.isPaid }.take(maxOf(all.size - most, 0))
         return copy(
-            isWanted = wanted,
-            addresses = if (isWanted == false) emptyList() else (older + addresses).takeLast(most),
-            told = (kept.told + told).distinct(),
+            isWanted = isWanted ?: kept.isWanted,
+            addresses = all - leave.toSet(),
+            told = kept.told + told.filter { new -> kept.told.none { it.isSame(new) } },
+            exit = if (isWanted == null) kept.exit else exit,
         )
     }
 
     /** What is kept across restarts. */
     fun stored(): String = JsonObject().apply {
         isWanted?.let { addProperty(WANTED, it) }
+        exit?.let { addProperty(EXIT, it) }
         add(ADDRESSES, JsonArray().apply { addresses.forEach { add(json(it)) } })
         add(TOLD, JsonArray().apply { told.forEach { add(json(it)) } })
     }.toString()
@@ -91,17 +130,24 @@ data class PaymentWatchState(
         private const val WANTED = "wanted"
         private const val ADDRESSES = "addresses"
         private const val TOLD = "told"
+        private const val EXIT = "exit"
 
         private fun json(told: ToldPayment) = JsonObject().apply {
             addProperty("wallet", told.wallet)
+            addProperty("network", told.network.name)
             addProperty("address", told.address)
             addProperty("hash", told.scriptHash)
             addProperty("txid", told.txid)
+            addProperty("sats", told.sats)
+            addProperty("time", told.blockSeconds)
+            addProperty("isTold", told.isTold)
         }
 
         private fun told(json: JsonObject) = ToldPayment(
-            json.get("wallet").asString, json.get("address").asString, json.get("hash").asString,
+            json.get("wallet").asString, checkNotNull(OffgridNetwork.fromName(json.get("network").asString)),
+            json.get("address").asString, json.get("hash").asString,
             json.get("txid").asString.also { require(HASH_HEX.matches(it)) },
+            json.get("sats").asLong, json.get("time").asLong, json.get("isTold").asBoolean,
         )
 
         private fun json(address: WatchedAddress) = JsonObject().apply {
@@ -125,6 +171,7 @@ data class PaymentWatchState(
             val json = JsonParser.parseString(text) as JsonObject
             PaymentWatchState(
                 isWanted = json.get(WANTED)?.asBoolean,
+                exit = json.get(EXIT)?.asString,
                 addresses = (json.get(ADDRESSES) as? JsonArray).orEmpty().mapNotNull { runCatching { address(it as JsonObject) }.getOrNull() },
                 told = (json.get(TOLD) as? JsonArray).orEmpty().mapNotNull { runCatching { told(it as JsonObject) }.getOrNull() },
             )

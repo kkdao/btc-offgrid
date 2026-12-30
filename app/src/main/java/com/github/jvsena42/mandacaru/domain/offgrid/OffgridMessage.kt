@@ -159,7 +159,7 @@ sealed interface OffgridMessage {
     }
 
     /**
-     * What the exit says about a watched address, whose hash starts with [sessionId]. It is the
+     * What the exit says about an address watched on [network], whose hash starts with [sessionId]. It is the
      * exit's word and its server's: only a proof counts as paid. [txid] and [sats] are zero for a
      * [note] about no payment.
      */
@@ -169,6 +169,7 @@ sealed interface OffgridMessage {
         val txid: ByteArray = ByteArray(OffgridCodec.TXID_BYTES),
         val sats: Long = 0,
         override val attempt: Int = 0,
+        val network: Int = 0,
     ) : OffgridMessage
 
     /** One piece of a [PaymentProof] for a watched address, exit to receiver, cut like a [TxPart]. */
@@ -255,6 +256,9 @@ enum class WatchNote(val code: Int) {
 
     /** A payment is final, and its transaction is too large to prove by radio. */
     TOO_LARGE(4),
+
+    /** The server lists too many payments to it to read, or gives no proof that holds. */
+    UNABLE(5),
     ;
 
     /** Whether it is about one payment. */

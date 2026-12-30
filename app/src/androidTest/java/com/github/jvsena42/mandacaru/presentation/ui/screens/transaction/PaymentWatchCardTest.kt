@@ -116,5 +116,15 @@ class PaymentWatchCardTest {
         state = watching(WatchContact.NO_SERVER)
         composeRule.onNodeWithText("Use a bitcoin server", substring = true).assertIsDisplayed()
         keep("no-server")
+        state = watching(WatchContact.UNABLE)
+        composeRule.onNodeWithText("can't check this address", substring = true).assertIsDisplayed()
+        keep("unable")
+        state = watching(WatchContact.NEW_EXIT)
+        composeRule.onNodeWithText("You picked another exit", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("button_watch_yes").assertIsDisplayed()
+        keep("new-exit")
+        state = watching(WatchContact.WATCHING).let { it.copy(watch = it.watch.copy(isFull = true)) }
+        composeRule.onNodeWithText("3 unpaid addresses", substring = true).assertIsDisplayed()
+        keep("full")
     }
 }
