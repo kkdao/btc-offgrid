@@ -54,6 +54,9 @@ class PaymentWatch(
 ) {
     private val lock = Mutex()
     private var isLoaded = false
+
+    /** False after what is kept could not be read: it is then left as it is, for the next start. */
+    private var isReadable = true
     private val _state = MutableStateFlow(PaymentWatchState())
     val state: StateFlow<PaymentWatchState> = _state.asStateFlow()
 
@@ -69,7 +72,11 @@ class PaymentWatch(
     private suspend fun loadNow() {
         if (isLoaded) return
         isLoaded = true
-        val text = runSuspendCatching { preferences.getString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, "") }.getOrDefault("")
+        val text = runSuspendCatching { preferences.getString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, "") }.getOrElse {
+            isReadable = false
+            log.add("Receiver: this phone could not read what it waits for")
+            ""
+        }
         if (text.isNotEmpty()) _state.value = PaymentWatchState.read(text).let { it.copy(addresses = current(it.addresses)) }
     }
 
@@ -179,22 +186,23 @@ class PaymentWatch(
     }
 
     private suspend fun hearProof(bytes: ByteArray) {
-        var received: WatchedPayment? = null
+        var isNew = false
         change { state ->
             var told = state.told
             val addresses = state.addresses.map { address ->
                 val proved = PaymentProof.check(bytes, address.scriptHash.hexToByteArray(), address.network) ?: return@map address
                 val payment = WatchedPayment(proved.txid, proved.sats, PaymentStage.PROVED, proved.timeSeconds)
                 if (told.none { it.txid == payment.txid && it.scriptHash == address.scriptHash }) {
-                    received = payment
+                    isNew = true
+                    // Before it is saved: a phone that dies in between tells it again, and never not at all.
+                    _received.trySend(payment)
                     told = told + ToldPayment(address.wallet, address.address, address.scriptHash, payment.txid)
                 }
                 address.with(payment)
             }
             state.copy(addresses = addresses, told = told.takeLast(MAX_TOLD))
         }
-        log.add(if (received == null) "Receiver: a proof that shows no new payment, ignored" else "Receiver: a payment is in a block, checked here")
-        received?.let { _received.trySend(it) }
+        log.add(if (isNew) "Receiver: a payment is in a block, checked here" else "Receiver: a proof that shows no new payment, ignored")
     }
 
     /** [payment] in place of what was known of it. What this phone proved, no later word takes back. */
@@ -224,7 +232,7 @@ class PaymentWatch(
         val before = _state.value
         val after = how(before)
         _state.value = after
-        if (after.stored() != before.stored()) {
+        if (isReadable && after.stored() != before.stored()) {
             runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, after.stored()) }
                 .onFailure { log.add("Receiver: this phone could not save what it waits for") }
         }

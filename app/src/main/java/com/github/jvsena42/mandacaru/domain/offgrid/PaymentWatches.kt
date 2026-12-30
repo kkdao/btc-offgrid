@@ -110,8 +110,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
     companion object {
         const val MAX_WATCHES = 32
 
-        /** A receiver that still waits asks every half hour. */
-        const val QUIET_MS = 45 * 60 * 1000L
+        /** A receiver that still waits asks every half hour. Asleep, Android can hold that back for 23 minutes more. */
+        const val QUIET_MS = 60 * 60 * 1000L
         const val MAX_PER_SENDER = 3
 
         /** Far longer than a receiver leaves between two asks. */

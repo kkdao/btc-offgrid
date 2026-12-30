@@ -676,6 +676,49 @@ class PaymentWatchTest {
     }
 
     @Test
+    fun `what a phone could not read once is not written over`() = runTest {
+        receiver().want()
+        val kept = preferences.strings.toMap()
+        preferences.failReads = true
+        val unlucky = receiver()
+        unlucky.setWanted(true)
+        unlucky.watch("wallet", network, "another", OTHER_SCRIPT)
+        assertEquals("it still waits until the app ends", listOf("another"), unlucky.state.value.addresses.map { it.address })
+        assertEquals(kept, preferences.strings.toMap())
+        preferences.failReads = false
+        val restarted = receiver()
+        restarted.load()
+        assertEquals(listOf("address"), restarted.state.value.addresses.map { it.address })
+    }
+
+    @Test
+    fun `a payment is told before it is noted as told`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        // The phone dies while it writes.
+        preferences.beforeWrite = { kotlinx.coroutines.awaitCancellation() }
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        proofFromExit(encode(tx, TestChain.over(tx, 1)))
+        runCurrent()
+        assertEquals(1, watch.buzzes().size)
+        preferences.beforeWrite = {}
+        val restarted = receiver()
+        restarted.load()
+        assertTrue(restarted.state.value.told.isEmpty())
+    }
+
+    @Test
+    fun `a sleeping receiver asks again before a full exit lets it go`() {
+        // Android may hold an inexact alarm back for three quarters of its time.
+        val asleep = PaymentWatch.AGAIN_MS * 7 / 4
+        val radioBack = 60_000L
+        val stampAndSend = 2 * 60_000L
+        assertTrue(PaymentWatches.QUIET_MS > asleep + radioBack + stampAndSend)
+    }
+
+    @Test
     fun `an unpaid address is not let go while a paid one is still listed`() = runTest {
         val watch = receiver()
         backgroundScope.launch { watch.run() }
