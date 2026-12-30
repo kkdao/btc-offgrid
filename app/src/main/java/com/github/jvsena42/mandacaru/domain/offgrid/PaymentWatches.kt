@@ -46,8 +46,8 @@ class PaymentWatches(private val nowMs: () -> Long) {
         /** The payments known to be too large for the radio: they are not fetched again to say so once more. */
         val tooLarge: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-        /** The payments the receiver was told are not final yet, with their amounts. */
-        val seen = ConcurrentHashMap<String, Long>()
+        /** The payments the receiver shows as not final yet: the first bytes of each txid. */
+        val seen: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
         /** Why this exit can't watch it, null when it can. */
         @Volatile var trouble: WatchNote? = null
@@ -90,6 +90,9 @@ class PaymentWatches(private val nowMs: () -> Long) {
             while (watch.confirmed.size > MAX_CONFIRMED) watch.confirmed.remove(watch.confirmed.first())
             watch.proved.retainAll(watch.confirmed)
             watch.proved.addAll(watch.confirmed)
+            // It names all it shows as not final: one this exit forgot, or never heard of, can be gone.
+            watch.seen.retainAll(ask.waiting.toSet())
+            watch.seen.addAll(ask.waiting)
             watch.attempt = ask.attempt
             watch.askedMs = nowMs()
             synchronized(watch) { watch.dueMs = 0 }

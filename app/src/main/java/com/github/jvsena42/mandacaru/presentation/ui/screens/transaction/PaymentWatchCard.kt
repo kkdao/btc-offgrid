@@ -22,6 +22,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
 import com.github.jvsena42.mandacaru.data.offgrid.WatchContact
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedAddress
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
+import com.github.jvsena42.mandacaru.data.wallet.HistoryLine
 import com.github.jvsena42.mandacaru.presentation.service.PaymentNotifier
 import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.KeepRunning
 
@@ -55,7 +56,7 @@ internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) 
                 )
                 if (contact == WatchContact.NEW_EXIT) Answers(onAction)
                 if (watch.isFull) Text(stringResource(R.string.watch_full), style = MaterialTheme.typography.bodySmall)
-                WatchedPayments(shown)
+                WatchedPayments(shown, uiState.history)
                 if (!PaymentNotifier.isOn(LocalContext.current)) {
                     Text(stringResource(R.string.watch_notifications_off), style = MaterialTheme.typography.bodySmall)
                 }
@@ -118,11 +119,14 @@ internal fun WatchHeld(uiState: SendUiState) {
     )
 }
 
-/** The payments to [addresses] the radio brought news of, the newest first. */
+/** The payments to [addresses] the radio brought news of, the newest first, but for those [history] has in a block. */
 @Composable
-internal fun WatchedPayments(addresses: List<WatchedAddress>) {
-    addresses.flatMap { it.payments }.asReversed().forEach { WatchedLine(it) }
+internal fun WatchedPayments(addresses: List<WatchedAddress>, history: List<HistoryLine>) {
+    addresses.flatMap { it.payments }.filterNot { history.hasInBlock(it) }.asReversed().forEach { WatchedLine(it) }
 }
+
+/** Whether the wallet itself read [payment] in a block: it then shows under the recent transactions, which know more of it. */
+private fun List<HistoryLine>.hasInBlock(payment: WatchedPayment) = any { it.txid == payment.txid && it.height != null }
 
 /**
  * The payments of this wallet whose address is not waited for any more. One that the wallet itself
@@ -130,7 +134,7 @@ internal fun WatchedPayments(addresses: List<WatchedAddress>) {
  */
 @Composable
 internal fun EarlierPayments(uiState: SendUiState) {
-    val earlier = uiState.watch.earlier.filter { payment -> uiState.history.none { it.txid == payment.txid && it.height != null } }
+    val earlier = uiState.watch.earlier.filterNot { uiState.history.hasInBlock(it) }
     earlier.take(EARLIER_SHOWN).forEach { WatchedLine(it) }
     val more = earlier.size - EARLIER_SHOWN
     if (more > 0) {

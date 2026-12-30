@@ -147,21 +147,30 @@ sealed interface OffgridMessage {
      * A receiver asks the exit to watch one address of [network], named by the hash of its script
      * ([scriptHashOf]), and to say by itself when a payment to it shows up and when it is final.
      * [known] holds the first four bytes of each payment whose proof this phone has, so an exit
-     * that forgot them does not send those again.
+     * that forgot them does not send those again. [waiting] holds the same of each payment this
+     * phone shows as not final yet, so any exit can say when one is gone.
      */
-    class WatchAsk(override val attempt: Int, val network: Int, val scriptHash: ByteArray, val known: List<Int> = emptyList()) :
-        OffgridMessage {
+    class WatchAsk(
+        override val attempt: Int,
+        val network: Int,
+        val scriptHash: ByteArray,
+        val known: List<Int> = emptyList(),
+        val waiting: List<Int> = emptyList(),
+    ) : OffgridMessage {
         override val sessionId: Int get() = 0
 
         companion object {
             const val MAX_KNOWN = 8
+
+            /** As many as a phone shows of one address, so that it names each of them. */
+            const val MAX_WAITING = 16
         }
     }
 
     /**
      * What the exit says about an address watched on [network], whose hash starts with [sessionId]. It is the
      * exit's word and its server's: only a proof counts as paid. [txid] and [sats] are zero for a
-     * [note] about no payment.
+     * [note] about no payment. For one that is gone only the first four bytes of [txid] are set.
      */
     class WatchNews(
         override val sessionId: Int,

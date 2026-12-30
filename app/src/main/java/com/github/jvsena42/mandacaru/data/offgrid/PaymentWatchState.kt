@@ -115,7 +115,8 @@ data class PaymentWatchState(
 ) {
     /** Where the asking stands for [address]. */
     fun contactFor(address: WatchedAddress?): WatchContact = when {
-        address == null -> WatchContact.NOT_WATCHED
+        // The yes was just given, and the address comes right after it.
+        address == null -> if (contact == WatchContact.ASKING) contact else WatchContact.NOT_WATCHED
         network != null && address.network != network -> WatchContact.OTHER_NETWORK
         contact.isAnswer || contact == WatchContact.ASKING -> answers[address.scriptHash] ?: contact
         else -> contact

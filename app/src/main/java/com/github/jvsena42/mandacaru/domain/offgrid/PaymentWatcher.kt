@@ -2,6 +2,7 @@ package com.github.jvsena42.mandacaru.domain.offgrid
 
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -28,7 +29,7 @@ class PaymentWatcher(
     private val log: RadioLog,
     private val nowMs: () -> Long,
 ) {
-    private class Sent(val atMs: Long, val to: RadioId)
+    private class Sent(val atMs: Long, val to: RadioId, val isWord: Boolean)
 
     /** What went out in the last hour. Read and changed only with itself as the lock. */
     private val sent = ArrayDeque<Sent>()
@@ -45,7 +46,11 @@ class PaymentWatcher(
                 if (!busy.add(receiver)) continue
                 launch {
                     try {
-                        for (watch in due) atOnce.withPermit { if (watch in watches) runSuspendCatching { look(watch) } }
+                        for (watch in due) {
+                            // The answer to its ask goes first: a word of trouble before it would be taken back by it.
+                            delay(maxOf(watch.askedMs + ANSWER_FIRST_MS - nowMs(), 0))
+                            atOnce.withPermit { if (watch in watches) runSuspendCatching { look(watch) } }
+                        }
                     } finally {
                         busy.remove(receiver)
                     }
@@ -95,13 +100,12 @@ class PaymentWatcher(
 
     /**
      * Tells the receiver once why this exit can't watch its address, null for that it can, and once
-     * when that ends. Only while half of its hour is free, which a payment needs more: what is not
-     * told, the answer to the next ask says.
+     * when that ends. These words have a small count of their own, so that they never take the room
+     * of a payment: what is not told, the answer to the next ask says.
      */
     private suspend fun sayTrouble(watch: PaymentWatches.Watch, trouble: WatchNote?) {
         watch.trouble = trouble
-        if (watch.toldTrouble == trouble || !hasRoom(watch, MAX_PER_SENDER_AN_HOUR / 2)) return
-        if (tell(watch, trouble ?: WatchNote.WATCHING)) watch.toldTrouble = trouble
+        if (watch.toldTrouble != trouble && tell(watch, trouble ?: WatchNote.WATCHING)) watch.toldTrouble = trouble
     }
 
     /** Looks at [watch] again no sooner than in [ms], also when it is asked about meanwhile. */
@@ -114,21 +118,23 @@ class PaymentWatcher(
         if (watch.dueMs != 0L) watch.dueMs = maxOf(watch.dueMs, nowMs() + minOf(ms, LONGEST_MS))
     }
 
+    @OptIn(ExperimentalStdlibApi::class)
     private suspend fun tellAll(watch: PaymentWatches.Watch, found: PaymentsLookup.Found) {
         if (found.isWhole) {
-            val there = found.payments.map { it.txid }.toSet()
-            for ((txid, sats) in watch.seen.filterKeys { it !in there }) {
-                if (tell(watch, WatchNote.GONE, txid, sats)) watch.seen.remove(txid)
+            val there = found.payments.map { PaymentWatches.startOf(it.txid) }.toSet()
+            for (start in watch.seen.filter { it !in there }) {
+                if (tell(watch, WatchNote.GONE, start.toHexString())) watch.seen.remove(start)
             }
         }
         val open = found.payments.filter { PaymentWatches.startOf(it.txid) !in watch.proved }
         for (payment in open.sortedBy { watch.withoutProof[it.txid] ?: 0 }) {
             if (watch !in watches) return
             if (payment.isFinal) {
-                // One proof that fails is enough for one look.
+                // One proof that fails is enough for one look. A long one that waits for room holds back
+                // the others, else those would take that room again and again: within the hour it is free.
                 if (!prove(watch, payment)) return
-            } else if (!watch.seen.containsKey(payment.txid) && tell(watch, WatchNote.SEEN, payment.txid, payment.sats)) {
-                watch.seen[payment.txid] = payment.sats
+            } else if (PaymentWatches.startOf(payment.txid) !in watch.seen && tell(watch, WatchNote.SEEN, payment.txid, payment.sats)) {
+                watch.seen.add(PaymentWatches.startOf(payment.txid))
             }
         }
     }
@@ -158,7 +164,7 @@ class PaymentWatcher(
         }
         if (isTold) {
             watch.proved.add(PaymentWatches.startOf(payment.txid))
-            watch.seen.remove(payment.txid)
+            watch.seen.remove(PaymentWatches.startOf(payment.txid))
             watch.withoutProof.remove(payment.txid)
         }
         return isTold
@@ -194,24 +200,26 @@ class PaymentWatcher(
         return isWhole
     }
 
+    /** [txid] can be only its start, for a payment that is gone. */
     @OptIn(ExperimentalStdlibApi::class)
-    private suspend fun tell(watch: PaymentWatches.Watch, note: WatchNote, txid: String? = null, sats: Long = 0): Boolean {
-        if (!takeRoom(watch, 1)) return false
-        val id = txid?.hexToByteArray() ?: ByteArray(OffgridCodec.TXID_BYTES)
-        val isTold = send(watch, OffgridMessage.WatchNews(watch.sessionId, note, id, sats, watch.attempt, watch.network.code))
+    private suspend fun tell(watch: PaymentWatches.Watch, note: WatchNote, txid: String = "", sats: Long = 0): Boolean {
+        if (!(if (note.isOfPayment) takeRoom(watch, 1) else takeWord(watch))) return false
+        val id = txid.hexToByteArray().copyOf(OffgridCodec.TXID_BYTES)
+        val news = OffgridMessage.WatchNews(watch.sessionId, note, id, sats, watch.attempt, watch.network.code)
+        val isTold = send(watch, news, isWord = !note.isOfPayment)
         log.add("Exit: watched address of ${radioIdText(watch.sender)}, ${note.name.lowercase()}${if (isTold) "" else ", it did not arrive"}")
         return isTold
     }
 
     /** Sends [message], for which room was taken. */
-    private suspend fun send(watch: PaymentWatches.Watch, message: OffgridMessage): Boolean {
+    private suspend fun send(watch: PaymentWatches.Watch, message: OffgridMessage, isWord: Boolean = false): Boolean {
         val bytes = OffgridCodec.encode(message)
         repeat(if (watch.misses > 0) 1 else TRIES) { again ->
-            if (again > 0) synchronized(sent) { sent.addLast(Sent(nowMs(), watch.sender)) }
+            if (again > 0) synchronized(sent) { sent.addLast(Sent(nowMs(), watch.sender, isWord)) }
             val result = link.answer(watch.sender, bytes)
             // One that never left took no time on the air.
             if (result is SendResult.Failed && !result.mayHaveLeft) {
-                giveBack(watch, 1)
+                giveBack(watch, 1, isWord)
                 return false
             }
             if (result == SendResult.Delivered) {
@@ -228,18 +236,33 @@ class PaymentWatcher(
     /** Counts [count] messages to the receiver as sent, all or none, so that looks side by side never count on the same room. */
     private fun takeRoom(watch: PaymentWatches.Watch, count: Int): Boolean = room(watch, count, isTaken = true)
 
-    private fun giveBack(watch: PaymentWatches.Watch, count: Int) = synchronized(sent) {
-        repeat(count) { sent.indexOfLast { it.to == watch.sender }.takeIf { it >= 0 }?.let(sent::removeAt) }
+    private fun giveBack(watch: PaymentWatches.Watch, count: Int, isWord: Boolean = false) = synchronized(sent) {
+        repeat(count) { sent.indexOfLast { it.to == watch.sender && it.isWord == isWord }.takeIf { it >= 0 }?.let(sent::removeAt) }
+    }
+
+    /** Counts one word about the watching itself. Nothing is logged when it has to wait: no payment does. */
+    private fun takeWord(watch: PaymentWatches.Watch): Boolean = synchronized(sent) {
+        dropOld()
+        val words = sent.filter { it.isWord }
+        val fits = words.size < MAX_WORDS_AN_HOUR && words.count { it.to == watch.sender } < WORDS_FOR_EACH
+        if (fits) sent.addLast(Sent(nowMs(), watch.sender, isWord = true))
+        fits
+    }
+
+    /** Forgets what is older than an hour. Called with [sent] as the lock. */
+    private fun dropOld() {
+        while (sent.isNotEmpty() && nowMs() - sent.first().atMs >= HOUR_MS) sent.removeFirst()
     }
 
     private fun room(watch: PaymentWatches.Watch, count: Int, isTaken: Boolean): Boolean {
         val now = nowMs()
         val hasRoom = synchronized(sent) {
-            while (sent.isNotEmpty() && now - sent.first().atMs >= HOUR_MS) sent.removeFirst()
-            val before = sent.count { it.to == watch.sender }
+            dropOld()
+            val news = sent.filter { !it.isWord }
+            val before = news.count { it.to == watch.sender }
             val most = if (before <= FEW) MOST_AN_HOUR else MAX_AN_HOUR
-            val fits = before + count <= KEPT_FOR_EACH || (before + count <= MAX_PER_SENDER_AN_HOUR && sent.size + count <= most)
-            if (fits && isTaken) repeat(count) { sent.addLast(Sent(now, watch.sender)) }
+            val fits = before + count <= KEPT_FOR_EACH || (before + count <= MAX_PER_SENDER_AN_HOUR && news.size + count <= most)
+            if (fits && isTaken) repeat(count) { sent.addLast(Sent(now, watch.sender, isWord = false)) }
             fits
         }
         if (!hasRoom && heldLoggedMs.let { it == null || now - it >= HOUR_MS / 2 }) {
@@ -262,14 +285,19 @@ class PaymentWatcher(
 
         /** The same for a radio that had no more than [FEW]: a proof can take as many as [MAX_PER_SENDER_AN_HOUR]. */
         const val MOST_AN_HOUR = 128
-        private const val FEW = 6
+        private const val FEW = 3
 
         /** A word that a payment is on its way and a usual proof. */
         const val KEPT_FOR_EACH = 6
+
+        /** For words about the watching itself, beside all of that: away and back again for three addresses. */
+        const val WORDS_FOR_EACH = 6
+        private const val MAX_WORDS_AN_HOUR = 32
         private const val TRIES_FOR_PROOF = 3
         private const val TRIES_FOR_ANSWER = 3
         const val BYTES_AN_HOUR = 1024 * 1024L
         const val LONGEST_MS = 32 * 60 * 1000L
+        private const val ANSWER_FIRST_MS = 3 * 1000L
         private const val HOUR_MS = 60 * 60 * 1000L
         private const val NO_PROOF_MS = 10 * 60 * 1000L
         private const val MAX_DOUBLINGS = 4

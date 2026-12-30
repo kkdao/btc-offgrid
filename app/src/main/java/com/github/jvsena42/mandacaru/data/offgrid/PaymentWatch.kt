@@ -201,9 +201,11 @@ class PaymentWatch(
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
             // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
             val known = state.value.told.filter { it.network == address.network && it.scriptHash == address.scriptHash }
-                .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN)
+                .takeLast(OffgridMessage.WatchAsk.MAX_KNOWN).map { PaymentWatches.startOf(it.txid) }
+            val waiting = address.payments.filter { it.stage == PaymentStage.SEEN }
+                .takeLast(OffgridMessage.WatchAsk.MAX_WAITING).map { PaymentWatches.startOf(it.txid) }
             val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
-                .askWatch(exit, address.scriptHash.hexToByteArray(), known.map { PaymentWatches.startOf(it.txid) })
+                .askWatch(exit, address.scriptHash.hexToByteArray(), known, waiting)
             // At once: what the exit says while the next one is asked about counts after it.
             lock.withLock { _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status)) }
             address.scriptHash
@@ -257,14 +259,17 @@ class PaymentWatch(
                 state.answered(meant.map { it.scriptHash }, heard)
             }
         }
-        val stage = when (news.note) {
-            WatchNote.GONE -> PaymentStage.GONE
-            WatchNote.TOO_LARGE -> PaymentStage.TOO_LARGE
-            else -> PaymentStage.SEEN
-        }
-        val payment = WatchedPayment(news.txid.toHexString(), news.sats, stage)
+        val txid = news.txid.toHexString()
+        val stage = if (news.note == WatchNote.TOO_LARGE) PaymentStage.TOO_LARGE else PaymentStage.SEEN
         change { state ->
-            state.copy(addresses = state.addresses.map { if (it.network == now && it.scriptHash.startsWith(start)) it.with(payment) else it })
+            val addresses = state.addresses.map {
+                when {
+                    it.network != now || !it.scriptHash.startsWith(start) -> it
+                    news.note == WatchNote.GONE -> it.without(PaymentWatches.startOf(txid))
+                    else -> it.with(WatchedPayment(txid, news.sats, stage))
+                }
+            }
+            state.copy(addresses = addresses)
         }
     }
 
@@ -303,15 +308,20 @@ class PaymentWatch(
     /** [payment] in place of what was known of it. What this phone proved, no later word takes back. */
     private fun WatchedAddress.with(payment: WatchedPayment): WatchedAddress {
         val before = payments.firstOrNull { it.txid == payment.txid }
-        val isKept = before?.stage == PaymentStage.PROVED && payment.stage != PaymentStage.PROVED
-        // Gone means nothing about a payment nobody here heard of.
-        if (isKept || (before == null && payment.stage == PaymentStage.GONE)) return this
+        if (before?.stage == PaymentStage.PROVED && payment.stage != PaymentStage.PROVED) return this
         val others = payments.filter { it.txid != payment.txid }
         if (others.size < MAX_PAYMENTS) return copy(payments = others + payment)
         // Full: a word of the exit goes before a payment this phone proved.
         val leaves = others.firstOrNull { it.stage != PaymentStage.PROVED } ?: others.first().takeIf { payment.stage == PaymentStage.PROVED }
         return if (leaves == null) this else copy(payments = others - leaves + payment)
     }
+
+    /** With the payment on the way whose txid begins with [start] as gone. It means nothing about any other. */
+    private fun WatchedAddress.without(start: Int): WatchedAddress = copy(
+        payments = payments.map {
+            if (it.stage == PaymentStage.SEEN && PaymentWatches.startOf(it.txid) == start) it.copy(stage = PaymentStage.GONE) else it
+        },
+    )
 
     /** Those still waited for. One from a clock that was ahead, or years behind, counts from now. */
     private fun current(addresses: List<WatchedAddress>): List<WatchedAddress> {
@@ -343,7 +353,7 @@ class PaymentWatch(
     companion object {
         /** As many as one radio gets on an exit. */
         const val MAX_ADDRESSES = PaymentWatches.MAX_PER_SENDER
-        const val MAX_PAYMENTS = 16
+        const val MAX_PAYMENTS = OffgridMessage.WatchAsk.MAX_WAITING
 
         /** How many payments are remembered as told. */
         const val MAX_TOLD = 500

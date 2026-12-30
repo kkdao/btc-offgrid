@@ -364,9 +364,9 @@ class OffgridSender(
 
     /**
      * Asks [exit] to watch the address with [scriptHash] and to tell this radio of its payments,
-     * but for those that start with [known]. It exists only stamped, so no plain ask follows.
+     * but for those that start with [known], and to say when one that starts with [waiting] is gone. It exists only stamped, so no plain ask follows.
      */
-    suspend fun askWatch(exit: RadioId, scriptHash: ByteArray, known: List<Int>): WatchStatus {
+    suspend fun askWatch(exit: RadioId, scriptHash: ByteArray, known: List<Int>, waiting: List<Int>): WatchStatus {
         val attempt = newAttempt()
         val address = java.nio.ByteBuffer.wrap(scriptHash).int
         return coroutineScope {
@@ -379,7 +379,7 @@ class OffgridSender(
                     if (isAnswer) reply.complete(heard.note)
                 }
             }
-            val ask = stamped(exit, OffgridMessage.WatchAsk(attempt, network.code, scriptHash, known))
+            val ask = stamped(exit, OffgridMessage.WatchAsk(attempt, network.code, scriptHash, known, waiting))
             val (sent, early) = if (ask == null) NO_RADIO to null else sendOrHear(exit, ask.bytes, reply)
             if (sent is SendResult.Failed) yield()
             val note = early ?: if (sent is SendResult.Failed && !reply.isCompleted) null else withTimeoutOrNull(resultTimeoutMs) { reply.await() }

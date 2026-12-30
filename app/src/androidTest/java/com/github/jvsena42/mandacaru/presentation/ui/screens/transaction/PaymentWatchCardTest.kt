@@ -126,6 +126,12 @@ class PaymentWatchCardTest {
         keep("earlier")
         state = earlier.copy(history = listOf(waiting.copy(height = 5)))
         composeRule.onNodeWithText("Received ${groupSats(10_006)}", substring = true).assertDoesNotExist()
+        // The same for an address still waited for, where the exit's word is older than what the wallet read.
+        val seen = WatchedPayment(waiting.txid, 10_006, PaymentStage.SEEN)
+        state = watching(WatchContact.WATCHING, seen).copy(history = listOf(waiting))
+        composeRule.onNodeWithText("Not final yet", substring = true).assertExists()
+        state = watching(WatchContact.WATCHING, seen).copy(history = listOf(waiting.copy(height = 5)))
+        composeRule.onNodeWithText("Not final yet", substring = true).assertDoesNotExist()
     }
 
     @Test

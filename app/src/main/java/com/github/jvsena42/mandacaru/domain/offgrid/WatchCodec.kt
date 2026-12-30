@@ -6,7 +6,8 @@ import java.nio.ByteBuffer
 internal object WatchCodec {
     private const val FIRST = 7
     private const val HASH_OFFSET = 8
-    private const val KNOWN_OFFSET = 40
+    private const val COUNT_OFFSET = 40
+    private const val KNOWN_OFFSET = 41
     private const val NEWS_NETWORK_OFFSET = 8
     private const val TXID_OFFSET = 9
     private const val SATS_OFFSET = 41
@@ -15,27 +16,31 @@ internal object WatchCodec {
     private const val MAX_SATS = 21_000_000L * 100_000_000L
     const val NEWS_BYTES = 49
 
-    fun askBytes(ask: OffgridMessage.WatchAsk): Int = KNOWN_OFFSET + ask.known.size * Int.SIZE_BYTES
+    fun askBytes(ask: OffgridMessage.WatchAsk): Int = KNOWN_OFFSET + (ask.known.size + ask.waiting.size) * Int.SIZE_BYTES
 
     fun encode(ask: OffgridMessage.WatchAsk, out: ByteBuffer): ByteArray {
         require(ask.network in 0..BYTE_MASK) { "Invalid network" }
         require(ask.scriptHash.size == HASH_BYTES) { "A script hash is $HASH_BYTES bytes" }
         require(ask.known.size <= OffgridMessage.WatchAsk.MAX_KNOWN) { "Too many known payments" }
-        out.put(ask.network.toByte()).put(ask.scriptHash)
-        ask.known.forEach { out.putInt(it) }
+        require(ask.waiting.size <= OffgridMessage.WatchAsk.MAX_WAITING) { "Too many waiting payments" }
+        out.put(ask.network.toByte()).put(ask.scriptHash).put(ask.known.size.toByte())
+        (ask.known + ask.waiting).forEach { out.putInt(it) }
         return out.array()
     }
 
     fun decodeAsk(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchAsk? {
-        val knownBytes = bytes.size - KNOWN_OFFSET
-        val fits = knownBytes in 0..OffgridMessage.WatchAsk.MAX_KNOWN * Int.SIZE_BYTES && knownBytes % Int.SIZE_BYTES == 0
-        if (!fits || sessionId != 0) return null
-        val read = ByteBuffer.wrap(bytes, KNOWN_OFFSET, knownBytes)
+        val rest = bytes.size - KNOWN_OFFSET
+        if (rest < 0 || rest % Int.SIZE_BYTES != 0 || sessionId != 0) return null
+        val known = bytes[COUNT_OFFSET].toInt() and BYTE_MASK
+        val waiting = rest / Int.SIZE_BYTES - known
+        if (known > OffgridMessage.WatchAsk.MAX_KNOWN || waiting !in 0..OffgridMessage.WatchAsk.MAX_WAITING) return null
+        val read = ByteBuffer.wrap(bytes, KNOWN_OFFSET, rest)
         return OffgridMessage.WatchAsk(
             attempt = attempt,
             network = bytes[FIRST].toInt() and BYTE_MASK,
-            scriptHash = bytes.copyOfRange(HASH_OFFSET, KNOWN_OFFSET),
-            known = List(knownBytes / Int.SIZE_BYTES) { read.int },
+            scriptHash = bytes.copyOfRange(HASH_OFFSET, COUNT_OFFSET),
+            known = List(known) { read.int },
+            waiting = List(waiting) { read.int },
         )
     }
 
@@ -55,5 +60,6 @@ internal object WatchCodec {
         return OffgridMessage.WatchNews(sessionId, note, bytes.copyOfRange(TXID_OFFSET, SATS_OFFSET), sats, attempt, network)
     }
 
-    private fun isValid(note: WatchNote, sats: Long): Boolean = if (note.isOfPayment) sats in 1..MAX_SATS else sats == 0L
+    private fun isValid(note: WatchNote, sats: Long): Boolean =
+        if (note.isOfPayment && note != WatchNote.GONE) sats in 1..MAX_SATS else sats == 0L
 }

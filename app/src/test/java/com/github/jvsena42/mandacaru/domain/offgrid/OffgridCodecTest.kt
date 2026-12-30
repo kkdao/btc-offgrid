@@ -292,14 +292,20 @@ class OffgridCodecTest {
 
     @Test
     fun `a watch ask is read only inside a stamp, and damaged ones are dropped`() {
-        val ask = OffgridMessage.WatchAsk(9, 2, ByteArray(32) { it.toByte() }, known = listOf(-1, 7))
+        val ask = OffgridMessage.WatchAsk(9, 2, ByteArray(32) { it.toByte() }, known = listOf(-1, 7), waiting = listOf(3))
         val stamped = OffgridCodec.encode(OffgridMessage.Stamped(ask, OffgridMessage.Stamp(time = 1_798_000_000, nonce = 5)))
         val back = (OffgridCodec.decode(stamped) as OffgridMessage.Stamped).ask as OffgridMessage.WatchAsk
-        assertEquals(listOf<Any>(9, 2, listOf(-1, 7)), listOf(back.attempt, back.network, back.known))
+        assertEquals(listOf<Any>(9, 2, listOf(-1, 7), listOf(3)), listOf(back.attempt, back.network, back.known, back.waiting))
         assertArrayEquals(ask.scriptHash, back.scriptHash)
         assertThrows(IllegalArgumentException::class.java) { OffgridCodec.encode(ask) }
+        val (known, waiting) = List(OffgridMessage.WatchAsk.MAX_KNOWN) { it } to List(OffgridMessage.WatchAsk.MAX_WAITING) { -it }
+        val largest = OffgridMessage.WatchAsk(9, 2, ByteArray(32), known, waiting)
+        val bytes = OffgridCodec.encode(OffgridMessage.Stamped(largest, OffgridMessage.Stamp(1_798_000_000, 5)))
+        assertTrue("${bytes.size}", bytes.size <= TxChunker.MESH_MESSAGE_BYTES)
+        val whole = (OffgridCodec.decode(bytes) as OffgridMessage.Stamped).ask as OffgridMessage.WatchAsk
+        assertEquals(known to waiting, whole.known to whole.waiting)
         for (cut in 1 until stamped.size) OffgridCodec.decode(stamped.copyOf(cut))?.let { short ->
-            // Four bytes less is an ask that knows one payment less, whole in itself but for its stamp.
+            // Four bytes less is an ask that names one payment less, whole in itself but for its stamp.
             assertTrue("$cut", (stamped.size - cut) % 4 == 0 && (short as OffgridMessage.Stamped).ask is OffgridMessage.WatchAsk)
         }
     }
@@ -311,6 +317,9 @@ class OffgridCodecTest {
         val back = OffgridCodec.decode(bytes) as OffgridMessage.WatchNews
         assertEquals(listOf<Any>(-3, WatchNote.SEEN, 10_000L, 4, 3), listOf(back.sessionId, back.note, back.sats, back.attempt, back.network))
         assertArrayEquals(txid, back.txid)
+        val gone = OffgridCodec.encode(OffgridMessage.WatchNews(-3, WatchNote.GONE, txid))
+        assertEquals(WatchNote.GONE, (OffgridCodec.decode(gone) as OffgridMessage.WatchNews).note)
+        assertEquals("gone has no amount", null, OffgridCodec.decode(gone.copyOf().also { it[48] = 1 }))
         // An unknown note, an amount beside a note about no payment, a negative or impossible amount, a cut one.
         assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = 9 }))
         assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = WatchNote.WATCHING.code.toByte() }))

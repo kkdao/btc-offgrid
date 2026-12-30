@@ -83,6 +83,7 @@ class PaymentWatchTest {
         var isUnread = false
         var bytes = 0
         var isTooLarge = false
+        var isUsedUp = false
         var asked = 0
         var proofs = 0
         var proof: (Payment) -> ByteArray = { encode(it.tx, it.chain.take(maxOf(it.blocks, 1).coerceAtMost(PaymentProof.MAX_HEADERS))) }
@@ -101,7 +102,11 @@ class PaymentWatchTest {
         }
 
         override suspend fun proof(network: OffgridNetwork, payment: FoundPayment, receiver: RadioId): ProofLookup =
-            if (isTooLarge.also { proofs++ }) ProofLookup.TooLarge else ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
+            when {
+                isTooLarge.also { proofs++ } -> ProofLookup.TooLarge
+                isUsedUp -> ProofLookup.UsedUp
+                else -> ProofLookup.Ready(proof(payments.first { it.txid == payment.txid }))
+            }
     }
 
     /** What each receiver of a test told its user since it was last read. */
@@ -162,7 +167,7 @@ class PaymentWatchTest {
         TxChunker.split(bytes, TxChunker.MESH_MESSAGE_BYTES, 0, of.code).forEach { fromExit(OffgridMessage.ProofPart(it), from, encrypted) }
 
     private fun news(note: WatchNote, txid: String, sats: Long) =
-        OffgridMessage.WatchNews(ByteBuffer.wrap(scriptHashOf(SCRIPT)).int, note, txid.hexToByteArray(), sats, network = network.code)
+        OffgridMessage.WatchNews(ByteBuffer.wrap(scriptHashOf(SCRIPT)).int, note, txid.hexToByteArray(), if (note == WatchNote.GONE) 0 else sats, network = network.code)
 
     // --- the normal way ---
 
@@ -978,6 +983,7 @@ class PaymentWatchTest {
         assertEquals(WatchContact.WATCHING, watch.state.value.contactFor(address))
         assertEquals(WatchContact.UNABLE, watch.state.value.contactFor(another))
         assertEquals(WatchContact.NOT_WATCHED, watch.state.value.contactFor(null))
+        assertEquals("right after the yes", WatchContact.ASKING, watch.state.value.copy(contact = WatchContact.ASKING).contactFor(null))
     }
 
     @Test
@@ -1054,9 +1060,58 @@ class PaymentWatchTest {
         }
         assertTrue("it did say so", sent.any { it is OffgridMessage.WatchNews && it.note == WatchNote.SERVER_AWAY })
         assertTrue(sent.none { it is OffgridMessage.ProofPart })
-        server.payments += Server.Payment(TestChain.pay(SCRIPT, *LongArray(10) { 1_000 }), blocks = 2)
+        val words = sent.size
+        assertTrue("$words", words <= PaymentWatcher.WORDS_FOR_EACH)
+        // As large as they get: it needs nearly all that payments may take in an hour.
+        val large = Server.Payment(TestChain.pay(SCRIPT, *LongArray(120) { 1_000 }), blocks = 2).also { server.payments += it }
         advanceTimeBy(MINUTES_5)
-        assertTrue(sent.any { it is OffgridMessage.ProofPart })
+        val parts = TxChunker.split(server.proof(large), TxChunker.MESH_MESSAGE_BYTES).size
+        assertTrue("$parts", parts > PaymentWatcher.MAX_PER_SENDER_AN_HOUR - words)
+        assertEquals(parts, sent.count { it is OffgridMessage.ProofPart })
+    }
+
+    @Test
+    fun `a payment replaced while the exit had forgotten it is said to be gone`() = runTest {
+        join()
+        val first = startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        val payment = Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 0).also { server.payments += it }
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(PaymentStage.SEEN, watch.payments().single().stage)
+
+        first.cancel()
+        server.payments.clear()
+        val higherFee = Server.Payment(TestChain.pay(SCRIPT, 9_900), blocks = 0).also { server.payments += it }
+        startExit()
+        losesAnswer = { true }
+        watch.wake()
+        advanceTimeBy(MINUTES_5)
+        assertEquals("nothing arrived", PaymentStage.SEEN, watch.payments().single().stage)
+        losesAnswer = { false }
+        advanceTimeBy(HOURS_3 / 3)
+        assertEquals(
+            setOf(WatchedPayment(payment.txid, 10_000, PaymentStage.GONE), WatchedPayment(higherFee.txid, 9_900, PaymentStage.SEEN)),
+            watch.payments().toSet(),
+        )
+    }
+
+    @Test
+    fun `a proof that waits for the hour's data is not said to be watched for`() = runTest {
+        join()
+        startExit()
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        server.payments += Server.Payment(TestChain.pay(SCRIPT, 10_000), blocks = 2)
+        server.isUsedUp = true
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(WatchContact.SERVER_AWAY, watch.state.value.contact)
+        server.isUsedUp = false
+        advanceTimeBy(HOURS_3 / 3)
+        assertEquals(1, watch.buzzes().size)
+        assertEquals(WatchContact.WATCHING, watch.state.value.contact)
     }
 
     @Test
