@@ -1172,6 +1172,28 @@ class PaymentWatchTest {
     }
 
     @Test
+    fun `an answer noted late still counts for the next ask`() = runTest {
+        join()
+        startExit()
+        // Its listener needs a while for each message, so the one who asked is done first.
+        val slow: suspend () -> OffgridNetwork = {
+            kotlinx.coroutines.delay(1_000)
+            network
+        }
+        val watch = PaymentWatch(receiverRadio, picked, slow, preferences, RadioLog({ 0 })) { WALL_MS + testScheduler.currentTime }
+        losesAnswer = { true }
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        advanceTimeBy(MINUTES_5)
+        assertEquals(WatchContact.NO_ANSWER, watch.state.value.contact)
+        losesAnswer = { false }
+        advanceTimeBy(MINUTES_5)
+        assertEquals(WatchContact.WATCHING, watch.state.value.contact)
+        advanceTimeBy(MINUTES_5 * 3)
+        assertEquals("the one that was lost, and the one that was answered", 2, asks().size)
+    }
+
+    @Test
     fun `the end of an older answer does not let the exit look early`() = runTest {
         val watches = PaymentWatches { testScheduler.currentTime }
         val older = OffgridMessage.WatchAsk(1, REGTEST.code, ByteArray(32))

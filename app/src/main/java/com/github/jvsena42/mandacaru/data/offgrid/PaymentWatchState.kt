@@ -93,8 +93,10 @@ enum class WatchContact {
     ;
 
     /** Whether it says how the exit answered about one address, and not that nobody is asked at all. */
-    val isAnswer: Boolean
-        get() = this == WATCHING || this == NO_ANSWER || this == NO_SERVER || this == UNABLE || this == SERVER_AWAY || this == NO_KEY
+    val isAnswer: Boolean get() = isOfExit || this == NO_ANSWER || this == NO_KEY
+
+    /** Whether the exit said it. */
+    val isOfExit: Boolean get() = this == WATCHING || this == NO_SERVER || this == UNABLE || this == SERVER_AWAY
 }
 
 /**

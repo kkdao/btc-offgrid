@@ -186,7 +186,6 @@ class PaymentWatch(
             // One that came before asks for nothing more than this.
             woken.tryReceive()
             val contact = askAll(exit)
-            setContact(contact)
             // It heard the question, or it did not.
             val isHeard = contact != WatchContact.NO_ANSWER && contact != WatchContact.NO_KEY && contact != WatchContact.NO_RADIO
             val wait = if (isHeard) AGAIN_MS else AFTER_NO_ANSWER_MS
@@ -196,7 +195,7 @@ class PaymentWatch(
 
     /** Asks for every address of the network in use now, and says how it went. */
     private suspend fun askAll(exit: RadioId): WatchContact {
-        val now = runSuspendCatching { network() }.getOrNull() ?: return WatchContact.NO_ANSWER
+        val now = runSuspendCatching { network() }.getOrNull() ?: return WatchContact.NO_ANSWER.also { setContact(it) }
         lock.withLock { _state.value = _state.value.copy(network = now) }
         val answers = state.value.addresses.filter { it.network == now }.map { address ->
             // The last ones: a proof that comes again moves its payment there, so in the end every one is named.
@@ -208,16 +207,23 @@ class PaymentWatch(
                 .map { PaymentWatches.markOf(it.txid).hexToInt() }
             val status = OffgridSender(link, now, resultTimeoutMs = ANSWER_MS)
                 .askWatch(exit, address.scriptHash.hexToByteArray(), known, waiting)
-            // An answer was heard with the other news, in the order it came: noted here, it could undo a later word.
-            if (status !is OffgridSender.WatchStatus.Answered) {
-                lock.withLock { _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status)) }
+            lock.withLock {
+                // An answer is heard with the other news too. What the exit said is left as it was noted
+                // there, as it can be a later word, but that may still be to come.
+                val isNoted = status is OffgridSender.WatchStatus.Answered && _state.value.answers[address.scriptHash]?.isOfExit == true
+                if (!isNoted) _state.value = _state.value.answered(listOf(address.scriptHash), contactOf(status))
             }
             address.scriptHash
         }
-        val contact = if (answers.isEmpty()) {
-            WatchContact.OTHER_NETWORK
-        } else {
-            PaymentWatchState.worst(state.value.answers.filterKeys { it in answers }.values)
+        val contact = lock.withLock {
+            val state = _state.value
+            val worst = if (answers.isEmpty()) {
+                WatchContact.OTHER_NETWORK
+            } else {
+                PaymentWatchState.worst(state.answers.filterKeys { it in answers }.values)
+            }
+            _state.value = state.copy(contact = worst)
+            worst
         }
         if (answers.isNotEmpty()) log.add("Receiver: asked the exit to watch ${answers.size}, ${contact.name.lowercase().replace('_', ' ')}")
         return contact
