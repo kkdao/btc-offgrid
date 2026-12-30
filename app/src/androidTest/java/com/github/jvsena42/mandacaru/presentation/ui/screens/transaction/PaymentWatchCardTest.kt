@@ -1,5 +1,6 @@
 package com.github.jvsena42.mandacaru.presentation.ui.screens.transaction
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -53,13 +54,11 @@ class PaymentWatchCardTest {
         }
     }
 
+    /** Keeps a picture with the test results, where the run asks for them. */
     private fun keep(name: String) {
-        val folder = File("/sdcard/Android/data/${InstrumentationRegistry.getInstrumentation().targetContext.packageName}/files/shots")
-        runCatching {
-            folder.mkdirs()
-            File(folder, "$name.png").outputStream().use {
-                composeRule.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
-            }
+        val folder = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
+        File(folder, "watch-$name.png").outputStream().use {
+            composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 

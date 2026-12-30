@@ -105,4 +105,5 @@ jobs:
             walk/*.txt
             walk/*.log
             app/build/reports/androidTests/
+            app/build/outputs/connected_android_test_additional_output/
           if-no-files-found: ignore
