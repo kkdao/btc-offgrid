@@ -415,7 +415,7 @@ private fun transportLabel(transport: ScanTransport): Int = when (transport) {
     ScanTransport.BBQR -> R.string.confirm_transport_bbqr
 }
 
-private fun groupSats(value: Long): String = String.format(Locale.getDefault(), "%,d", value)
+internal fun groupSats(value: Long): String = String.format(Locale.getDefault(), "%,d", value)
 
 private fun formatFeeRate(rate: Double): String = String.format(Locale.getDefault(), "%.1f", rate)
 

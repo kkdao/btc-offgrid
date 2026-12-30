@@ -238,7 +238,10 @@ class ExitRelay(
         return when (message) {
             is OffgridMessage.StatusAsk -> statusAnswer(sender, message.attempt)
             is OffgridMessage.ConfirmAsk -> confirmAnswer(sender, message)
-            is OffgridMessage.WatchAsk -> watchAnswer(sender, message)
+            // Costs what a status does. What becomes of the address is told later, by PaymentWatcher.
+            is OffgridMessage.WatchAsk -> watches?.takeIf { withinRepeats(stateFor(sender)) }?.let {
+                Answer(OffgridCodec.encode(it.answer(sender, message, hasServer = web?.isSwitchedOn == true)), false)
+            }
             is OffgridMessage.Ask, is OffgridMessage.TxPart, is OffgridMessage.Open -> txAnswer(sender, message)
             else -> null
         }
@@ -369,20 +372,6 @@ class ExitRelay(
         }
         val answer = OffgridMessage.Confirmation(ask.attempt, ask.txid, txState, height)
         return Answer(OffgridCodec.encode(answer), false)
-    }
-
-    /**
-     * Watches the asked address from now on, or says that this exit can't. Costs what a status
-     * does. What becomes of the address is told later, by [PaymentWatcher].
-     */
-    private fun watchAnswer(sender: RadioId, ask: OffgridMessage.WatchAsk): Answer? {
-        val kept = watches ?: return null
-        if (!withinRepeats(stateFor(sender))) return null
-        val network = OffgridNetwork.fromCode(ask.network)?.takeIf { web?.isSwitchedOn == true }
-        if (network != null) kept.add(sender, network, ask)
-        val note = if (network == null) WatchNote.NO_SERVER else WatchNote.WATCHING
-        val address = java.nio.ByteBuffer.wrap(ask.scriptHash).int
-        return Answer(OffgridCodec.encode(OffgridMessage.WatchNews(address, note, attempt = ask.attempt)), false)
     }
 
     /** The rates fetched for [network] in the last [MAX_RATES_AGE_MS], as a message, or null. */

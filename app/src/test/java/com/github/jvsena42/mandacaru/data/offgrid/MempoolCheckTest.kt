@@ -3,19 +3,27 @@ package com.github.jvsena42.mandacaru.data.offgrid
 import com.github.jvsena42.mandacaru.domain.offgrid.TxLookup
 import com.github.jvsena42.mandacaru.data.PreferenceKeys
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
+import com.github.jvsena42.mandacaru.domain.offgrid.FoundPayment
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentProof
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentsLookup
+import com.github.jvsena42.mandacaru.domain.offgrid.ProofLookup
 import com.github.jvsena42.mandacaru.domain.offgrid.TestAnswer
+import com.github.jvsena42.mandacaru.domain.offgrid.scriptHashOf
 import com.github.jvsena42.mandacaru.domain.settings.TorMode
 import com.github.jvsena42.mandacaru.fakes.MapPreferences
+import com.github.jvsena42.mandacaru.fakes.RealPayment
 import kotlinx.coroutines.test.runTest
 import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.Proxy
 
+@OptIn(ExperimentalStdlibApi::class)
 class MempoolCheckTest {
 
     private val preferences = MapPreferences()
@@ -91,6 +99,66 @@ class MempoolCheckTest {
 
         assertTrue(calls.isEmpty())
         assertNull(check.lastRates)
+    }
+
+    // --- payments to a watched address ---
+
+    /** Answers as a server does that knows the real payment, with [tip] as its newest block. */
+    private fun knowsRealPayment(tip: Int, status: String = """{"confirmed":true,"block_height":${RealPayment.HEIGHT}}""") {
+        val list = """[{"txid":"${RealPayment.TXID}","vout":[{"scriptpubkey":"${RealPayment.SCRIPT}","value":${RealPayment.SATS}},""" +
+            """{"scriptpubkey":"6a00","value":5}],"status":$status}]"""
+        onCall = {
+            val path = calls.last().first.url.encodedPath
+            body = when {
+                path.endsWith("/txs") -> list
+                path.endsWith("/blocks/tip/height") -> "$tip"
+                path.endsWith("/hex") -> RealPayment.RAW
+                path.endsWith("/merkle-proof") ->
+                    """{"block_height":${RealPayment.HEIGHT},"merkle":[${RealPayment.MERKLE.joinToString { "\"$it\"" }}],"pos":${RealPayment.POSITION}}"""
+                "/block-height/" in path -> "%064x".format(path.substringAfterLast('/').toInt() - RealPayment.HEIGHT)
+                path.endsWith("/header") -> RealPayment.HEADERS[path.substringBeforeLast('/').takeLast(4).toInt(16)]
+                else -> null
+            }
+        }
+    }
+
+    private val realHash = scriptHashOf(RealPayment.SCRIPT.hexToByteArray())
+
+    @Test
+    fun `a real payment is found, and the proof made of the server's answers holds`() = runTest {
+        knowsRealPayment(tip = RealPayment.HEIGHT + 2)
+        val found = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        assertEquals("https://mempool.space/api/scripthash/${realHash.toHexString()}/txs", calls.first().first.url.toString())
+        val payment = found.payments.single()
+        assertEquals(FoundPayment(RealPayment.TXID, RealPayment.SATS, blocks = 3, height = RealPayment.HEIGHT), payment)
+
+        val proof = check.proof(OffgridNetwork.BITCOIN, payment) as ProofLookup.Ready
+        val proved = PaymentProof.check(proof.bytes, realHash, OffgridNetwork.BITCOIN)!!
+        assertEquals(listOf<Any>(RealPayment.TXID, RealPayment.SATS), listOf(proved.txid, proved.sats))
+    }
+
+    @Test
+    fun `a waiting payment has no blocks, and a list that can't be read is no answer`() = runTest {
+        knowsRealPayment(tip = 0, status = """{"confirmed":false}""")
+        val waiting = check.payments(OffgridNetwork.BITCOIN, realHash) as PaymentsLookup.Found
+        assertEquals(0, waiting.payments.single().blocks)
+        assertFalse(waiting.payments.single().isFinal)
+
+        onCall = {}
+        for (bad in listOf(null, "", "Too many history entries", "{}", "[1]", """[{"txid":"xx"}]""", """[{"txid":"${"ab".repeat(32)}"}]""")) {
+            body = bad
+            assertNull(bad, check.payments(OffgridNetwork.BITCOIN, realHash))
+        }
+        body = "[]"
+        assertEquals(PaymentsLookup.Found(emptyList()), check.payments(OffgridNetwork.BITCOIN, realHash))
+    }
+
+    @Test
+    fun `switched off, no address is told to a server`() = runTest {
+        check.setUseServer(false)
+        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.BITCOIN, realHash))
+        assertEquals(PaymentsLookup.NoServer, check.payments(OffgridNetwork.REGTEST, realHash))
+        assertTrue(calls.isEmpty())
     }
 
     // --- own server ---

@@ -80,13 +80,17 @@ import androidx.compose.ui.tooling.preview.PreviewLightDark
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch
 import com.github.jvsena42.mandacaru.domain.floresta.FlorestaDaemon
 import com.github.jvsena42.mandacaru.presentation.service.FlorestaService
+import com.github.jvsena42.mandacaru.presentation.service.PaymentWatchService
 import com.github.jvsena42.mandacaru.presentation.ui.components.TerminalHint
 import com.github.jvsena42.mandacaru.presentation.ui.components.isOpenTab
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.ScreenBlockchain
@@ -109,7 +113,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.compose.KoinAndroidContext
@@ -121,6 +127,7 @@ class MainActivity : ComponentActivity() {
     private val daemon: FlorestaDaemon by inject()
     private val offgridSettings: OffgridSettings by inject()
     private val restarts: RestartRequests by inject()
+    private val paymentWatch: PaymentWatch by inject()
 
     /** The tab a notification asked for, until the main screen has shown it. */
     private val tabAsked = MutableStateFlow<Destinations?>(null)
@@ -154,6 +161,15 @@ class MainActivity : ComponentActivity() {
         // A "sender only" phone sends by radio and runs no node of its own.
         lifecycleScope.launch {
             if (!offgridSettings.isSenderOnly()) startServiceIfNeeded()
+        }
+
+        // Started with the app open: Android starts no such service from the background.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                paymentWatch.state.map { it.isBusy }.distinctUntilChanged().collect { isBusy ->
+                    if (isBusy) PaymentWatchService.start(this@MainActivity)
+                }
+            }
         }
 
         lifecycleScope.launch {

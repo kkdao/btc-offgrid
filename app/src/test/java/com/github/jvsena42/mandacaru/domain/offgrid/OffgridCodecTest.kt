@@ -291,6 +291,35 @@ class OffgridCodecTest {
     }
 
     @Test
+    fun `a watch ask is read only inside a stamp, and damaged ones are dropped`() {
+        val ask = OffgridMessage.WatchAsk(9, 2, ByteArray(32) { it.toByte() }, known = listOf(-1, 7))
+        val stamped = OffgridCodec.encode(OffgridMessage.Stamped(ask, OffgridMessage.Stamp(time = 1_798_000_000, nonce = 5)))
+        val back = (OffgridCodec.decode(stamped) as OffgridMessage.Stamped).ask as OffgridMessage.WatchAsk
+        assertEquals(listOf<Any>(9, 2, listOf(-1, 7)), listOf(back.attempt, back.network, back.known))
+        assertArrayEquals(ask.scriptHash, back.scriptHash)
+        assertThrows(IllegalArgumentException::class.java) { OffgridCodec.encode(ask) }
+        for (cut in 1 until stamped.size) OffgridCodec.decode(stamped.copyOf(cut))?.let { short ->
+            // Four bytes less is an ask that knows one payment less, whole in itself but for its stamp.
+            assertTrue("$cut", (stamped.size - cut) % 4 == 0 && (short as OffgridMessage.Stamped).ask is OffgridMessage.WatchAsk)
+        }
+    }
+
+    @Test
+    fun `watch news round trips, and one of the wrong shape is dropped`() {
+        val txid = ByteArray(32) { 5 }
+        val bytes = OffgridCodec.encode(OffgridMessage.WatchNews(-3, WatchNote.SEEN, txid, 10_000, 4))
+        val back = OffgridCodec.decode(bytes) as OffgridMessage.WatchNews
+        assertEquals(listOf<Any>(-3, WatchNote.SEEN, 10_000L, 4), listOf(back.sessionId, back.note, back.sats, back.attempt))
+        assertArrayEquals(txid, back.txid)
+        // An unknown note, an amount beside a note about no payment, a negative or impossible amount, a cut one.
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = 9 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[7] = WatchNote.WATCHING.code.toByte() }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[40] = -1 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf().also { it[40] = 1 }))
+        assertEquals(null, OffgridCodec.decode(bytes.copyOf(bytes.size - 1)))
+    }
+
+    @Test
     fun `encoding refuses a part that could not be decoded again`() {
         fun encode(index: Int, count: Int, size: Int) =
             OffgridCodec.encode(OffgridMessage.TxPart(sessionId, index, count, ByteArray(size)))

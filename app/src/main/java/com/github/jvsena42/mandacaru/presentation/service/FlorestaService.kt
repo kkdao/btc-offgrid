@@ -42,6 +42,7 @@ import com.github.jvsena42.mandacaru.domain.floresta.isLikelyStalled
 import com.github.jvsena42.mandacaru.domain.floresta.phase
 import com.github.jvsena42.mandacaru.domain.model.florestaRPC.response.PeerInfoResult
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentWatcher
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
 import com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -74,6 +75,7 @@ class FlorestaService : Service() {
     private val networkPolicyManager: NetworkPolicyManager by inject()
     private val offgridSettings: OffgridSettings by inject()
     private val exitRunner: ExitRunner by inject()
+    private val paymentWatcher: PaymentWatcher by inject()
     private val radioLog: RadioLog by inject()
     private val exitSends: ExitSends by inject()
     private val mempoolCheck: MempoolCheck by inject()
@@ -163,16 +165,26 @@ class FlorestaService : Service() {
                 try {
                     coroutineScope {
                         val fees = launch { refreshFeeRates() }
+                        val watching = launch { watchForReceivers() }
                         try {
                             exitRunner.run()
                         } finally {
                             fees.cancel()
+                            watching.cancel()
                         }
                     }
                 } finally {
                     radioLog.add("Exit: off")
                 }
             }
+        }
+    }
+
+    /** Looks up the addresses receivers asked about, while it is an exit. Nothing here may stop the exit it runs beside. */
+    private suspend fun watchForReceivers() {
+        while (true) {
+            runSuspendCatching { paymentWatcher.run() }
+            delay(FEE_RATES_RETRY_MS)
         }
     }
 
@@ -516,6 +528,8 @@ class FlorestaService : Service() {
         }
         Log.d(TAG, "stopServiceAndExitApp called")
         restarts.stopping()
+        // Android would start it again, and with it the app the user just ended.
+        PaymentWatchService.stop(this)
         notificationPollingJob?.cancel()
         wifiStateJob?.cancel()
         exitJob?.cancel()

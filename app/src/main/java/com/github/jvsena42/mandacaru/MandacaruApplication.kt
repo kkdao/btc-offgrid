@@ -36,6 +36,7 @@ import com.github.jvsena42.mandacaru.data.offgrid.RadioNames
 import com.github.jvsena42.mandacaru.data.offgrid.MempoolCheck
 import com.github.jvsena42.mandacaru.data.offgrid.MeshtasticRadioLink
 import com.github.jvsena42.mandacaru.data.offgrid.OffgridSettings
+import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch
 import com.github.jvsena42.mandacaru.data.offgrid.PhoneSecretBox
 import com.github.jvsena42.mandacaru.data.offgrid.RadioChoice
 import com.github.jvsena42.mandacaru.data.offgrid.install.AndroidUsb
@@ -63,6 +64,8 @@ import com.github.jvsena42.mandacaru.domain.floresta.UtreexoSnapshotService
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRelay
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitRunner
 import com.github.jvsena42.mandacaru.domain.offgrid.ExitSends
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentWatcher
+import com.github.jvsena42.mandacaru.domain.offgrid.PaymentWatches
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioKind
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLink
 import com.github.jvsena42.mandacaru.domain.offgrid.RadioLog
@@ -76,6 +79,7 @@ import com.github.jvsena42.mandacaru.domain.scan.DescriptorQrScanner
 import com.github.jvsena42.mandacaru.domain.scan.QrTransactionScanner
 import com.github.jvsena42.mandacaru.domain.scan.TransactionDecoder
 import com.github.jvsena42.mandacaru.domain.settings.getSelectedNetwork
+import com.github.jvsena42.mandacaru.presentation.service.PaymentNotifier
 import com.github.jvsena42.mandacaru.presentation.ui.screens.blockchain.BlockchainViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.logs.DeveloperLogsViewModel
 import com.github.jvsena42.mandacaru.presentation.ui.screens.main.MainViewModel
@@ -89,6 +93,7 @@ import com.google.gson.Gson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -103,6 +108,7 @@ private const val GEOIP_DATABASE_FILE = "dbip-country.mmdb"
 private const val OFFLINE_WALLETS_DIR = "offline-wallets"
 private const val PENDING_SEND_FILE = "pending-send.json"
 private const val MILLIS_PER_SECOND = 1000L
+private const val WATCH_RETRY_MS = 60_000L
 private const val RADIO_CHOICE_FILE = "radio-choice"
 private const val RADIO_CHOICE = "kind"
 private const val BEGUN_INSTALL = "begun_install"
@@ -119,6 +125,7 @@ class MandacaruApplication : Application() {
     private val radioLink: RadioLink by inject()
     private val radioChoice: RadioChoice by inject()
     private val offgridSettings: OffgridSettings by inject()
+    private val paymentWatch: PaymentWatch by inject()
 
     override fun onCreate() {
         super.onCreate()
@@ -140,6 +147,20 @@ class MandacaruApplication : Application() {
                     RadioKind.MESHTASTIC -> reconnectLastRadio(radioLink, offgridSettings.radioAddress())
                     RadioKind.RETICULUM -> keepTryingLastRadio(radioLink) { offgridSettings.radioAddress() }
                 }
+            }
+        }
+        waitForPayments()
+    }
+
+    /** Runs for as long as the app does, also when an alarm or the service alone started it. */
+    private fun waitForPayments() {
+        PaymentNotifier.createChannel(this)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch { for (payment in paymentWatch.received) runCatching { PaymentNotifier.notify(this@MandacaruApplication, payment) } }
+        scope.launch {
+            while (true) {
+                runSuspendCatching { paymentWatch.run() }
+                delay(WATCH_RETRY_MS)
             }
         }
     }
@@ -232,6 +253,7 @@ val presentationModule = module {
                 state == RadioState.Connected && exit != null
             },
             isExit = offgrid.exitMode,
+            paymentWatch = get(),
             isRadioConnected = get<RadioLink>().state.map { it == RadioState.Connected },
             // The kept keys are read here too: nothing else may have read them yet.
             radioHolds = radioHolds(
@@ -365,6 +387,14 @@ val dataModule = module {
     }
     single { MempoolCheck(preferences = get(), nowMs = SystemClock::elapsedRealtime) }
     single { ExitFeeRates() }
+    single { PaymentWatches(nowMs = SystemClock::elapsedRealtime) }
+    single {
+        PaymentWatcher(link = get(), web = get<MempoolCheck>(), watches = get(), log = get(), nowMs = SystemClock::elapsedRealtime)
+    }
+    single {
+        val settings: OffgridSettings = get()
+        PaymentWatch(link = get(), exitId = settings.exitId, network = settings::network, preferences = get(), log = get())
+    }
     single { ExitChecker(link = get(), settings = get(), log = get(), exitRates = get()) }
     single {
         val daemon: FlorestaDaemon = get()
@@ -379,6 +409,7 @@ val dataModule = module {
                 web = server,
                 feeRates = { server.lastRates },
                 stamps = StampGate(ownId = { link.ownRadio.value?.id }, log = get()),
+                watches = get(),
                 nowMs = SystemClock::elapsedRealtime,
             ),
             log = get(),

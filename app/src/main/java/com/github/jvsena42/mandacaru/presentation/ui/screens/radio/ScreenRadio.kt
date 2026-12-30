@@ -580,7 +580,10 @@ private fun RolePanel(uiState: RadioUiState, onAction: (RadioAction) -> Unit, re
                 onChange = { onAction(RadioAction.OnToggleServer(it)) },
             )
             if (uiState.usesServer == true) OwnServerRow(uiState, onAction)
-            KeepRunning()
+            KeepRunning(
+                hint = stringResource(R.string.radio_keep_running_hint),
+                done = stringResource(R.string.radio_keep_running_done),
+            )
         }
         NotKeptNote(isShown = OffgridSettings.Choice.ROLE in uiState.notKept, tag = "radio_role_not_kept")
         if (uiState.needsRestart) {
@@ -926,12 +929,12 @@ private fun ScreenRadioPreview() {
 }
 
 /**
- * An exit is left on all night: Android's battery saving, and on Huawei phones their own App
+ * An exit is left on all night, and so is a phone that waits for a payment: Android's battery saving, and on Huawei phones their own App
  * launch setting, stop it in the background. Asks Android to let it run and says where the
  * Huawei setting is. Read again each time the app comes back, so the button goes once allowed.
  */
 @Composable
-private fun KeepRunning() {
+internal fun KeepRunning(hint: String, done: String) {
     val context = LocalContext.current
     var isAllowed by remember { mutableStateOf(isBatteryFree(context)) }
     LifecycleResumeEffect(Unit) {
@@ -943,7 +946,7 @@ private fun KeepRunning() {
     if (isAllowed && !isHuawei) return
     HorizontalDivider(color = TerminalColors.Line)
     if (!isAllowed) {
-        TerminalHint(stringResource(R.string.radio_keep_running_hint))
+        TerminalHint(hint)
         TerminalButton(
             text = stringResource(R.string.radio_keep_running),
             onClick = {
@@ -961,7 +964,7 @@ private fun KeepRunning() {
                 .testTag("radio_keep_running"),
         )
     } else {
-        TerminalHint(stringResource(R.string.radio_keep_running_done))
+        TerminalHint(done)
     }
     if (isHuawei) TerminalHint(stringResource(R.string.radio_keep_running_huawei))
 }

@@ -77,6 +77,27 @@ that QR, and tap **send by radio**.
 </tr>
 </table>
 
+## 📥 Get paid with no internet
+
+The receiver needs this app and a radio, with an exit in reach. The sender can
+use any wallet, anywhere. The exit needs **Use a bitcoin server** on, as it is
+from the start.
+
+1. Connect your radio and pick the exit, as above.
+2. Tap **Receive** and answer **yes, tell me**. It asks only once.
+3. Tap **let it run at night**, so Android doesn't stop the app while it waits.
+4. Check the address on your signer and give it to the sender.
+
+| What you see | What it means |
+|---|---|
+| **on the way** | The exit heard of the payment. It is not final: the sender can still take it back |
+| **Received** | It is in a block. Your phone got the proof and checked it itself |
+| **did not arrive** | It was on the way and is gone. The sender may have sent it somewhere else |
+
+Larger payments wait for more blocks: 3 from 0.05 BTC, 6 from 1 BTC. The exit
+and its server see the addresses you ask about. Your phone waits a week for
+each one.
+
 ## ⚠️ If no answer comes back
 
 **Send the same signed transaction again.** That can't pay twice.
@@ -192,6 +213,9 @@ and a USB cable.
   **Scan to broadcast**.
 - "The exit says it sent it" is the exit's word. Only the bitcoin network can
   confirm a payment.
+- An exit can keep quiet about a payment you got. No news is not proof that you
+  weren't paid.
+- To spend a payment you got by radio, read your coins again, online.
 
 </details>
 
@@ -201,9 +225,9 @@ and a USB cable.
 |---|---|
 | ✅ Works on signet | Built on the phone, signed by QR, sent over two T-Echo radios and [confirmed](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca) |
 | ✅ Works on mainnet | Someone else [sent a real 10,000 sats](https://www.youtube.com/watch?v=SQUGZFG0P14) between two Heltec V3 radios and it reached the receiving wallet |
-| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, block answers, speed it up, fees under 1 sat/vB, naming a radio as an exit and the list of named exits |
+| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, block answers, speed it up, fees under 1 sat/vB, naming a radio as an exit, the list of named exits and hearing when you are paid |
 | ❓ Not yet | Distance, passing through other radios, any radio other than the T-Echo and the Heltec V3 |
 
 ## 🗺️ Next
 
-USB radios, a range check, and hearing by radio when your payment confirms.
+USB radios and a range check.

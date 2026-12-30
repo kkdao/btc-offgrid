@@ -261,12 +261,15 @@ class MempoolCheck(
         val raw = call(large("$prefix/tx/${payment.txid}/hex"), switch.proxy)?.trim() ?: return null
         if (raw.length >= LARGE_BODY_BYTES) return ProofLookup.TooLarge
         val place = call(plain("$prefix/tx/${payment.txid}/merkle-proof"), switch.proxy)?.let(PaymentLookups::parsePlace) ?: return null
-        val headers = List(blocksNeeded(payment.sats)) { after ->
-            val hash = call(plain("$prefix/block-height/${place.height + after}"), switch.proxy)?.trim().orEmpty()
-            if (!TXID_HEX.matches(hash)) return null
-            call(plain("$prefix/block/$hash/header"), switch.proxy)?.trim() ?: return null
-        }
-        return PaymentLookups.proof(raw, place, headers)?.let { ProofLookup.Ready(it) }
+        val headers = List(blocksNeeded(payment.sats)) { after -> header(prefix, place.height + after, switch.proxy) }
+        // One that is missing makes no proof.
+        return PaymentLookups.proof(raw, place, headers.filterNotNull())?.let { ProofLookup.Ready(it) }
+    }
+
+    /** The header in hex of the block at [height]. */
+    private suspend fun header(prefix: String, height: Int, proxy: Proxy?): String? {
+        val hash = call(plain("$prefix/block-height/$height"), proxy)?.trim().orEmpty()
+        return if (TXID_HEX.matches(hash)) call(plain("$prefix/block/$hash/header"), proxy)?.trim() else null
     }
 
     private fun plain(url: String): Request = Request.Builder().url(url).build()

@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- An exit runs all night: asks once to be left out of battery saving. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- A phone that waits for a payment goes on waiting after it was switched off and on. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- The radio is reached by Bluetooth. Scans are never used to work out where the phone is. -->
@@ -90,9 +92,29 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Keeps the radio connected while this phone waits for a payment. -->
+        <service
+            android:name=".presentation.service.PaymentWatchService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <receiver
             android:name=".presentation.service.CopyTxidReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".presentation.service.PaymentWatchAlarm"
+            android:exported="false" />
+
+        <!-- Switched on only while this phone waits for a payment: no other phone starts the app by itself. -->
+        <receiver
+            android:name=".presentation.service.PaymentWatchBoot"
+            android:enabled="false"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

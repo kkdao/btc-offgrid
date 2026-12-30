@@ -25,8 +25,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Wallet
@@ -160,6 +162,7 @@ internal fun SendCard(
                     )
                 }
             }
+            WatchedPayments(uiState.watch.addresses)
             HistoryList(uiState, canBuild = uiState.built == null && !uiState.isBuilding, onAction = onAction)
             // One that may have gone out is started over only once the person knows what that does.
             val startOver = { if (uiState.isMaybeSent) isStartOverAsked = true else onAction(SendAction.OnStartOver) }
@@ -285,7 +288,7 @@ internal fun SendCard(
         )
     }
     uiState.receive?.let { receive ->
-        ReceiveSheet(receive, uiState.receiveWallet, onDismiss = { onAction(SendAction.OnDismissReceive) })
+        ReceiveSheet(uiState, receive, onAction, onDismiss = { onAction(SendAction.OnDismissReceive) })
     }
     val built = uiState.built
     if (uiState.isQrVisible && built != null) {
@@ -757,7 +760,8 @@ private fun readAtText(readAtSeconds: Long): String {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismiss: () -> Unit) {
+private fun ReceiveSheet(uiState: SendUiState, receive: ReceiveAddress, onAction: (SendAction) -> Unit, onDismiss: () -> Unit) {
+    val wallet = uiState.receiveWallet
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val image = remember(receive.address) { encodeQr(receive.address, size = QR_SIZE_PX) }
     val copy = rememberCopy()
@@ -765,6 +769,7 @@ private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismi
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -803,6 +808,7 @@ private fun ReceiveSheet(receive: ReceiveAddress, wallet: WalletChoice?, onDismi
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
+            ReceiveWatch(uiState, onAction)
             OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.close))
             }

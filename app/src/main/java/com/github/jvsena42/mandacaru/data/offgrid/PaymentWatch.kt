@@ -85,6 +85,9 @@ class PaymentWatch(
         state.copy(addresses = (state.addresses + WatchedAddress(wallet, network, address, hash, nowMs())).takeLast(MAX_ADDRESSES))
     }
 
+    /** Lets go of the addresses of a wallet removed from this phone. */
+    suspend fun forget(wallet: String) = change { state -> state.copy(addresses = state.addresses.filter { it.wallet != wallet }) }
+
     /** Asks again now: the phone slept, and its timers with it. */
     fun wake() {
         woken.trySend(Unit)

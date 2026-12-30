@@ -586,7 +586,124 @@ class SendViewModelTest {
         nodeWaitLimit = kotlin.time.Duration.parse("1m"),
         readFromPeers = if (peersOn) { { d, _ -> peerReads += d; peerAnswer } } else null,
         waitingForWifi = wifiWaiting,
+        paymentWatch = watch,
     ).also { advanceUntilIdle() }
+
+    private val watchLink = com.github.jvsena42.mandacaru.fakes.FakeRadioLink(EXIT_ID + 1)
+    private val watch = com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch(
+        watchLink, MutableStateFlow(EXIT_ID), { com.github.jvsena42.mandacaru.domain.offgrid.OffgridNetwork.SIGNET }, preferences,
+        com.github.jvsena42.mandacaru.domain.offgrid.RadioLog({ 0 }),
+    )
+
+    private suspend fun oneWallet() {
+        fund(50_000)
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, WalletFixtures.spendable().text)
+        senderOnly = true
+    }
+
+    @Test
+    fun `yes on the Receive sheet watches the address, also when it is closed at once`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        val address = vm.uiState.value.receive!!.address
+        assertTrue("nothing is watched before a yes", watch.state.value.addresses.isEmpty())
+
+        vm.onAction(SendAction.OnWatchWanted(true))
+        vm.onAction(SendAction.OnDismissReceive)
+        advanceUntilIdle()
+
+        assertEquals(listOf(address), watch.state.value.addresses.map { it.address })
+        assertEquals(listOf(address), vm.uiState.value.watch.addresses.map { it.address })
+    }
+
+    @Test
+    fun `no on the Receive sheet asks the exit nothing`() = runTest(dispatcher) {
+        oneWallet()
+        val running = launch { watch.run() }
+        val vm = viewModel()
+        repeat(2) {
+            vm.onAction(SendAction.OnShowReceive)
+            advanceUntilIdle()
+            vm.onAction(SendAction.OnWatchWanted(false))
+            advanceUntilIdle()
+        }
+        assertEquals(false, vm.uiState.value.watch.isWanted)
+        assertTrue(watchLink.sent.isEmpty())
+        running.cancel()
+    }
+
+    @Test
+    fun `Receive gives the next address once the radio said one is paid`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnWatchWanted(true))
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        val first = vm.uiState.value.receive!!
+        // The coins were not read since: only the watching knows of the payment.
+        val paid = com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment(
+            "ab".repeat(32), 10_000, com.github.jvsena42.mandacaru.data.offgrid.PaymentStage.PROVED,
+        )
+        val kept = watch.state.value.let { s -> s.copy(addresses = s.addresses.map { it.copy(payments = listOf(paid)) }) }
+        preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = kept.stored()
+        val restarted = com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch(
+            watchLink, MutableStateFlow(EXIT_ID), { null }, preferences, com.github.jvsena42.mandacaru.domain.offgrid.RadioLog({ 0 }),
+        ).apply { load() }
+        val again = SendViewModel(
+            status, preferences, { node }, { senderOnly }, store, pending,
+            nodeWaitLimit = kotlin.time.Duration.parse("1m"), readFromPeers = null, paymentWatch = restarted,
+        ).also { advanceUntilIdle() }
+        repeat(2) {
+            again.onAction(SendAction.OnShowReceive)
+            advanceUntilIdle()
+            assertEquals(first.index + 1, again.uiState.value.receive?.index)
+        }
+        assertEquals("the coins stay as they were", 1, (again.uiState.value.wallet as SendWallet.Ready).summary?.coinCount)
+    }
+
+    @Test
+    fun `Receive still shows the address when what it waits for cannot be saved`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnWatchWanted(true))
+        advanceUntilIdle()
+        preferences.isFull = true
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        assertEquals(1L, vm.uiState.value.receive?.index)
+        assertEquals("", vm.uiState.value.error)
+        assertEquals(1, watch.state.value.addresses.size)
+    }
+
+    @Test
+    fun `what is watched shows only with its own wallet`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnWatchWanted(true))
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        val other = "pkh(${WalletFixtures.ORIGIN_84}${WalletFixtures.XPUB_84}/<0;1>/*)"
+        com.github.jvsena42.mandacaru.data.wallet.SavedWallets(preferences).add(Network.SIGNET, other)
+        vm.onAction(SendAction.OnUseWallet(other))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.watch.addresses.isEmpty())
+        assertEquals("it is still waited for", 1, watch.state.value.addresses.size)
+    }
+
+    @Test
+    fun `a removed wallet is no longer watched`() = runTest(dispatcher) {
+        oneWallet()
+        val vm = viewModel()
+        vm.onAction(SendAction.OnWatchWanted(true))
+        vm.onAction(SendAction.OnShowReceive)
+        advanceUntilIdle()
+        assertEquals(1, watch.state.value.addresses.size)
+        vm.onAction(SendAction.OnRemoveWallet(vm.uiState.value.wallets.first().descriptor))
+        advanceUntilIdle()
+        assertTrue(watch.state.value.addresses.isEmpty())
+    }
 
     private suspend fun fund(sats: Long) {
         store.withWallet(WalletFixtures.spendable()) { wallet, persister ->

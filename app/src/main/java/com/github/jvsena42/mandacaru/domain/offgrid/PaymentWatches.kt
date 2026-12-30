@@ -40,6 +40,14 @@ class PaymentWatches(private val nowMs: () -> Long) {
     /** Gets one whenever an address was asked about, so it is looked up at once. */
     val asked = Channel<Unit>(Channel.CONFLATED)
 
+    /** Watches what [ask] from [sender] names from now on, or says that this exit can't. */
+    fun answer(sender: RadioId, ask: OffgridMessage.WatchAsk, hasServer: Boolean): OffgridMessage.WatchNews {
+        val network = OffgridNetwork.fromCode(ask.network)?.takeIf { hasServer }
+        if (network != null) add(sender, network, ask)
+        val note = if (network == null) WatchNote.NO_SERVER else WatchNote.WATCHING
+        return OffgridMessage.WatchNews(ByteBuffer.wrap(ask.scriptHash).int, note, attempt = ask.attempt)
+    }
+
     /** Watches what [ask] from [sender] names, from now on. */
     fun add(sender: RadioId, network: OffgridNetwork, ask: OffgridMessage.WatchAsk) {
         synchronized(lock) {

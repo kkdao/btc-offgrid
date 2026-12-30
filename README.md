@@ -51,6 +51,8 @@ broadcasts the transaction and answers with its id. That phone is the
   server to test the transaction, and stops a bad signature or an absurd fee.
 - **Ask the exit by radio** for fee rates, and whether your send is in a
   block.
+- **Get paid with no internet.** The exit tells the receiver's phone by radio
+  when a payment is in a block, and that phone checks the proof itself.
 - **Use an exit someone else runs.** An exit answers any sender in reach, and
   its owner can name its radio so you find it first in your list. Then you
   need only one phone and one radio.
@@ -102,6 +104,10 @@ broadcasts the transaction and answers with its id. That phone is the
 6. **Send.** Wallet tab, **Send with no internet**. Build it, sign it on your
    signing device, scan it back, and tap **send by radio**.
 
+**Getting paid?** With your radio connected and an exit picked, tap
+**Receive** and answer **yes, tell me**. Your phone buzzes once the payment is
+in a block. The sender does nothing extra and can use any wallet.
+
 More detail, and a safe first test on signet, are in the
 [full guide](docs/guide.md).
 
@@ -121,6 +127,8 @@ someone else installs the app and sends 10,000 real sats by radio.
 - Any radio can name itself an exit, and an exit can say "sent" without
   sending. Read what **check this exit** answers, and check the transaction
   id once you are back online.
+- An exit can keep quiet about a payment you got. No news is not proof that you
+  weren't paid.
 - Your wallet needs internet to see your coins, so read them again right
   before you go offline.
 - The app never starts a whole payment again by itself. If no exit answers,

@@ -8,6 +8,8 @@ import com.github.jvsena42.mandacaru.presentation.ui.screens.radio.RadioHolds
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import com.github.jvsena42.mandacaru.data.offgrid.ExitFeeRates
+import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch
+import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatchState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.jvsena42.mandacaru.common.runSuspendCatching
@@ -104,10 +106,14 @@ class SendViewModel(
     private val isRadioConnected: Flow<Boolean> = flowOf(false),
     /** What keeps a send from going out although the radio is connected. */
     private val radioHolds: Flow<RadioHolds> = flowOf(RadioHolds()),
+    /** Has the exit watch the receive addresses given out; null for no radio. */
+    paymentWatch: PaymentWatch? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SendUiState(built = pending.built.value))
     val uiState = _uiState.asStateFlow()
+
+    private val watching = WalletWatch(paymentWatch)
 
     private var spendable: SpendableDescriptor? = null
     // The wallet a build or speed it up runs for, until its draft is kept: the card stays on it.
@@ -130,6 +136,7 @@ class SendViewModel(
         viewModelScope.launch { isRadioConnected.collect { on -> _uiState.update { it.copy(isRadioConnected = on) } } }
         viewModelScope.launch { radioHolds.collect { holds -> _uiState.update { it.copy(radioHolds = holds) } } }
         viewModelScope.launch { exitId.collect { exit -> _uiState.update { it.copy(isExitPicked = exit != null) } } }
+        viewModelScope.launch { watching.changes.collect { _uiState.update { it.copy(watch = watching.shown(spendable)) } } }
         exitChecker?.let { checker ->
             viewModelScope.launch { checker.isChecking.collect { on -> _uiState.update { it.copy(isAskingExit = on) } } }
             viewModelScope.launch {
@@ -369,6 +376,7 @@ class SendViewModel(
             }
             if (picked != spendable) _uiState.update { it.copy(receive = null, receiveWallet = null) }
             spendable = picked
+            _uiState.update { it.copy(watch = watching.shown(picked)) }
             val otherNetwork = network != null && picked != null && picked.network != network
             _uiState.update {
                 it.copy(
@@ -429,6 +437,7 @@ class SendViewModel(
             val changed = when (action) {
                 is SendAction.OnUseWallet -> wallets.use(network, action.descriptor)
                 is SendAction.OnRemoveWallet -> wallets.remove(network, action.descriptor)
+                    .also { isRemoved -> if (isRemoved) watching.forget(action.descriptor, network) }
             }
             if (!changed) {
                 _uiState.update { it.copy(error = WALLET_NOT_CHANGED) }
@@ -446,11 +455,16 @@ class SendViewModel(
             _uiState.update { it.copy(receive = null) }
             return
         }
+        if (action is SendAction.OnWatchWanted) {
+            val (wallet, address) = spendable to _uiState.value.receive?.address
+            viewModelScope.launch { watching.setWanted(action.isWanted, wallet, address) }
+            return
+        }
         val picked = spendable ?: return
         if (_uiState.value.isReceiveWaiting) return
         _uiState.update { it.copy(isReceiveWaiting = true) }
         viewModelScope.launch {
-            val address = store.receiveAddress(picked)
+            val address = store.receiveAddress(picked, watching.paid())
             // Another wallet put in use meanwhile: its name must not be shown beside this address.
             if (spendable != picked) {
                 _uiState.update { it.copy(isReceiveWaiting = false) }
@@ -468,6 +482,7 @@ class SendViewModel(
                     },
                 )
             }
+            address.onSuccess { watching.watch(picked, it.address) }
         }
     }
 
@@ -837,6 +852,8 @@ data class SendUiState(
     val isDraftOtherNetwork: Boolean = false,
     /** The wallet [receive] comes from, named on the sheet. */
     val receiveWallet: WalletChoice? = null,
+    /** What the exit watches for the wallet in use. */
+    val watch: PaymentWatchState = PaymentWatchState(),
     // Receive was tapped and waits for the wallet, which a coin read holds until it ends.
     val isReceiveWaiting: Boolean = false,
     /** The wallet's transactions as last read, waiting ones first. */
@@ -955,6 +972,10 @@ sealed interface SendAction {
     sealed interface ReceiveAction : SendAction
     data object OnShowReceive : ReceiveAction
     data object OnDismissReceive : ReceiveAction
+
+    /** Whether to be told by the exit when an address given out is paid. */
+    data class OnWatchWanted(val isWanted: Boolean) : ReceiveAction
+
     /** A change to the wallets kept on this phone. */
     sealed interface WalletAction : SendAction
 

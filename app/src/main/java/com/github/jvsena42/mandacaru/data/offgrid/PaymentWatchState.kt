@@ -23,7 +23,7 @@ enum class PaymentStage {
 /** [blockSeconds] is the time of its block, 0 until it is proved. */
 data class WatchedPayment(val txid: String, val sats: Long, val stage: PaymentStage, val blockSeconds: Long = 0)
 
-/** An address of the wallet named [wallet], watched since [sinceMs]. [scriptHash] is in hex. */
+/** An address of the wallet with the file key [wallet], watched since [sinceMs]. [scriptHash] is in hex. */
 data class WatchedAddress(
     val wallet: String,
     val network: OffgridNetwork,
@@ -31,7 +31,10 @@ data class WatchedAddress(
     val scriptHash: String,
     val sinceMs: Long,
     val payments: List<WatchedPayment> = emptyList(),
-)
+) {
+    /** Paid, so another one is given out next. */
+    val isPaid: Boolean get() = payments.any { it.stage == PaymentStage.PROVED || it.stage == PaymentStage.TOO_LARGE }
+}
 
 /** Where the asking stands. */
 enum class WatchContact {

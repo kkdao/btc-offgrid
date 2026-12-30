@@ -82,15 +82,10 @@ object OffgridCodec {
     private const val CONFIRMATION_HEIGHT_OFFSET = 8
     private const val CONFIRMATION_TXID_OFFSET = 12
 
+    /** What is about a watched address is laid out by [WatchCodec]. */
     private const val TYPE_WATCH_ASK = 11
-    private const val WATCH_ASK_HASH_OFFSET = 8
-    private const val WATCH_ASK_KNOWN_OFFSET = 40
     private const val TYPE_WATCH_NEWS = 12
-    private const val WATCH_NEWS_BYTES = 48
-    private const val WATCH_NEWS_TXID_OFFSET = 8
-    private const val WATCH_NEWS_SATS_OFFSET = 40
     private const val TYPE_PROOF_PART = 13
-    private const val MAX_SATS = 21_000_000L * 100_000_000L
 
     private const val VERSION_SHIFT = 4
     private const val TYPE_MASK = 0x0F
@@ -117,7 +112,8 @@ object OffgridCodec {
     fun encode(message: OffgridMessage): ByteArray = when (message) {
         is OffgridMessage.TxPart -> encodePart(TYPE_TX_PART, message)
         is OffgridMessage.ProofPart -> encodePart(TYPE_PROOF_PART, message.part)
-        is OffgridMessage.WatchNews -> encodeWatchNews(message)
+        is OffgridMessage.WatchNews ->
+            WatchCodec.encode(message, header(TYPE_WATCH_NEWS, message.sessionId, message.attempt, WatchCodec.NEWS_BYTES))
         is OffgridMessage.Sent -> encodeSent(message)
         is OffgridMessage.Failed -> encodeFailed(message)
         is OffgridMessage.Ask -> encodeAsk(message)
@@ -148,7 +144,7 @@ object OffgridCodec {
         require(time in 0..OffgridMessage.Stamp.MAX_TIME) { "Invalid time" }
         val plain = when (ask) {
             is OffgridMessage.Open -> encodeOpen(ask)
-            is OffgridMessage.WatchAsk -> encodeWatchAsk(ask)
+            is OffgridMessage.WatchAsk -> WatchCodec.encode(ask, header(TYPE_WATCH_ASK, 0, ask.attempt, WatchCodec.askBytes(ask)))
             is OffgridMessage.Ask, is OffgridMessage.StatusAsk, is OffgridMessage.ConfirmAsk -> encode(ask)
             else -> throw IllegalArgumentException("Only an ask carries a stamp")
         }
@@ -177,48 +173,10 @@ object OffgridCodec {
         return OffgridMessage.Stamped(ask, OffgridMessage.Stamp(stamp.int.toLong() and UNSIGNED_INT_MASK, stamp.int))
     }
 
-    private fun encodeWatchAsk(ask: OffgridMessage.WatchAsk): ByteArray {
-        require(ask.network in 0..BYTE_MASK) { "Invalid network" }
-        require(ask.scriptHash.size == TXID_BYTES) { "A script hash is $TXID_BYTES bytes" }
-        require(ask.known.size <= OffgridMessage.WatchAsk.MAX_KNOWN) { "Too many known payments" }
-        val out = header(TYPE_WATCH_ASK, 0, ask.attempt, WATCH_ASK_KNOWN_OFFSET + ask.known.size * Int.SIZE_BYTES)
-            .put(ask.network.toByte())
-            .put(ask.scriptHash)
-        ask.known.forEach { out.putInt(it) }
-        return out.array()
-    }
-
-    private fun decodeWatchAsk(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchAsk? {
-        val knownBytes = bytes.size - WATCH_ASK_KNOWN_OFFSET
-        val fits = knownBytes in 0..OffgridMessage.WatchAsk.MAX_KNOWN * Int.SIZE_BYTES && knownBytes % Int.SIZE_BYTES == 0
-        if (!fits || sessionId != 0) return null
-        val read = ByteBuffer.wrap(bytes, WATCH_ASK_KNOWN_OFFSET, knownBytes)
-        return OffgridMessage.WatchAsk(
-            attempt = attempt,
-            network = bytes[ASK_NETWORK_OFFSET].toInt() and BYTE_MASK,
-            scriptHash = bytes.copyOfRange(WATCH_ASK_HASH_OFFSET, WATCH_ASK_KNOWN_OFFSET),
-            known = List(knownBytes / Int.SIZE_BYTES) { read.int },
-        )
-    }
-
-    private fun encodeWatchNews(news: OffgridMessage.WatchNews): ByteArray {
-        require(news.txid.size == TXID_BYTES) { "A txid is $TXID_BYTES bytes" }
-        require(validNews(news.note, news.sats)) { "Invalid amount" }
-        return header(TYPE_WATCH_NEWS, news.sessionId, news.attempt, WATCH_NEWS_BYTES)
-            .put(news.note.code.toByte())
-            .put(news.txid)
-            .putLong(news.sats)
-            .array()
-    }
-
-    private fun validNews(note: WatchNote, sats: Long): Boolean = if (note.isOfPayment) sats in 1..MAX_SATS else sats == 0L
-
-    private fun decodeWatchNews(sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage.WatchNews? {
-        if (bytes.size != WATCH_NEWS_BYTES) return null
-        val note = WatchNote.fromCode(bytes[STATUS_OFFSET].toInt() and BYTE_MASK) ?: return null
-        val sats = ByteBuffer.wrap(bytes).getLong(WATCH_NEWS_SATS_OFFSET)
-        if (!validNews(note, sats)) return null
-        return OffgridMessage.WatchNews(sessionId, note, bytes.copyOfRange(WATCH_NEWS_TXID_OFFSET, WATCH_NEWS_SATS_OFFSET), sats, attempt)
+    private fun decodeOfWatch(type: Int, sessionId: Int, attempt: Int, bytes: ByteArray): OffgridMessage? = when (type) {
+        TYPE_WATCH_ASK -> WatchCodec.decodeAsk(sessionId, attempt, bytes)
+        TYPE_WATCH_NEWS -> WatchCodec.decodeNews(sessionId, attempt, bytes)
+        else -> decodeTxPart(sessionId, attempt, bytes)?.let { OffgridMessage.ProofPart(it) }
     }
 
     private fun encodeConfirmation(message: OffgridMessage.Confirmation): ByteArray {
@@ -288,9 +246,7 @@ object OffgridCodec {
             TYPE_CONFIRMATION -> decodeConfirmation(sessionId, attempt, bytes)
             TYPE_CHECKED -> decodeChecked(sessionId, attempt, bytes)
             TYPE_OPEN -> decodeOpen(sessionId, attempt, bytes)
-            TYPE_WATCH_ASK -> decodeWatchAsk(sessionId, attempt, bytes)
-            TYPE_WATCH_NEWS -> decodeWatchNews(sessionId, attempt, bytes)
-            TYPE_PROOF_PART -> decodeTxPart(sessionId, attempt, bytes)?.let { OffgridMessage.ProofPart(it) }
+            TYPE_WATCH_ASK, TYPE_WATCH_NEWS, TYPE_PROOF_PART -> decodeOfWatch(type, sessionId, attempt, bytes)
             else -> null
         }
     }

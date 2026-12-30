@@ -288,10 +288,17 @@ class OfflineWalletStore(
     /**
      * The first receive address no transaction has paid yet, with its number on the receive
      * path; the same one until it is paid, so asking again gives no gap in the addresses.
+     * [paid] holds addresses that were paid by what the radio brought, before any coins were read.
      */
-    suspend fun receiveAddress(spendable: SpendableDescriptor): Result<ReceiveAddress> =
+    suspend fun receiveAddress(spendable: SpendableDescriptor, paid: Set<String> = emptySet()): Result<ReceiveAddress> =
         withWallet(spendable) { wallet, persister ->
-            val info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+            var info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+            // Marked used in memory only: the wallet's own coins are read as before.
+            repeat(paid.size) {
+                if (info.address.use { a -> a.toString() } in paid && wallet.markUsed(KeychainKind.EXTERNAL, info.index)) {
+                    info = wallet.nextUnusedAddress(KeychainKind.EXTERNAL)
+                }
+            }
             wallet.persist(persister)
             ReceiveAddress(info.address.use { it.toString() }, info.index.toLong())
         }
