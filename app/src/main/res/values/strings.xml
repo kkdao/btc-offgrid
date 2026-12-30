@@ -471,9 +471,9 @@
     <string name="watch_start">tell me by radio when I am paid</string>
     <string name="watch_stop">stop telling me</string>
     <string name="watch_asking">Asking the exit to watch this address…</string>
-    <string name="watch_no_radio">Not watched yet. Connect your radio on the Radio tab.</string>
+    <string name="watch_no_radio">Your radio is not connected, so no news can come in. Connect it on the Radio tab.</string>
     <string name="watch_no_exit">Not watched yet. Pick an exit on the Radio tab.</string>
-    <string name="watch_on">The exit is watching this address. This phone tells you when a payment is final.</string>
+    <string name="watch_on">The exit is watching this address. This phone tells you when a payment is final. One in a very large transaction, as some exchanges send, only shows here.</string>
     <string name="watch_no_answer">The exit did not answer. This phone asks again by itself every few minutes. If it never answers, it may be watching too many already, or its app may need an update.</string>
     <string name="watch_no_server">This exit can\'t watch addresses. On its Radio tab, \"Use a bitcoin server\" has to be on.</string>
     <string name="watch_notifications_off">Notifications are off for this app, so the news only shows here and on the Wallet tab.</string>

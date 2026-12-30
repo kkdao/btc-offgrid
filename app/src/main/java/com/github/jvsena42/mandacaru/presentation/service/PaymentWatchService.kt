@@ -59,7 +59,8 @@ class PaymentWatchService : Service() {
     }
 
     private suspend fun endOnceDone() {
-        watch.load()
+        // What can't be read now is not "nothing to wait for".
+        while (!watch.load()) delay(READ_AGAIN_MS)
         watch.state.first { !it.isBusy }
         PaymentWatchAlarm.cancel(this)
         stopSelf()
@@ -92,6 +93,7 @@ class PaymentWatchService : Service() {
         private const val TAG = "PaymentWatchService"
         private const val CHANNEL_ID = "payment_watch_channel"
         private const val NOTIFICATION_ID = 3001
+        private const val READ_AGAIN_MS = 60_000L
 
         /** Starts it when Android lets it: this kind needs the Bluetooth permission. */
         fun start(context: Context) {
@@ -124,7 +126,7 @@ open class PaymentWatchAlarm : BroadcastReceiver(), KoinComponent {
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 watch.tidy()
-                if (watch.state.value.isBusy) {
+                if (!watch.load() || watch.state.value.isBusy) {
                     set(context)
                     PaymentWatchService.start(context)
                     // With the radio off this takes long, and Android ends an app that takes a minute here.

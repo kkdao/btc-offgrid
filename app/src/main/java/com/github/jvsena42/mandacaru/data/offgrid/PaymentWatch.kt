@@ -53,10 +53,9 @@ class PaymentWatch(
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
-    private var isLoaded = false
 
-    /** False after what is kept could not be read: it is then left as it is, for the next start. */
-    private var isReadable = true
+    /** What is kept, null until it was read. Nothing is written over it before. */
+    private var saved: String? = null
     private val _state = MutableStateFlow(PaymentWatchState())
     val state: StateFlow<PaymentWatchState> = _state.asStateFlow()
 
@@ -66,18 +65,19 @@ class PaymentWatch(
 
     private val woken = Channel<Unit>(Channel.CONFLATED)
 
-    /** Reads what was kept, once. A phone that can't read it starts with nothing to wait for. */
-    suspend fun load() = lock.withLock { loadNow() }
+    /** Reads what was kept, once. False when it can't be read now: whether there is something to wait for is then not known. */
+    suspend fun load(): Boolean = lock.withLock { loadNow() }
 
-    private suspend fun loadNow() {
-        if (isLoaded) return
-        isLoaded = true
+    private suspend fun loadNow(): Boolean {
+        if (saved != null) return true
         val text = runSuspendCatching { preferences.getString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, "") }.getOrElse {
-            isReadable = false
             log.add("Receiver: this phone could not read what it waits for")
-            ""
+            return false
         }
-        if (text.isNotEmpty()) _state.value = PaymentWatchState.read(text).let { it.copy(addresses = current(it.addresses)) }
+        saved = text
+        val kept = PaymentWatchState.read(text)
+        _state.value = _state.value.over(kept.copy(addresses = current(kept.addresses)), MAX_ADDRESSES)
+        return true
     }
 
     /** Whether the user wants to be told. A no lets go of every address. */
@@ -85,10 +85,14 @@ class PaymentWatch(
         it.copy(isWanted = isWanted, addresses = if (isWanted) it.addresses else emptyList(), contact = WatchContact.ASKING)
     }
 
-    /** Waits for payments to [address], which pays [script]. One already waited for stays as it is. */
+    /** Waits for payments to [address], which pays [script]. For one already waited for the time starts again. */
     suspend fun watch(wallet: String, network: OffgridNetwork, address: String, script: ByteArray) = change { state ->
         val hash = scriptHashOf(script).toHexString()
-        if (state.isWanted != true || state.addresses.any { it.network == network && it.scriptHash == hash }) return@change state
+        if (state.isWanted != true) return@change state
+        if (state.addresses.any { it.network == network && it.scriptHash == hash }) {
+            val shownAgain = state.addresses.map { if (it.network == network && it.scriptHash == hash) it.copy(sinceMs = nowMs()) else it }
+            return@change state.copy(addresses = shownAgain)
+        }
         // Full: one that is paid goes first, then the oldest.
         val leaves = state.addresses.takeIf { it.size >= MAX_ADDRESSES }?.let { all -> all.firstOrNull { it.isPaid } ?: all.first() }
         state.copy(
@@ -185,16 +189,22 @@ class PaymentWatch(
         }
     }
 
+    /**
+     * Only for an address of the network in use: test coins must not pass for bitcoin after a
+     * switch. The next ask on that network does not name the payment, so its proof comes again.
+     */
     private suspend fun hearProof(bytes: ByteArray) {
+        val now = runSuspendCatching { network() }.getOrNull()
         var isNew = false
         change { state ->
             var told = state.told
             val addresses = state.addresses.map { address ->
+                if (address.network != now) return@map address
                 val proved = PaymentProof.check(bytes, address.scriptHash.hexToByteArray(), address.network) ?: return@map address
                 val payment = WatchedPayment(proved.txid, proved.sats, PaymentStage.PROVED, proved.timeSeconds)
                 if (told.none { it.txid == payment.txid && it.scriptHash == address.scriptHash }) {
                     isNew = true
-                    // Before it is saved: a phone that dies in between tells it again, and never not at all.
+                    // Before it is saved: a phone that dies while it saves tells it again.
                     _received.trySend(payment)
                     told = told + ToldPayment(address.wallet, address.address, address.scriptHash, payment.txid)
                 }
@@ -229,11 +239,12 @@ class PaymentWatch(
     /** Changes the state and keeps it. One that can't be saved holds until the app ends. */
     private suspend fun change(how: (PaymentWatchState) -> PaymentWatchState) = lock.withLock {
         loadNow()
-        val before = _state.value
-        val after = how(before)
+        val after = how(_state.value)
         _state.value = after
-        if (isReadable && after.stored() != before.stored()) {
-            runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, after.stored()) }
+        val text = after.stored()
+        if (saved != null && text != saved) {
+            runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, text) }
+                .onSuccess { saved = text }
                 .onFailure { log.add("Receiver: this phone could not save what it waits for") }
         }
     }

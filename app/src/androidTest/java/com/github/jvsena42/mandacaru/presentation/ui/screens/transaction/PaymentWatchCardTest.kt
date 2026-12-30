@@ -112,7 +112,7 @@ class PaymentWatchCardTest {
         composeRule.onNodeWithText("did not answer", substring = true).assertIsDisplayed()
         keep("no-answer")
         state = watching(WatchContact.NO_RADIO)
-        composeRule.onNodeWithText("Connect your radio", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Your radio is not connected", substring = true).assertIsDisplayed()
         state = watching(WatchContact.NO_SERVER)
         composeRule.onNodeWithText("Use a bitcoin server", substring = true).assertIsDisplayed()
         keep("no-server")

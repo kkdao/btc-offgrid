@@ -69,6 +69,17 @@ data class PaymentWatchState(
     /** Whether there is anything to wait for. */
     val isBusy: Boolean get() = isWanted == true && addresses.isNotEmpty()
 
+    /** This, picked while [kept] could not be read, and what of [kept] it says nothing about. At most [most] addresses, the newest. */
+    fun over(kept: PaymentWatchState, most: Int): PaymentWatchState {
+        val wanted = isWanted ?: kept.isWanted
+        val older = kept.addresses.filter { old -> addresses.none { it.network == old.network && it.scriptHash == old.scriptHash } }
+        return copy(
+            isWanted = wanted,
+            addresses = if (isWanted == false) emptyList() else (older + addresses).takeLast(most),
+            told = (kept.told + told).distinct(),
+        )
+    }
+
     /** What is kept across restarts. */
     fun stored(): String = JsonObject().apply {
         isWanted?.let { addProperty(WANTED, it) }

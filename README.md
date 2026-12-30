@@ -106,7 +106,9 @@ broadcasts the transaction and answers with its id. That phone is the
 
 **Getting paid?** With your radio connected and an exit picked, tap
 **Receive** and answer **yes, tell me**. Your phone buzzes once the payment is
-in a block. The sender does nothing extra and can use any wallet.
+in a block. The sender does nothing extra and can use any wallet. A payment
+inside a very large transaction, as some exchanges send, is too big to check by
+radio. It shows in the app as **not checked**, without a buzz.
 
 More detail, and a safe first test on signet, are in the
 [full guide](docs/guide.md).

@@ -92,6 +92,7 @@ from the start.
 |---|---|
 | **on the way** | The exit heard of the payment. It is not final: the sender can still take it back |
 | **Received** | It is in a block. Your phone got the proof and checked it itself |
+| **not checked** | The exit says it is in a block, but its transaction is too big to check by radio, as some exchanges send. Your phone doesn't buzz. Check it once you have internet |
 | **did not arrive** | It was on the way and is gone. The sender may have sent it somewhere else |
 
 Larger payments wait for more blocks: 3 from 0.05 BTC, 6 from 1 BTC. The exit

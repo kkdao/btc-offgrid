@@ -430,7 +430,6 @@ class PaymentWatchTest {
     fun `a phone that cannot save still shows the payment`() = runTest {
         join()
         startExit()
-        preferences.failReads = true
         preferences.isFull = true
         val watch = receiver()
         backgroundScope.launch { watch.run() }
@@ -446,6 +445,10 @@ class PaymentWatchTest {
             preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] = text
             assertTrue(text, receiver().apply { load() }.state.value.addresses.isEmpty())
         }
+        val good = WatchedAddress("w", REGTEST, "good", "aa".repeat(32), WALL_MS)
+        preferences.strings[PreferenceKeys.OFFGRID_PAYMENT_WATCH] =
+            PaymentWatchState(true, listOf(good)).stored().replace("\"addresses\":[", "\"addresses\":[{\"wallet\":1},")
+        assertEquals("the rest counts", listOf(good), receiver().apply { load() }.state.value.addresses)
     }
 
     @Test
@@ -460,6 +463,70 @@ class PaymentWatchTest {
         advanceTimeBy(PaymentWatch.KEEP_MS + HOURS_3)
         assertTrue(watch.state.value.addresses.isEmpty())
         assertFalse(watch.state.value.isBusy)
+    }
+
+    @Test
+    fun `an address shown again is watched for a week from then`() = runTest {
+        val watch = receiver()
+        watch.want()
+        val halfAWeek = PaymentWatch.KEEP_MS / 2
+        advanceTimeBy(halfAWeek)
+        watch.want()
+        advanceTimeBy(halfAWeek + HOURS_3)
+        watch.tidy()
+        assertEquals(listOf("address"), watch.state.value.addresses.map { it.address })
+        advanceTimeBy(halfAWeek)
+        watch.tidy()
+        assertTrue(watch.state.value.addresses.isEmpty())
+    }
+
+    @Test
+    fun `a payment in test coins is not told after a switch to mainnet`() = runTest {
+        val watch = receiver()
+        backgroundScope.launch { watch.run() }
+        watch.want()
+        runCurrent()
+        network = OffgridNetwork.BITCOIN
+        val tx = TestChain.pay(SCRIPT, 10_000)
+        val proof = encode(tx, TestChain.over(tx, 1))
+        proofFromExit(proof)
+        runCurrent()
+        assertTrue(watch.buzzes().isEmpty())
+        assertTrue(watch.payments().isEmpty())
+        assertTrue("so the exit sends it again later", watch.state.value.told.isEmpty())
+
+        network = REGTEST
+        proofFromExit(proof)
+        runCurrent()
+        assertEquals(1, watch.buzzes().size)
+    }
+
+    @Test
+    fun `what could not be read is read later, beside what was picked meanwhile`() = runTest {
+        receiver().want()
+        preferences.failReads = true
+        val watch = receiver()
+        assertFalse("not known is not nothing to wait for", watch.load())
+        watch.setWanted(true)
+        watch.watch("wallet", network, "another", OTHER_SCRIPT)
+        preferences.failReads = false
+        assertTrue(watch.load())
+        assertEquals(listOf("address", "another"), watch.state.value.addresses.map { it.address })
+        watch.tidy()
+        val restarted = receiver().apply { load() }
+        assertEquals(listOf("address", "another"), restarted.state.value.addresses.map { it.address })
+    }
+
+    @Test
+    fun `a no given while nothing could be read holds`() = runTest {
+        receiver().want()
+        preferences.failReads = true
+        val watch = receiver()
+        watch.setWanted(false)
+        preferences.failReads = false
+        watch.load()
+        assertEquals(false, watch.state.value.isWanted)
+        assertTrue(watch.state.value.addresses.isEmpty())
     }
 
     @Test
