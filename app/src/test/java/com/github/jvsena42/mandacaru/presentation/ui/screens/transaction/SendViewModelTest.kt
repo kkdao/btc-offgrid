@@ -752,6 +752,11 @@ class SendViewModelTest {
         assertEquals(0L, others.index)
         assertEquals(others, receive(other))
         assertEquals(next, receive(mine))
+        // The same key written another way is another wallet here, with the same paid address.
+        val sameKey = com.github.jvsena42.mandacaru.data.wallet.SpendableDescriptor.check(mine.substringBefore('#').replace(Regex("\\[[^]]*]"), ""), Network.SIGNET)
+        val twin = (sameKey as com.github.jvsena42.mandacaru.data.wallet.SpendableCheck.Usable).descriptor
+        assertTrue(twin.fileKey != at.wallet)
+        assertEquals("not given out again", setOf(at.scriptHash), WalletWatch(watching).paid(twin))
         vm.onAction(SendAction.OnUseWallet(other))
         advanceUntilIdle()
         assertTrue("a payment of one wallet never shows with another", vm.uiState.value.watch.earlier.isEmpty())

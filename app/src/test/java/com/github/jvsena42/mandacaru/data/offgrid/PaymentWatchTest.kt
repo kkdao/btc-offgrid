@@ -904,10 +904,10 @@ class PaymentWatchTest {
     @Test
     fun `three addresses paid at once are all told`() = runTest {
         join()
-        // Each message takes a while on the air, as it does.
+        // Each message takes a while on the air, so long that three proofs would overlap.
         val straight = exitRadio.onSend
         exitRadio.onSend = { to, bytes ->
-            kotlinx.coroutines.delay(5_000)
+            kotlinx.coroutines.delay(15_000)
             straight(to, bytes)
         }
         startExit()
@@ -916,10 +916,11 @@ class PaymentWatchTest {
         watch.setWanted(true)
         for ((at, script) in listOf(SCRIPT, OTHER_SCRIPT, THIRD_SCRIPT).withIndex()) {
             watch.watch("wallet", network, "address $at", script)
-            server.payments += Server.Payment(TestChain.pay(script, *LongArray(10) { 1_000L + at }), 2, script)
+            server.payments += Server.Payment(TestChain.pay(script, *LongArray(30) { 1_000L + at }), 2, script)
         }
-        advanceTimeBy(MINUTES_5 * 2)
-        assertEquals(setOf(10_000L, 10_010L, 10_020L), watch.buzzes().map { it.sats }.toSet())
+        // Before the next ask, which would bring one that was lost once more.
+        advanceTimeBy(MINUTES_5 * 4)
+        assertEquals(setOf(30_000L, 30_030L, 30_060L), watch.buzzes().map { it.sats }.toSet())
     }
 
     @Test
