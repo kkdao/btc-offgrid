@@ -103,7 +103,8 @@ enum class WatchContact {
  * [isWanted] is null until the user was asked. A yes counts for one [exit], in the form it is saved
  * in; null for the first one picked after it. [network] is the one that was asked about last.
  * [answers] holds what came of asking about each address, by its hash; [contact] is the worst of it.
- * [isFull] is for the screen: one more unpaid address would push out the oldest.
+ * For the screen only: with [isFull] one more unpaid address would push out the oldest, and with
+ * [isUnsaved] this phone could not keep all of it, so it is forgotten once the app ends.
  */
 data class PaymentWatchState(
     val isWanted: Boolean? = null,
@@ -114,6 +115,7 @@ data class PaymentWatchState(
     val network: OffgridNetwork? = null,
     val isFull: Boolean = false,
     val answers: Map<String, WatchContact> = emptyMap(),
+    val isUnsaved: Boolean = false,
 ) {
     /** Where the asking stands for [address]. */
     fun contactFor(address: WatchedAddress?): WatchContact = when {

@@ -488,6 +488,8 @@
         <item quantity="other">And %1$d more received earlier. They show under recent transactions once you read your coins.</item>
     </plurals>
     <string name="watch_full">This phone waits for payments to 3 unpaid addresses. One more takes the place of the oldest.</string>
+    <string name="watch_unsaved">This phone could not save your answer, so the app forgets it once it closes. Free up some storage, then tap Receive again.</string>
+    <string name="watch_many">One of your addresses got many payments, so a newer one may not show here. Read your coins once you have internet.</string>
     <string name="watch_notifications_off">Notifications for payments are off, so the news only shows here and on the Wallet tab.</string>
     <string name="watch_keep_running_hint">The news can come hours later. Android stops apps in the background to save battery, so let this one run.</string>
     <string name="watch_keep_running_done">Android lets this app wait in the background.</string>

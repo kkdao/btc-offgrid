@@ -114,6 +114,34 @@ class PaymentWatchCardTest {
         keep("received")
     }
 
+    @Test
+    fun anAnswerThatWasNotSavedSaysWhatToDo() {
+        val on = watching(WatchContact.WATCHING)
+        show(on)
+        composeRule.onNodeWithTag("text_watch_unsaved").assertDoesNotExist()
+        state = on.copy(watch = on.watch.copy(isUnsaved = true))
+        composeRule.onNodeWithTag("text_watch_unsaved").assertIsDisplayed()
+        keep("unsaved")
+        // A no is forgotten too, while a phone that was never asked has nothing to save.
+        state = asked.copy(watch = PaymentWatchState(isWanted = false, isUnsaved = true))
+        composeRule.onNodeWithTag("text_watch_unsaved").assertIsDisplayed()
+        state = asked.copy(watch = PaymentWatchState(isUnsaved = true))
+        composeRule.onNodeWithTag("text_watch_unsaved").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFullListOfPaymentsSaysThatOneMayBeMissing() {
+        fun paid(count: Int) = watching(
+            WatchContact.WATCHING,
+            *Array(count) { WatchedPayment("%064x".format(it), 10_000L + it, PaymentStage.PROVED, 1_798_000_000) },
+        )
+        show(paid(15), isWalletTab = true)
+        composeRule.onNodeWithTag("text_watch_many").assertDoesNotExist()
+        state = paid(16)
+        composeRule.onNodeWithTag("text_watch_many").assertExists()
+        keep("many")
+    }
+
     /** Read by the wallet while it waited for a block, it is still only this line that says it is received. */
     @Test
     fun aReceivedPaymentStaysUntilTheWalletReadItInABlock() {

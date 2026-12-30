@@ -356,11 +356,13 @@ class PaymentWatch(
     /** Saves what changed, or what an earlier try did not save for sure. */
     private suspend fun save() {
         val text = _state.value.stored()
-        if (!isLoaded || text == saved) return
-        saved = null
-        runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, text) }
-            .onSuccess { saved = text }
-            .onFailure { log.add("Receiver: this phone could not save what it waits for") }
+        if (isLoaded && text != saved) {
+            saved = null
+            runSuspendCatching { preferences.setString(PreferenceKeys.OFFGRID_PAYMENT_WATCH, text) }
+                .onSuccess { saved = text }
+                .onFailure { log.add("Receiver: this phone could not save what it waits for") }
+        }
+        _state.value = _state.value.copy(isUnsaved = saved != text)
     }
 
     companion object {

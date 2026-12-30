@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.github.jvsena42.mandacaru.R
 import com.github.jvsena42.mandacaru.data.offgrid.PaymentStage
+import com.github.jvsena42.mandacaru.data.offgrid.PaymentWatch
 import com.github.jvsena42.mandacaru.data.offgrid.WatchContact
 import com.github.jvsena42.mandacaru.data.offgrid.WatchedPayment
 import com.github.jvsena42.mandacaru.domain.offgrid.blocksNeeded
@@ -39,6 +40,14 @@ internal fun ReceiveWatch(uiState: SendUiState, onAction: (SendAction) -> Unit) 
     // One that is on can always be turned off here.
     if (watch.isWanted != true && (uiState.isExit || !usesRadio)) return
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (watch.isUnsaved && watch.isWanted != null) {
+            Text(
+                stringResource(R.string.watch_unsaved),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("text_watch_unsaved"),
+            )
+        }
         when (watch.isWanted) {
             null -> Question(onAction)
             false -> TextButton(
@@ -121,6 +130,14 @@ internal fun WatchHeld(uiState: SendUiState) {
 /** On the Wallet tab: the payments the radio brought news of, the newest first, until the recent transactions say it all. */
 @Composable
 internal fun WatchedPayments(uiState: SendUiState) {
+    // An address keeps so many payments, and a newer one that is not proved finds no room.
+    if (uiState.watch.addresses.any { a -> a.payments.size >= PaymentWatch.MAX_PAYMENTS && !a.payments.all { uiState.hasRead(it) } }) {
+        Text(
+            stringResource(R.string.watch_many),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("text_watch_many"),
+        )
+    }
     uiState.watch.addresses.flatMap { it.payments }.filterNot { uiState.hasRead(it) }.asReversed().forEach { WatchedLine(it) }
     EarlierPayments(uiState)
 }

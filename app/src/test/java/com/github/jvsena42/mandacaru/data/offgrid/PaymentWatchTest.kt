@@ -545,6 +545,23 @@ class PaymentWatchTest {
     }
 
     @Test
+    fun `an answer that could not be saved says so until the next tap on Receive saves it`() = runTest {
+        val watch = receiver()
+        preferences.isFull = true
+        watch.want()
+        assertTrue(watch.state.value.isUnsaved)
+        watch.load()
+        assertTrue("still no space", watch.state.value.isUnsaved)
+        preferences.isFull = false
+        watch.load()
+        assertFalse(watch.state.value.isUnsaved)
+        assertEquals(watch.state.value.addresses, receiver().apply { load() }.state.value.addresses)
+        preferences.isFull = true
+        watch.setWanted(false)
+        assertTrue("a no can be lost too", watch.state.value.isUnsaved)
+    }
+
+    @Test
     fun `a wake up asks again at once`() = runTest {
         join()
         startExit()
