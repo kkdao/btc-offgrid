@@ -473,7 +473,7 @@
     <string name="watch_asking">Asking the exit to watch this address…</string>
     <string name="watch_no_radio">Your radio is not connected, so no news can come in. Connect it on the Radio tab.</string>
     <string name="watch_no_exit">Not watched yet. Pick an exit on the Radio tab.</string>
-    <string name="watch_on">The exit is watching this address. This phone tells you once a payment has at least 2 blocks, and waits a week. One in a very large transaction, as some exchanges send, only shows here.</string>
+    <string name="watch_on">The exit is watching this address. This phone tells you once a payment has at least 2 blocks, and waits a week. One in a very large transaction, as some exchanges send, only shows here. If you hear nothing, you may still have been paid, so read your coins once you have internet.</string>
     <string name="watch_no_answer">The exit did not answer. This phone asks again by itself every few minutes. If it never answers, it may be watching too many already, or its app may need an update.</string>
     <string name="watch_no_server">This exit can\'t watch addresses. On its Radio tab, \"Use a bitcoin server\" has to be on.</string>
     <string name="watch_unable">This exit can\'t check this address by radio. Its bitcoin server lists too many payments, or gave no proof so far. Read your coins once you have internet.</string>
