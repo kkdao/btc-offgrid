@@ -159,7 +159,7 @@ class ScreenRadioTest {
         show(connected("Meshtastic 3ae1", isExit = false).copy(nodes = listOf(RadioNode(RadioId.meshtastic(0x11L), "Neighbour", hasKey = true))))
 
         composeRule.onNodeWithTag("radio_named_exits").performScrollTo()
-            .assertTextContains("No radio named as an exit heard yet", substring = true)
+            .assertTextContains("No radio named as an exit found yet", substring = true)
         composeRule.onNodeWithTag("radio_other_radios").assertDoesNotExist()
     }
 

@@ -247,7 +247,7 @@ def check_radio_tab():
         shell(f"input swipe {width // 54} {height * 2 // 3} {width // 54} {height // 3} 300")
         time.sleep(1)
     keep("new-radio-foot")
-    if "Radios this radio has heard. Pick the exit to send through." not in seen:
+    if "Radios this radio has found. Pick the exit to send through." not in seen:
         stop("the exit list's first line never showed on the Radio tab")
     for words in ("name this radio as an exit", "take the exit name off", "rename the radio"):
         if any(words in line for line in seen):

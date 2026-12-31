@@ -13,13 +13,13 @@ class RadioNodeTest {
 
     @Test
     fun `the time since a radio was heard is shown in the largest whole unit`() {
-        assertEquals("heard just now", heardAgo(59))
-        assertEquals("heard 1 min ago", heardAgo(60))
-        assertEquals("heard 59 min ago", heardAgo(3_599))
-        assertEquals("heard 1 h ago", heardAgo(3_600))
-        assertEquals("heard 23 h ago", heardAgo(86_399))
-        assertEquals("heard 1 d ago", heardAgo(86_400))
-        assertEquals("heard 3 d ago", heardAgo(3 * 86_400))
+        assertEquals("seen just now", heardAgo(59))
+        assertEquals("seen 1 min ago", heardAgo(60))
+        assertEquals("seen 59 min ago", heardAgo(3_599))
+        assertEquals("seen 1 h ago", heardAgo(3_600))
+        assertEquals("seen 23 h ago", heardAgo(86_399))
+        assertEquals("seen 1 d ago", heardAgo(86_400))
+        assertEquals("seen 3 d ago", heardAgo(3 * 86_400))
     }
 
     private fun node(number: Long, ago: Long?) = RadioNode(mesh(number), "Radio $number", hasKey = true, lastHeard = ago?.let { NOW - it })
@@ -54,7 +54,7 @@ class RadioNodeTest {
 
     @Test
     fun `a radio clock a little ahead still reads as just now`() {
-        assertEquals("heard just now", heardAgo(-300))
+        assertEquals("seen just now", heardAgo(-300))
     }
 
     @Test

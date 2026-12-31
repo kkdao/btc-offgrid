@@ -148,7 +148,7 @@ class ExitRunner(
             is OffgridMessage.Ask -> "Exit: $from asks for its answer"
             is OffgridMessage.StatusAsk -> "Exit: $from asks which network this node runs"
             is OffgridMessage.ConfirmAsk -> "Exit: $from asks whether a transaction is in a block"
-            is OffgridMessage.WatchAsk -> "Exit: $from asks to hear when an address is paid"
+            is OffgridMessage.WatchAsk -> "Exit: $from asks to be told when an address is paid"
             else -> "Exit: ignored ${message.bytes.size} bytes from $from"
         }
     }

@@ -264,14 +264,14 @@ data class RadioNode(
     /** When it was last heard, or null when unknown or too far ahead of [nowSeconds] to trust. */
     fun heardAt(nowSeconds: Long): Long? = lastHeard?.takeIf { nowSeconds - it >= -CLOCK_SLACK_SECONDS }
 
-    /** For example "heard 5 min ago"; null when the time is unknown or ahead of [nowSeconds]. */
+    /** For example "seen 5 min ago"; null when the time is unknown or ahead of [nowSeconds]. */
     fun heardText(nowSeconds: Long): String? {
         val ago = heardAt(nowSeconds)?.let { nowSeconds - it } ?: return null
         return when {
-            ago < MINUTE -> "heard just now"
-            ago < HOUR -> "heard ${ago / MINUTE} min ago"
-            ago < DAY -> "heard ${ago / HOUR} h ago"
-            else -> "heard ${ago / DAY} d ago"
+            ago < MINUTE -> "seen just now"
+            ago < HOUR -> "seen ${ago / MINUTE} min ago"
+            ago < DAY -> "seen ${ago / HOUR} h ago"
+            else -> "seen ${ago / DAY} d ago"
         }
     }
 

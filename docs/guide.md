@@ -170,7 +170,7 @@ yours.
 
 The app can also use [Reticulum](https://reticulum.network), another radio
 network. Both phones must use the same kind: a Meshtastic radio and a Reticulum
-radio never hear each other.
+radio can't reach each other.
 
 Not sure which one to use? Stay with Meshtastic. Reticulum is for people who
 use it already, or have someone near who does.

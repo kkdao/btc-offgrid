@@ -349,7 +349,7 @@ class ReticulumRadioLink(
                 known = withNewest(known, one)
                 _nodes.value = known.mapNotNull { nodeOf(it, isExit) }
                 if (!isExit && runSuspendCatching { kept.setExits(known) }.isFailure) {
-                    log.add("Radio: this phone could not keep the exits it heard, so after a restart it must hear them again")
+                    log.add("Radio: this phone could not keep the exits it found, so after a restart it must find them again")
                 }
             }
         } finally {
