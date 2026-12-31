@@ -91,7 +91,7 @@ from the start.
 
 | What you see | What it means |
 |---|---|
-| **on the way** | The exit heard of the payment. It is not final: the sender can still take it back |
+| **on the way** | The exit knows of the payment. It is not final: the sender can still take it back |
 | **Received** | It is in a block with more on top. Your phone got the proof and checked it itself |
 | **not checked** | The exit says it is in a block, but its transaction is too big to check by radio, as some exchanges send. Your phone doesn't buzz. Check it once you have internet |
 | **may not arrive** | The exit's server does not list it. The sender may have raised its fee, then it shows on a line of its own, or sent it somewhere else. It can still arrive |
@@ -235,7 +235,7 @@ and a USB cable.
 |---|---|
 | ✅ Works on signet | Built on the phone, signed by QR, sent over two T-Echo radios and [confirmed](https://mempool.space/signet/tx/2fab10e3bda412f90ef57e132a9d112c31f33c303bc5e5309f4a30ef463653ca) |
 | ✅ Works on mainnet | Someone else [sent a real 10,000 sats](https://www.youtube.com/watch?v=SQUGZFG0P14) between two Heltec V3 radios and it reached the receiving wallet |
-| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, block answers, speed it up, fees under 1 sat/vB, naming a radio as an exit, the list of named exits and hearing when you are paid |
+| 💻 Only on a computer so far | Stopping a send halfway, the exit key check, block answers, speed it up, fees under 1 sat/vB, naming a radio as an exit, the list of named exits and the notification when you are paid |
 | ❓ Not yet | Distance, passing through other radios, any radio other than the T-Echo and the Heltec V3 |
 
 ## 🗺️ Next
