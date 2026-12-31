@@ -14,7 +14,7 @@ body:
     attributes:
       label: App version
       description: In the app under Settings, About. If you used two phones, give both.
-      placeholder: 0.1.4-beta
+      placeholder: 0.1.5-beta
     validations:
       required: true
 
